@@ -968,6 +968,69 @@ test('reveals event cards and resolves event discards by card', () => {
 	expect(game.data.roles.state.data.eventDiscard).toContain(eventId);
 });
 
+test('places revealed event cards onto the board', () => {
+	const game = setupGame();
+	game.data.roles.state.discardEvents();
+
+	const effects = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([
+			{ type: 'card', action: 'reveal', amount: 2, deck: 'event-cards' },
+			{ type: 'event', action: 'place', amount: 1, target: 'board' },
+			{ type: 'event', action: 'perform', amount: 1, target: 'event' },
+		]),
+	);
+
+	expect(effects[0]).toMatchObject({ applied: true, amount: 2 });
+	expect(effects[1]).toMatchObject({ applied: false, note: 'event choice needs table input' });
+	expect(effects[2]).toMatchObject({ applied: false, note: 'event choice needs table input' });
+	const [selected, returned] = game.data.board.revealedCards.event;
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
+		type: 'event',
+		cardId: selected,
+	});
+
+	expect(resolved).toMatchObject({ applied: true, targets: [selected] });
+	expect(game.data.roles.state.data.eventCards).toContain(selected);
+	expect(game.data.board.revealedCards.event).toEqual([]);
+	expect(game.data.roles.state.data.eventDeck.ids).toContain(returned);
+
+	const [performed] = resolvePendingCardEffect(game, RoleEnum.state, effects[2].effect, {
+		type: 'event',
+		cardId: selected,
+	});
+	expect(performed).toMatchObject({ applied: true, targets: [selected] });
+	expect(game.data.roles.state.data.eventDiscard).toContain(selected);
+});
+
+test('performs selected event cards and returns nested effects', () => {
+	const game = setupGame();
+	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-1';
+	game.data.roles.state.data.eventDeck.drawById(eventId);
+	game.data.roles.state.data.eventCards = [eventId];
+	const healthcare = game.data.roles.state.data.resources.healthcare.value;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
+	);
+
+	expect(pending).toMatchObject({ applied: false, note: 'event choice needs table input' });
+	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
+		type: 'event',
+		cardId: eventId,
+	});
+
+	expect(effects[0]).toMatchObject({ applied: true, targets: [eventId] });
+	expect(effects[1]).toMatchObject({ type: 'resource', action: 'spend', applied: true });
+	expect(game.data.roles.state.data.eventCards).toEqual([]);
+	expect(game.data.roles.state.data.eventDiscard).toContain(eventId);
+	expect(game.data.roles.state.data.resources.healthcare.value).toBeLessThan(healthcare);
+});
+
 test('evaluates non-policy card requirements', () => {
 	const game = setupGame();
 	game.data.board.policyProposals.taxation = { role: RoleEnum.workingClass, value: 1 };

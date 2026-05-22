@@ -927,6 +927,11 @@ type PendingCardEffect = {
 	cards: Array<{ id: string; label: string }>;
 };
 
+type PendingEventEffect = {
+	type: 'event';
+	events: Array<{ id: string; label: string }>;
+};
+
 type PendingStorageResourceEffect = {
 	type: 'storage-resource';
 	resources: readonly TradeableResource[];
@@ -1021,6 +1026,7 @@ const CardEffectDecision: React.FC<{
 	const policySource = pendingPolicyEffect(effect);
 	const choiceSource = pendingChoiceEffect(effect, game);
 	const cardSource = pendingCardEffect(effect, game, role);
+	const eventSource = pendingEventEffect(effect, game);
 	const targetRoleSource = pendingTargetRoleEffect(effect, game);
 	const resourceSource = pendingResourceEffect(effect);
 	const storageResourceSource = pendingStorageResourceEffect(effect);
@@ -1034,6 +1040,7 @@ const CardEffectDecision: React.FC<{
 	const [optionIndex, setOptionIndex] = React.useState(0);
 	const [choiceCardId, setChoiceCardId] = React.useState(choiceSource?.cards?.[0]?.id ?? '');
 	const [cardId, setCardId] = React.useState(cardSource?.cards[0]?.id ?? '');
+	const [eventCardId, setEventCardId] = React.useState(eventSource?.events[0]?.id ?? '');
 	const [targetRole, setTargetRole] = React.useState<PlayerClassRole>(
 		targetRoleSource?.roles[0] ?? RoleEnum.workingClass,
 	);
@@ -1080,6 +1087,11 @@ const CardEffectDecision: React.FC<{
 		if (!cardSource?.cards.length) return;
 		if (!cardSource.cards.some(card => card.id === cardId)) setCardId(cardSource.cards[0].id);
 	}, [cardSource, cardId]);
+
+	React.useEffect(() => {
+		if (!eventSource?.events.length) return;
+		if (!eventSource.events.some(event => event.id === eventCardId)) setEventCardId(eventSource.events[0].id);
+	}, [eventSource, eventCardId]);
 
 	React.useEffect(() => {
 		if (!targetRoleSource?.roles.length) return;
@@ -1143,6 +1155,7 @@ const CardEffectDecision: React.FC<{
 		!policySource &&
 		!choiceSource &&
 		!cardSource &&
+		!eventSource &&
 		!targetRoleSource &&
 		!resourceSource &&
 		!storageResourceSource &&
@@ -1239,6 +1252,49 @@ const CardEffectDecision: React.FC<{
 									{
 										type: 'card',
 										cardId: selectedCard.id,
+									},
+									sourceGroupId,
+								);
+								setError(null);
+							} catch (e) {
+								setError(e instanceof Error ? e.message : String(e));
+							}
+						}}
+					>
+						Apply
+					</button>
+				</CardDecisionRow>
+				{error ? <small>{error}</small> : null}
+			</CardDecisionRoot>
+		);
+	}
+
+	if (eventSource) {
+		const selectedEvent = eventSource.events.find(event => event.id === eventCardId) ?? eventSource.events[0];
+		return (
+			<CardDecisionRoot data-testid='card-effect-decision'>
+				<strong>Resolve event</strong>
+				<CardDecisionRow>
+					<select value={selectedEvent?.id ?? ''} onChange={event => setEventCardId(event.target.value)}>
+						{eventSource.events.map(event => (
+							<option key={event.id} value={event.id}>
+								{event.label}
+							</option>
+						))}
+					</select>
+					<button
+						type='button'
+						data-testid='card-effect-decision:apply'
+						disabled={!selectedEvent}
+						onClick={() => {
+							try {
+								if (!selectedEvent) return;
+								controller.resolveCardEffect(
+									playId,
+									effectIndex,
+									{
+										type: 'event',
+										cardId: selectedEvent.id,
 									},
 									sourceGroupId,
 								);
@@ -1786,6 +1842,7 @@ function effectCanResolve(
 		!!pendingPolicyEffect(effect) ||
 		!!pendingChoiceEffect(effect, game) ||
 		!!pendingCardEffect(effect, game, role) ||
+		!!pendingEventEffect(effect, game) ||
 		!!pendingTargetRoleEffect(effect, game) ||
 		!!pendingResourceEffect(effect) ||
 		!!pendingStorageResourceEffect(effect) ||
@@ -1876,6 +1933,22 @@ function cardEffectCompanyOwner(role: RoleName, deck: unknown) {
 		return RoleEnum.capitalist;
 	}
 	return role === RoleEnum.middleClass || role === RoleEnum.capitalist ? role : null;
+}
+
+function pendingEventEffect(
+	effect: CardEffectResultPayload,
+	game: ReturnType<typeof useGameController>['game'],
+): PendingEventEffect | null {
+	if (!effectNeedsInput(effect) || !effect.effect || typeof effect.effect !== 'object') return null;
+	const source = effect.effect as Record<string, unknown>;
+	if (source.type !== 'event') return null;
+	const eventIds =
+		source.action === 'place' ? game.data.board.revealedCards.event : game.data.roles.state.data.eventCards;
+	const events = eventIds.map(id => {
+		const card = game.data.roles.state.data.eventDeck.getOriginalCard(id);
+		return { id, label: card.name };
+	});
+	return events.length ? { type: 'event', events } : null;
 }
 
 function isExportReplacementOption(option: string) {

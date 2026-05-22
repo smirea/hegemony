@@ -37,6 +37,7 @@ export type CardEffectResolution =
 	| { type: 'policy'; policy: PolicyName; value: PolicyValue }
 	| { type: 'choice'; optionIndex: number; cardId?: string }
 	| { type: 'card'; cardId: string }
+	| { type: 'event'; cardId: string }
 	| { type: 'target-role'; role: PlayerClass }
 	| {
 			type: 'resource';
@@ -60,11 +61,12 @@ type WorkerAssignmentResolution =
 interface EffectRuntime {
 	lastCost: number;
 	awaitingChoice: boolean;
+	awaitingEventPlacement: boolean;
 }
 
 export function applyCardEffects(game: Game, roleName: RoleName, card: ActionCard): AppliedCardEffect[] {
 	const results: AppliedCardEffect[] = [];
-	const runtime: EffectRuntime = { lastCost: 0, awaitingChoice: false };
+	const runtime: EffectRuntime = { lastCost: 0, awaitingChoice: false, awaitingEventPlacement: false };
 	for (const effect of card.stateEffects) results.push(...applyStateEffect(game, roleName, effect, runtime));
 	return results;
 }
@@ -150,6 +152,9 @@ export function resolvePendingCardEffect(
 	if (resolution.type === 'card') {
 		return resolveCardSelectionEffect(game, roleName, effect, resolution);
 	}
+	if (resolution.type === 'event') {
+		return resolveEventEffect(game, roleName, effect, resolution);
+	}
 	if (resolution.type === 'storage-resource') {
 		return resolveStorageResourceEffect(game, roleName, effect, resolution);
 	}
@@ -196,6 +201,7 @@ function applyStateEffect(
 	if (effect.type === 'storage') return applyStorageEffect(game, roleName, effect);
 	if (effect.type === 'worker') return applyWorkerEffect(game, roleName, effect);
 	if (effect.type === 'company') return applyCompanyEffect(game, roleName, effect);
+	if (effect.type === 'event') return applyEventEffect(game, roleName, effect, runtime);
 	return [result(effect, [], 0, false, 'effect needs table input')];
 }
 
@@ -450,7 +456,7 @@ function resolveChoiceEffect(
 		return [result(effect, [cardId], 1, true, option)];
 	}
 	const stateEffects = choiceStateEffects(effect, resolution.optionIndex);
-	const runtime: EffectRuntime = { lastCost: 0, awaitingChoice: false };
+	const runtime: EffectRuntime = { lastCost: 0, awaitingChoice: false, awaitingEventPlacement: false };
 	return [
 		result(effect, [], resolution.optionIndex, true, option),
 		...stateEffects.flatMap(stateEffect => applyStateEffect(game, roleName, stateEffect, runtime)),
@@ -498,7 +504,7 @@ function resolveTargetRoleEffect(
 		return [result(effect, [resolution.role], 0, false, 'target class not active')];
 	}
 
-	const runtime: EffectRuntime = { lastCost: 0, awaitingChoice: false };
+	const runtime: EffectRuntime = { lastCost: 0, awaitingChoice: false, awaitingEventPlacement: false };
 	if (effect.type === 'state:legitimacy-increment' || effect.type === 'state:legitimacy-decrement') {
 		if (effect.className !== 'chosen')
 			return [result(effect, [resolution.role], 0, false, 'target class not applicable')];
@@ -562,7 +568,11 @@ function resolveResourceEffect(
 	if (effect.target === 'any' && resolution.target) {
 		resolvedEffect.target = resolution.target as Extract<StateEffect, { type: 'resource' }>['target'];
 	}
-	return applyResourceEffect(game, roleName, resolvedEffect, { lastCost: 0, awaitingChoice: false });
+	return applyResourceEffect(game, roleName, resolvedEffect, {
+		lastCost: 0,
+		awaitingChoice: false,
+		awaitingEventPlacement: false,
+	});
 }
 
 function resolveStorageResourceEffect(
@@ -993,6 +1003,81 @@ function companyDeckOwner(roleName: RoleName, deck?: string) {
 	if (deck?.includes('capitalist-class-company') || deck?.includes('capitalist-company')) return RoleEnum.capitalist;
 	if (roleName === RoleEnum.middleClass || roleName === RoleEnum.capitalist) return roleName;
 	return null;
+}
+
+function resolveEventEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: StateEffect,
+	resolution: Extract<CardEffectResolution, { type: 'event' }>,
+) {
+	if (effect.type !== 'event') return [result(effect, [resolution.cardId], 0, false, 'event choice not applicable')];
+	if (effect.action === 'place') return resolveEventPlaceEffect(game, effect, resolution.cardId);
+	if (effect.action === 'perform') return resolveEventPerformEffect(game, roleName, effect, resolution.cardId);
+	return [result(effect, [resolution.cardId], 0, false, 'event action not supported')];
+}
+
+function resolveEventPlaceEffect(game: Game, effect: Extract<StateEffect, { type: 'event' }>, cardId: string) {
+	const state = game.data.roles.state.data;
+	if (!game.data.board.revealedCards.event.includes(cardId)) {
+		return [result(effect, [cardId], 0, false, 'event card not revealed')];
+	}
+	if (state.eventCards.length >= 2) return [result(effect, [cardId], 0, false, 'event board full')];
+	game.data.board.revealedCards.event = game.data.board.revealedCards.event.filter(id => id !== cardId);
+	state.eventCards.push(cardId);
+	returnRevealedEventsToDeck(game);
+	return [result(effect, [cardId], 1, true)];
+}
+
+function resolveEventPerformEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: Extract<StateEffect, { type: 'event' }>,
+	cardId: string,
+) {
+	const state = game.data.roles.state.data;
+	if (!state.eventCards.includes(cardId)) return [result(effect, [cardId], 0, false, 'event card not on board')];
+	const card = state.eventDeck.getOriginalCard(cardId);
+	state.eventCards = state.eventCards.filter(id => id !== cardId);
+	state.eventDiscard.push(cardId);
+	const runtime: EffectRuntime = { lastCost: 0, awaitingChoice: false, awaitingEventPlacement: false };
+	return [
+		result(effect, [cardId], 1, true),
+		...(card.stateEffects ?? []).flatMap(stateEffect => applyStateEffect(game, roleName, stateEffect, runtime)),
+	];
+}
+
+function applyEventEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: Extract<StateEffect, { type: 'event' }>,
+	runtime: EffectRuntime,
+) {
+	const amount = resolveAmount(game, roleName, effect.amount ?? 1, { target: effect.target });
+	if (effect.action === 'place') {
+		const revealed = game.data.board.revealedCards.event;
+		if (!revealed.length) return [result(effect, [], 0, true)];
+		if (revealed.length === 1 && game.data.roles.state.data.eventCards.length < 2) {
+			return resolveEventPlaceEffect(game, effect, revealed[0]);
+		}
+		runtime.awaitingEventPlacement = true;
+		return [result(effect, revealed, amount, false, 'event choice needs table input')];
+	}
+	if (effect.action === 'perform') {
+		const events = game.data.roles.state.data.eventCards;
+		if (!events.length && runtime.awaitingEventPlacement) {
+			return [result(effect, game.data.board.revealedCards.event, amount, false, 'event choice needs table input')];
+		}
+		if (!events.length) return [result(effect, [], 0, false, 'no event on board')];
+		return [result(effect, events, amount, false, 'event choice needs table input')];
+	}
+	return [result(effect, [], amount, false, 'event effect needs table input')];
+}
+
+function returnRevealedEventsToDeck(game: Game) {
+	const state = game.data.roles.state.data;
+	const returning = game.data.board.revealedCards.event.splice(0).reverse();
+	for (const id of returning) state.eventDeck.returnToTop(id);
 }
 
 function applyStorageEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'storage' }>) {
