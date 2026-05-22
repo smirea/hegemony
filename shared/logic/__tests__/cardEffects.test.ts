@@ -1577,6 +1577,7 @@ test('resolves target population fractions for event resource tasks', () => {
 	game.data.roles.state.data.eventDeck.drawById(eventId);
 	game.data.roles.state.data.eventCards = [eventId];
 	const education = game.data.roles.state.data.resources.education.value;
+	const legitimacy = game.data.roles.state.data.legitimacy.workingClass;
 	const amount = Math.ceil(game.data.roles.workingClass.getPopulation() / 2);
 
 	const [pending] = applyCardEffects(
@@ -1591,24 +1592,31 @@ test('resolves target population fractions for event resource tasks', () => {
 
 	expect(effects[0]).toMatchObject({ applied: true, targets: [eventId] });
 	expect(effects[1]).toMatchObject({ type: 'resource', action: 'provide', applied: false });
-	expect(effects[2]).toMatchObject({ type: 'choice', applied: false });
+	expect(effects).toHaveLength(2);
 
-	const [resolved] = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
+	const resolved = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
 		type: 'target-role',
 		role: RoleEnum.workingClass,
 	});
 
-	expect(resolved).toMatchObject({
+	expect(resolved[0]).toMatchObject({
 		type: 'resource',
 		action: 'provide',
 		applied: true,
 		targets: [RoleEnum.workingClass],
 		amount,
 	});
+	expect(resolved[1]).toMatchObject({
+		type: 'state:legitimacy-increment',
+		applied: true,
+		targets: [RoleEnum.workingClass],
+		amount: 1,
+	});
 	expect(game.data.roles.state.data.resources.education.value).toBe(education - amount);
 	expect(game.data.roles.state.data.benefits.workingClass).toEqual([
 		{ type: 'resource', resource: ResourceEnum.education, amount },
 	]);
+	expect(game.data.roles.state.data.legitimacy.workingClass).toBe(legitimacy + 1);
 });
 
 test('resolves operational-company fractions for event resource tasks', () => {
@@ -1839,6 +1847,60 @@ test('resolves combined-resource event tasks with targeted item rewards', () => 
 		{ type: 'resource', resource: ResourceEnum.healthcare, amount: healthcareAmount },
 	]);
 	expect(game.data.roles.state.data.legitimacy.workingClass).toBe(legitimacy + Math.floor(amount / 2));
+});
+
+test('resolves combined-resource event tasks with fixed chosen rewards', () => {
+	const game = setupGame();
+	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-5-3';
+	game.data.roles.state.data.eventDeck.drawById(eventId);
+	game.data.roles.state.data.eventCards = [eventId];
+	game.data.roles.state.data.resources.healthcare.add(10);
+	game.data.roles.state.data.resources.education.add(10);
+	const healthcare = game.data.roles.state.data.resources.healthcare.value;
+	const education = game.data.roles.state.data.resources.education.value;
+	const legitimacy = game.data.roles.state.data.legitimacy.workingClass;
+	const amount = Math.max(Math.round(game.data.roles.workingClass.getPopulation() / 2), 2);
+	const healthcareAmount = 1;
+	const educationAmount = amount - healthcareAmount;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
+	);
+	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
+		type: 'event',
+		cardId: eventId,
+	});
+	const [targeted] = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
+		type: 'target-role',
+		role: RoleEnum.workingClass,
+	});
+	const resolved = resolvePendingCardEffect(game, RoleEnum.state, targeted.effect, {
+		type: 'resource-combination',
+		amounts: {
+			healthcare: healthcareAmount,
+			education: educationAmount,
+		},
+	});
+
+	expect(effects).toHaveLength(2);
+	expect(resolved[0]).toMatchObject({
+		type: 'resource-combination',
+		action: 'provide',
+		applied: true,
+		targets: [RoleEnum.workingClass],
+		amount,
+	});
+	expect(resolved[1]).toMatchObject({
+		type: 'state:legitimacy-increment',
+		applied: true,
+		targets: [RoleEnum.workingClass],
+		amount: 1,
+	});
+	expect(game.data.roles.state.data.resources.healthcare.value).toBe(healthcare - healthcareAmount);
+	expect(game.data.roles.state.data.resources.education.value).toBe(education - educationAmount);
+	expect(game.data.roles.state.data.legitimacy.workingClass).toBe(legitimacy + 1);
 });
 
 test('rejects combined-resource event tasks with the wrong total', () => {

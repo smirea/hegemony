@@ -133,6 +133,11 @@ export type SingleAmountEffectReward =
 			amount: number;
 			divisor?: number;
 			className: PlayerClass | 'target';
+	  }
+	| {
+			type: 'legitimacy-fixed';
+			amount: number;
+			className: PlayerClass | 'target';
 	  };
 
 export type AmountEffectReward =

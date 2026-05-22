@@ -459,10 +459,21 @@ function effectResultsWithReward(
 	reward: Extract<StateEffect, { type: 'resource' | 'resource-combination' | 'money' | 'vote' }>['reward'],
 	applied: AppliedCardEffect,
 ) {
-	if (!applied.applied || !reward || applied.amount <= 0) return [applied];
+	if (!applied.applied || !reward) return [applied];
 	if (reward.type === 'targeted-per-amount') {
 		const target = applied.targets.find(isPlayerClassRole);
 		return effectResultsWithReward(game, roleName, target ? reward.rewards[target] : undefined, applied);
+	}
+	if (applied.amount <= 0) return [applied];
+	if (reward.type === 'legitimacy-fixed') {
+		const className = reward.className === 'target' ? applied.targets.find(isPlayerClassRole) : reward.className;
+		if (!className) return [applied];
+		const rewardEffect = {
+			type: 'state:legitimacy-increment',
+			className,
+			value: reward.amount,
+		} satisfies Extract<StateEffect, { type: 'state:legitimacy-increment' }>;
+		return [applied, ...applyLegitimacyEffect(game, roleName, rewardEffect)];
 	}
 	const rewardAmount = Math.floor(applied.amount / (reward.divisor ?? 1)) * reward.amount;
 	if (rewardAmount <= 0) return [applied];
@@ -1630,7 +1641,9 @@ function eventStateEffectWithReward(
 	}
 	if (stateEffect.type === 'resource-combination') {
 		const targetedItemReward = eventTargetedItemReward(card, stateEffect);
-		return targetedItemReward ? { ...stateEffect, reward: targetedItemReward } : stateEffect;
+		if (targetedItemReward) return { ...stateEffect, reward: targetedItemReward };
+		const fixedReward = eventTargetedFixedLegitimacyReward(card, stateEffect);
+		return fixedReward ? { ...stateEffect, reward: fixedReward } : stateEffect;
 	}
 	if (stateEffect.type === 'vote') {
 		const targetedVotingCubeReward = eventTargetedVotingCubeReward(card, stateEffect);
@@ -1639,6 +1652,8 @@ function eventStateEffectWithReward(
 	if (stateEffect.type !== 'resource' || !isResourceName(stateEffect.resource)) return stateEffect;
 	const targetedBoughtResourceReward = eventTargetedBoughtResourceReward(card, stateEffect);
 	if (targetedBoughtResourceReward) return { ...stateEffect, reward: targetedBoughtResourceReward };
+	const fixedReward = eventTargetedFixedLegitimacyReward(card, stateEffect);
+	if (fixedReward) return { ...stateEffect, reward: fixedReward };
 	const targetedLegitimacyReward = eventTargetedLegitimacyReward(card, stateEffect);
 	if (targetedLegitimacyReward) return { ...stateEffect, reward: targetedLegitimacyReward };
 	if (stateEffect.action !== 'spend') return stateEffect;
@@ -1679,13 +1694,13 @@ function eventTargetedMoneyReward(
 
 function fixedChosenMoneyRewardFromText(text: string, stateEffect: Extract<StateEffect, { type: 'money' }>) {
 	if (!stateEffect.targetCount || typeof stateEffect.amount !== 'number') return null;
-	const legitimacy = text.match(/^Gain (\d+) (?:(.+) )?Legitimacy if chosen\.$/i);
-	if (!legitimacy) return null;
+	const fixedReward = fixedLegitimacyRewardFromText(text.replace(/ if chosen\.$/i, '.'));
+	if (!fixedReward) return null;
 	return {
 		type: 'legitimacy-per-amount',
-		amount: Number(legitimacy[1]),
+		amount: fixedReward.amount,
 		divisor: stateEffect.amount,
-		className: legitimacy[2] ? (roleFromClassLabel(legitimacy[2]) ?? 'target') : 'target',
+		className: fixedReward.className,
 	} satisfies SingleAmountEffectReward;
 }
 
@@ -1846,6 +1861,38 @@ function itemProvidedRewardFromText(text: string): SingleAmountEffectReward | nu
 	} satisfies Extract<StateEffect, { type: 'resource-combination' }>['reward'];
 }
 
+function eventTargetedFixedLegitimacyReward(
+	card: { choices?: Array<{ label: string; reward?: string }> },
+	stateEffect: Extract<StateEffect, { type: 'resource' | 'resource-combination' }>,
+) {
+	if (stateEffect.action !== 'provide' || stateEffect.target !== 'any') return null;
+	const choices = card.choices ?? [];
+	if (!choices.length) return null;
+	const rewards = choices.flatMap(choice => {
+		const role = roleFromClassLabel(choice.label);
+		const reward = choice.reward ? fixedLegitimacyRewardFromText(choice.reward) : null;
+		if (!role || !reward) return [];
+		return [[role, reward] as const];
+	});
+	if (rewards.length !== choices.length) return null;
+	return {
+		type: 'targeted-per-amount',
+		rewards: Object.fromEntries(rewards),
+	} satisfies Extract<StateEffect, { type: 'resource' | 'resource-combination' }>['reward'];
+}
+
+function fixedLegitimacyRewardFromText(
+	text: string,
+): Extract<SingleAmountEffectReward, { type: 'legitimacy-fixed' }> | null {
+	const legitimacy = text.match(/^Gain (\d+) (?:(.+) )?Legitimacy\.$/i);
+	if (!legitimacy) return null;
+	return {
+		type: 'legitimacy-fixed',
+		amount: Number(legitimacy[1]),
+		className: legitimacy[2] ? (roleFromClassLabel(legitimacy[2]) ?? 'target') : 'target',
+	};
+}
+
 function resourceFromLabel(label: string): Resource | null {
 	const normalized = label.toLowerCase().trim();
 	if (normalized === 'health' || normalized === 'healthcare') return ResourceEnum.healthcare;
@@ -1862,10 +1909,10 @@ function roleFromClassLabel(label: string): PlayerClass | null {
 }
 
 function eventChoiceEffects(card: {
-	choices?: Array<{ label: string; stateEffects?: StateEffect[] }>;
+	choices?: Array<{ label: string; reward?: string; stateEffects?: StateEffect[] }>;
 	stateEffects?: StateEffect[];
 }) {
-	if (card.stateEffects?.some(stateEffect => stateEffect.type === 'money' && stateEffect.targetCount)) return [];
+	if (eventChoicesAreResolvedByTargetedStateEffect(card)) return [];
 	const choices = card.choices?.filter(choice => choice.stateEffects?.length) ?? [];
 	if (!choices.length) return [];
 	return [
@@ -1875,6 +1922,17 @@ function eventChoiceEffects(card: {
 			branches: choices.map(choice => choice.stateEffects ?? []),
 		} satisfies Extract<StateEffect, { type: 'choice' }>,
 	];
+}
+
+function eventChoicesAreResolvedByTargetedStateEffect(card: {
+	choices?: Array<{ label: string; reward?: string }>;
+	stateEffects?: StateEffect[];
+}) {
+	return (card.stateEffects ?? []).some(stateEffect => {
+		if (stateEffect.type === 'money' && stateEffect.targetCount) return true;
+		if (stateEffect.type !== 'resource' && stateEffect.type !== 'resource-combination') return false;
+		return !!eventTargetedFixedLegitimacyReward(card, stateEffect);
+	});
 }
 
 function applyEventEffect(
