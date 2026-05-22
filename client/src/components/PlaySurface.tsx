@@ -32,6 +32,7 @@ import {
 	eligibleAssignmentTargets,
 	exportAnalytics,
 	getAssignableWorkers,
+	getUnemployedWorkers,
 	getUnionStats,
 	industryLabels,
 	policyLabels,
@@ -89,6 +90,10 @@ const PlaySurface: React.FC = () => {
 			: effectiveView !== 'table'
 				? effectiveView
 				: (game.data.currentRoleName ?? game.activeRoleNames[0]);
+	const selectedBoardRole =
+		effectiveView === 'table'
+			? (game.data.currentRoleName ?? game.activeRoleNames[0] ?? RoleEnum.workingClass)
+			: effectiveView;
 
 	useHotkeys(
 		't',
@@ -185,6 +190,7 @@ const PlaySurface: React.FC = () => {
 						onSelectedViewChange={setSelectedView}
 						onTestingModeChange={setTestingMode}
 					/>
+					<PlayerBoardPanel role={selectedBoardRole} />
 					<CurrentPlayerPanel
 						canControlRole={canControlRole}
 						selectedView={effectiveView}
@@ -544,6 +550,212 @@ const LobbyPanel: React.FC<{
 	);
 };
 
+const PlayerBoardPanel: React.FC<{ role: RoleName }> = ({ role }) => {
+	const { game } = useGameController();
+	const data = game.data.roles[role].data as any;
+	return (
+		<RoleBoard role={role}>
+			<RoleBoardHeader>
+				<div className='row' data-align='center' data-spacing='.45'>
+					<RoleIcon role={role} size={2.2} />
+					<div>
+						<PanelTitle>{roleLabels[role]} Board</PanelTitle>
+						<PanelSubtitle>{role === game.data.currentRoleName ? 'Active turn' : 'Selected view'}</PanelSubtitle>
+					</div>
+				</div>
+				<RoleBoardScore>{roleScore(game, role)} VP</RoleBoardScore>
+			</RoleBoardHeader>
+			<BoardMetricGrid>
+				{role === RoleEnum.capitalist ? (
+					<>
+						<BoardMetric>
+							<span>Revenue</span>
+							<b>{data.resources.money.revenue}</b>
+						</BoardMetric>
+						<BoardMetric>
+							<span>Capital</span>
+							<b>{data.resources.money.capital}</b>
+						</BoardMetric>
+					</>
+				) : (
+					<BoardMetric>
+						<span>Money</span>
+						<b>{data.resources.money.value}</b>
+					</BoardMetric>
+				)}
+				{allResources
+					.filter(resource => resource !== ResourceEnum.money)
+					.map(resource => (
+						<BoardMetric key={resource}>
+							<ResourceIcon name={resource} height={0.72} />
+							<span>{resourceLabels[resource]}</span>
+							<b>{data.resources[resource]?.value ?? 0}</b>
+						</BoardMetric>
+					))}
+			</BoardMetricGrid>
+			{role === RoleEnum.workingClass || role === RoleEnum.middleClass ? <WorkerClassBoard role={role} /> : null}
+			{role === RoleEnum.capitalist ? <CapitalistBoard /> : null}
+			{role === RoleEnum.state ? <StateBoard /> : null}
+		</RoleBoard>
+	);
+};
+
+const WorkerClassBoard: React.FC<{ role: WorkingMiddleRole }> = ({ role }) => {
+	const { game } = useGameController();
+	const roleData = game.data.roles[role];
+	const workers = roleData.data.workers;
+	const unemployed = getUnemployedWorkers(game, role);
+	const prosperity = roleData.data.prosperityIndex.value;
+	return (
+		<BoardDetails>
+			<BoardTrack label='Workers' min={10} max={30} value={workers.length} />
+			<BoardTrack label='Population' min={3} max={10} value={roleData.getPopulation()} />
+			<BoardTrack label='Prosperity' min={0} max={roleData.prosperityValues.length - 1} value={prosperity} />
+			<BoardSmallGrid>
+				<BoardMetric>
+					<span>Unemployed</span>
+					<b>{unemployed.length}</b>
+				</BoardMetric>
+				<BoardMetric>
+					<span>Hand</span>
+					<b>{roleData.data.actionHand.length}</b>
+				</BoardMetric>
+				<BoardMetric>
+					<span>Loans</span>
+					<b>{roleData.data.resources.money.loans}</b>
+				</BoardMetric>
+			</BoardSmallGrid>
+			{role === RoleEnum.workingClass ? <UnionBoardReadiness /> : <MiddleClassMarketBoard />}
+		</BoardDetails>
+	);
+};
+
+const UnionBoardReadiness: React.FC = () => {
+	const { game } = useGameController();
+	return (
+		<UnionBoardGrid>
+			{getUnionStats(game).map(stat => (
+				<UnionBadge key={stat.industry} data-ready={stat.ready} data-union={stat.hasUnion}>
+					<WorkerIcon
+						role={RoleEnum.workingClass}
+						type={stat.industry}
+						status={stat.hasUnion || stat.ready ? 'uncommitted' : 'empty'}
+						height={1.05}
+					/>
+					<span>{industryLabels[stat.industry]}</span>
+					<b>{stat.hasUnion ? 'Union' : stat.ready ? 'Ready' : `${stat.needed} needed`}</b>
+				</UnionBadge>
+			))}
+		</UnionBoardGrid>
+	);
+};
+
+const MiddleClassMarketBoard: React.FC = () => {
+	const { game } = useGameController();
+	const role = game.data.roles.middleClass;
+	return (
+		<MarketList>
+			{role.data.companyMarket.map(cardId => (
+				<MarketItem key={cardId}>{game.getCompanyDefinition(cardId).name}</MarketItem>
+			))}
+		</MarketList>
+	);
+};
+
+const CapitalistBoard: React.FC = () => {
+	const { game } = useGameController();
+	const role = game.data.roles.capitalist;
+	return (
+		<BoardDetails>
+			<BoardSmallGrid>
+				<BoardMetric>
+					<span>Companies</span>
+					<b>
+						{role.data.companies.length}/{companyCapacity(RoleEnum.capitalist)}
+					</b>
+				</BoardMetric>
+				<BoardMetric>
+					<span>Market</span>
+					<b>{role.data.companyMarket.length}</b>
+				</BoardMetric>
+				<BoardMetric>
+					<span>Loans</span>
+					<b>{role.data.resources.money.loans}</b>
+				</BoardMetric>
+			</BoardSmallGrid>
+			<MarketList>
+				{role.data.companyMarket.slice(0, 4).map(cardId => (
+					<MarketItem key={cardId}>{game.getCompanyDefinition(cardId).name}</MarketItem>
+				))}
+			</MarketList>
+			<BoardSmallGrid>
+				<BoardMetric>
+					<span>FTZ Food</span>
+					<b>{role.data.freeTradeZoneResources.food.value}</b>
+				</BoardMetric>
+				<BoardMetric>
+					<span>FTZ Luxury</span>
+					<b>{role.data.freeTradeZoneResources.luxury.value}</b>
+				</BoardMetric>
+			</BoardSmallGrid>
+		</BoardDetails>
+	);
+};
+
+const StateBoard: React.FC = () => {
+	const { game } = useGameController();
+	const role = game.data.roles.state;
+	const legitimacy = role.data.legitimacy;
+	return (
+		<BoardDetails>
+			<BoardSmallGrid>
+				<BoardMetric>
+					<span>Treasury</span>
+					<b>{role.data.resources.money.value}</b>
+				</BoardMetric>
+				<BoardMetric>
+					<span>Events</span>
+					<b>{role.data.eventCards.length}</b>
+				</BoardMetric>
+				<BoardMetric>
+					<span>Loans</span>
+					<b>{role.data.resources.money.loans}</b>
+				</BoardMetric>
+			</BoardSmallGrid>
+			{role.active ? (
+				<BoardSmallGrid>
+					{Object.entries(legitimacy).map(([roleName, value]) => (
+						<BoardMetric key={roleName}>
+							<span>{roleLabels[roleName as RoleName]}</span>
+							<b>{value}</b>
+						</BoardMetric>
+					))}
+				</BoardSmallGrid>
+			) : null}
+		</BoardDetails>
+	);
+};
+
+const BoardTrack: React.FC<{ label: string; min: number; max: number; value: number }> = ({
+	label,
+	min,
+	max,
+	value,
+}) => {
+	const ticks = _.range(min, max + 1);
+	return (
+		<TrackRow>
+			<span>{label}</span>
+			<TrackTicks>
+				{ticks.map(tick => (
+					<TrackTick key={tick} data-active={tick === value} title={`${label} ${tick}`} />
+				))}
+			</TrackTicks>
+			<b>{value}</b>
+		</TrackRow>
+	);
+};
+
 const CurrentPlayerPanel: React.FC<{
 	canControlRole: (role: RoleName) => boolean;
 	selectedView: PlayerView;
@@ -596,7 +808,6 @@ const CurrentPlayerPanel: React.FC<{
 					Next
 				</PrimaryButton>
 			</PanelHeader>
-			<RoleResources role={role} />
 			{canControl ? (
 				<ActionControls role={role} safe={safe} />
 			) : (
@@ -612,56 +823,6 @@ const CurrentPlayerPanel: React.FC<{
 			)}
 			{error ? <ErrorText>{error}</ErrorText> : null}
 		</CurrentPanel>
-	);
-};
-
-const RoleResources: React.FC<{ role: RoleName }> = ({ role }) => {
-	const { game } = useGameController();
-	const data = game.data.roles[role].data as any;
-	return (
-		<ResourceGrid>
-			<ResourceMetric>
-				<span>VP</span>
-				<b>{roleScore(game, role)}</b>
-			</ResourceMetric>
-			{role === RoleEnum.capitalist ? (
-				<>
-					<ResourceMetric>
-						<span>Revenue</span>
-						<b>{data.resources.money.revenue}</b>
-					</ResourceMetric>
-					<ResourceMetric>
-						<span>Capital</span>
-						<b>{data.resources.money.capital}</b>
-					</ResourceMetric>
-				</>
-			) : (
-				<ResourceMetric>
-					<span>Money</span>
-					<b>{data.resources.money.value}</b>
-				</ResourceMetric>
-			)}
-			{allResources
-				.filter(resource => resource !== ResourceEnum.money)
-				.map(resource => (
-					<ResourceMetric key={resource}>
-						<span>{resourceLabels[resource]}</span>
-						<b>{data.resources[resource]?.value ?? 0}</b>
-					</ResourceMetric>
-				))}
-			{role === RoleEnum.workingClass || role === RoleEnum.middleClass ? (
-				<>
-					<ResourceMetric>
-						<span>Population</span>
-						<b>{game.data.roles[role].getPopulation()}</b>
-					</ResourceMetric>
-					<ResourceMetric>
-						<span>Prosperity</span>
-						<b>{game.data.roles[role].getProsperityValue()}</b>
-					</ResourceMetric>
-				</>
-			) : null}
-		</ResourceGrid>
 	);
 };
 
@@ -1771,7 +1932,7 @@ const MainColumn = styled.main`
 const SideColumn = styled.aside`
 	display: grid;
 	grid-auto-rows: minmax(0, auto);
-	grid-template-rows: auto minmax(0, 1fr) auto auto;
+	grid-template-rows: auto auto minmax(0, 1fr) auto auto auto;
 	align-content: stretch;
 	gap: 0.5rem;
 	min-height: 0;
@@ -1874,9 +2035,177 @@ const LobbyFooter = styled.div`
 	}
 `;
 
+const RoleBoard = styled(Panel)<{ role: RoleName }>`
+	display: grid;
+	gap: 0.45rem;
+	border-color: ${p => colors.role[p.role]};
+	box-shadow:
+		0 0 0 2px ${p => colors.role[p.role]} inset,
+		0 10px 35px rgba(0, 0, 0, 0.16);
+	background: rgba(${colorsRGBA.board}, 0.82);
+`;
+
+const RoleBoardHeader = styled.div`
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	min-width: 0;
+`;
+
+const RoleBoardScore = styled.div`
+	flex: 0 0 auto;
+	padding: 0.24rem 0.42rem;
+	border-radius: 999px;
+	background: rgba(255, 255, 255, 0.11);
+	font-size: 0.72rem;
+	font-weight: 900;
+`;
+
+const BoardMetricGrid = styled.div`
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 0.26rem;
+`;
+
+const BoardSmallGrid = styled.div`
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 0.26rem;
+`;
+
+const BoardMetric = styled.div`
+	min-width: 0;
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 0.24rem;
+	padding: 0.24rem 0.28rem;
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.065);
+
+	span {
+		min-width: 0;
+		color: ${colors.textMuted};
+		font-size: 0.52rem;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	b {
+		font-size: 0.68rem;
+	}
+`;
+
+const BoardDetails = styled.div`
+	display: grid;
+	gap: 0.36rem;
+`;
+
+const TrackRow = styled.div`
+	display: grid;
+	grid-template-columns: 4.2rem minmax(0, 1fr) 1.6rem;
+	align-items: center;
+	gap: 0.35rem;
+
+	> span {
+		color: ${colors.textMuted};
+		font-size: 0.58rem;
+		font-weight: 700;
+	}
+
+	> b {
+		text-align: right;
+		font-size: 0.64rem;
+	}
+`;
+
+const TrackTicks = styled.div`
+	display: grid;
+	grid-auto-flow: column;
+	grid-auto-columns: minmax(0.18rem, 1fr);
+	gap: 1px;
+	min-width: 0;
+`;
+
+const TrackTick = styled.div`
+	height: 0.5rem;
+	border-radius: 1px;
+	background: rgba(255, 255, 255, 0.12);
+
+	&[data-active='true'] {
+		background: ${colors.text};
+		box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
+	}
+`;
+
+const UnionBoardGrid = styled.div`
+	display: grid;
+	grid-template-columns: repeat(5, minmax(0, 1fr));
+	gap: 0.24rem;
+`;
+
+const UnionBadge = styled.div`
+	min-width: 0;
+	display: grid;
+	justify-items: center;
+	gap: 0.12rem;
+	padding: 0.24rem 0.18rem;
+	border: 1px solid rgba(255, 255, 255, 0.1);
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.055);
+
+	span,
+	b {
+		max-width: 100%;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	span {
+		color: ${colors.textMuted};
+		font-size: 0.47rem;
+	}
+
+	b {
+		font-size: 0.52rem;
+	}
+
+	&[data-ready='true'] {
+		border-color: rgba(126, 231, 135, 0.65);
+		background: rgba(126, 231, 135, 0.12);
+	}
+
+	&[data-union='true'] {
+		border-color: ${colors.role.workingClass};
+		background: rgba(237, 28, 37, 0.13);
+	}
+`;
+
+const MarketList = styled.div`
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 0.24rem;
+`;
+
+const MarketItem = styled.div`
+	min-width: 0;
+	padding: 0.28rem 0.34rem;
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.06);
+	color: ${colors.textMuted};
+	font-size: 0.58rem;
+	font-weight: 700;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+`;
+
 const CurrentPanel = styled(Panel)`
 	display: grid;
-	grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+	grid-template-rows: auto minmax(0, 1fr) auto;
 `;
 
 const ElectionPanel = styled(Panel)`
@@ -2448,37 +2777,6 @@ const DealCard = styled.div`
 	small {
 		font-size: 0.48rem;
 		color: ${colors.textMuted};
-	}
-`;
-
-const ResourceGrid = styled.div`
-	display: grid;
-	grid-template-columns: repeat(4, minmax(0, 1fr));
-	gap: 0.25rem;
-	margin-bottom: 0.45rem;
-`;
-
-const ResourceMetric = styled.div`
-	min-width: 0;
-	padding: 0.28rem;
-	border-radius: 4px;
-	background: rgba(255, 255, 255, 0.06);
-
-	span,
-	b {
-		display: block;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-
-	span {
-		font-size: 0.52rem;
-		color: ${colors.textMuted};
-	}
-
-	b {
-		font-size: 0.76rem;
 	}
 `;
 
