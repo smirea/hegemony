@@ -297,7 +297,7 @@ function applyResourceEffect(
 		}
 		if (!amount) return [result(effect, targets, amount, false, 'zero amount')];
 		for (const target of targets) game.data.roles[target].data.resources[resource]?.add(amount);
-		if (effect.source && !isExternalTarget(effect.source)) {
+		if ((effect.action === 'provide' || effect.source) && !isExternalTarget(effect.source)) {
 			for (const source of sources) game.data.roles[source].data.resources[resource]?.remove(amount * targets.length);
 		}
 		if (effect.action === 'buy') runtime.lastCost = resourceTradeCost(game, sources[0], resource, amount);

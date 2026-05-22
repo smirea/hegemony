@@ -36,6 +36,7 @@ function testCard(stateEffects: ActionCard['stateEffects']): ActionCard {
 test('transfers explicit money and resources to target roles', () => {
 	const game = setupGame();
 	const stateMoney = game.data.roles.state.data.resources.money.value;
+	const stateHealthcare = game.data.roles.state.data.resources.healthcare.value;
 	const workingMoney = game.data.roles.workingClass.data.resources.money.value;
 	const workingHealthcare = game.data.roles.workingClass.data.resources.healthcare.value;
 
@@ -50,6 +51,7 @@ test('transfers explicit money and resources to target roles', () => {
 
 	expect(effects.every(effect => effect.applied)).toBe(true);
 	expect(game.data.roles.state.data.resources.money.value).toBe(stateMoney - 15);
+	expect(game.data.roles.state.data.resources.healthcare.value).toBe(stateHealthcare - 1);
 	expect(game.data.roles.workingClass.data.resources.money.value).toBe(workingMoney + 15);
 	expect(game.data.roles.workingClass.data.resources.healthcare.value).toBe(workingHealthcare + 1);
 });
