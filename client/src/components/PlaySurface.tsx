@@ -1495,9 +1495,16 @@ const ScoreCard = styled.div<{ role: RoleName }>`
 	strong,
 	span {
 		display: block;
-		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+
+	strong {
+		line-height: 1.08;
+	}
+
+	span {
+		white-space: nowrap;
 	}
 
 	span {

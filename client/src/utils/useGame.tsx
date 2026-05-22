@@ -82,8 +82,26 @@ function useGameControllerValue(): GameController {
 	const [sessionId, setSessionId] = useState<string | null>(null);
 	const [actionLog, setActionLog] = useState<LoggedAction[]>([]);
 	const [apiError, setApiError] = useState<string | null>(null);
+	const optimisticLogId = React.useRef(0);
+	const pendingLogs = React.useRef<LoggedAction[]>([]);
 
 	useEffect(() => subscribe(game.data, () => setVersion(v => v + 1)), [game]);
+
+	const sendLog = React.useCallback((targetSessionId: string, optimistic: LoggedAction) => {
+		logSessionAction(targetSessionId, {
+			role: optimistic.role,
+			type: optimistic.type,
+			label: optimistic.label,
+			payload: optimistic.payload,
+		})
+			.then(saved => {
+				setActionLog(log => log.map(entry => (entry.id === optimistic.id ? saved : entry)));
+				setApiError(null);
+			})
+			.catch(error => {
+				setApiError(error instanceof Error ? error.message : String(error));
+			});
+	}, []);
 
 	useEffect(() => {
 		let cancelled = false;
@@ -91,8 +109,10 @@ function useGameControllerValue(): GameController {
 			.then(session => {
 				if (cancelled) return;
 				setSessionId(session.id);
-				setActionLog(session.actions);
+				setActionLog(log => (log.length ? log : session.actions));
 				setApiError(null);
+				const pending = pendingLogs.current.splice(0);
+				for (const action of pending) sendLog(session.id, action);
 			})
 			.catch(error => {
 				if (cancelled) return;
@@ -101,17 +121,20 @@ function useGameControllerValue(): GameController {
 		return () => {
 			cancelled = true;
 		};
-	}, [playerCount, game]);
+	}, [playerCount, game, sendLog]);
 
 	const appendLog = React.useCallback(
 		(action: Omit<LoggedAction, 'id' | 'at'>) => {
 			const optimistic: LoggedAction = {
-				id: actionLog.length + 1,
+				id: --optimisticLogId.current,
 				at: new Date().toISOString(),
 				...action,
 			};
 			setActionLog(log => [...log, optimistic]);
-			if (!sessionId) return;
+			if (!sessionId) {
+				pendingLogs.current.push(optimistic);
+				return;
+			}
 			logSessionAction(sessionId, action)
 				.then(saved => {
 					setActionLog(log => log.map(entry => (entry.id === optimistic.id ? saved : entry)));
@@ -121,13 +144,15 @@ function useGameControllerValue(): GameController {
 					setApiError(error instanceof Error ? error.message : String(error));
 				});
 		},
-		[actionLog.length, sessionId],
+		[sessionId],
 	);
 
 	const resetGame = React.useCallback((nextPlayerCount: number) => {
 		setPlayerCount(nextPlayerCount);
 		setGame(createGame(nextPlayerCount));
 		setActionLog([]);
+		optimisticLogId.current = 0;
+		pendingLogs.current = [];
 		setApiError(null);
 	}, []);
 
@@ -207,8 +232,9 @@ function useGameControllerValue(): GameController {
 				throw new Error(`${currentRoleName} already used a ${kind} action this turn`);
 			}
 			game.runActionNow(type, input as any);
+			const discardedCard = kind === 'basic' ? discardActionCard(game, currentRoleName) : null;
 			game.data.roles[currentRoleName].data.usedActions.push(kind);
-			appendLog({ type, role: currentRoleName, label, payload: payload ?? input });
+			appendLog({ type, role: currentRoleName, label, payload: { input: payload ?? input, discardedCard } });
 			setVersion(v => v + 1);
 		},
 		[appendLog, game],
@@ -344,6 +370,16 @@ function applySimpleCardEffects(game: Game, roleName: RoleName, card: ActionCard
 			game.data.roles.capitalist.data.resources.money.transferRevenueToCapital();
 		}
 	}
+}
+
+function discardActionCard(game: Game, roleName: RoleName) {
+	const role = game.data.roles[roleName];
+	const [cardId] = role.data.actionHand;
+	if (!cardId) return null;
+	role.data.actionHand = role.data.actionHand.slice(1);
+	role.data.actionDiscard.push(cardId);
+	const card = actionCardsByRole[roleName].find(item => item.id === cardId);
+	return card ? { id: card.id, name: card.name } : { id: cardId };
 }
 
 export const GameContextProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
