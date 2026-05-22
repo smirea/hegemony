@@ -120,6 +120,12 @@ export type StateEffectAmount =
 			round?: 'up' | 'down';
 	  };
 
+export type ResourceEffectReward = {
+	type: 'victory-points-per-amount';
+	amount: number;
+	target?: TargetRole;
+};
+
 export type StateEffect =
 	| {
 			type: 'resource';
@@ -128,6 +134,7 @@ export type StateEffect =
 			amount: StateEffectAmount;
 			target?: TargetRole | 'foreign-market' | 'market' | 'supply';
 			source?: TargetRole | 'foreign-market' | 'bank' | 'supply';
+			reward?: ResourceEffectReward;
 			condition?: CardRequirement;
 	  }
 	| {

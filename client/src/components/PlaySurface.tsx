@@ -985,6 +985,7 @@ type PendingResourceEffect = {
 	resources: readonly Resource[];
 	effect: Record<string, unknown>;
 	requiresSource: boolean;
+	canChooseZero: boolean;
 };
 
 type PendingCompanyEffect = {
@@ -1656,8 +1657,9 @@ const CardEffectDecision: React.FC<{
 			? (sourceOptions.find(option => option.id === resourceSourceId) ?? sourceOptions[0])
 			: null;
 		const max = resourceAmountMax(game, role, resourceSource.effect, selectedResource, selectedSource?.id);
-		const amount = Math.min(Math.max(1, Math.floor(resourceAmount || 1)), max);
-		const canApply = amount > 0 && (!resourceSource.requiresSource || !!selectedSource);
+		const min = resourceSource.canChooseZero ? 0 : 1;
+		const amount = Math.min(Math.max(min, Math.floor(resourceAmount || min)), max);
+		const canApply = amount >= min && (!resourceSource.requiresSource || !!selectedSource);
 		return (
 			<CardDecisionRoot data-testid='card-effect-decision'>
 				<strong>Resolve resource</strong>
@@ -1671,7 +1673,7 @@ const CardEffectDecision: React.FC<{
 					</select>
 					<input
 						type='number'
-						min={1}
+						min={min}
 						max={max}
 						value={amount}
 						onChange={event => setResourceAmount(Number(event.target.value))}
@@ -2351,7 +2353,11 @@ function pendingTargetRoleEffect(
 function pendingResourceEffect(effect: CardEffectResultPayload): PendingResourceEffect | null {
 	if (!effectNeedsInput(effect) || !effect.effect || typeof effect.effect !== 'object') return null;
 	const source = effect.effect as Record<string, unknown>;
-	if (source.type !== 'resource' || (source.resource !== 'any' && source.source !== 'any')) return null;
+	const needsResource = source.resource === 'any';
+	const needsSource = source.source === 'any';
+	const needsAmount =
+		isObjectRecord(source.amount) && source.amount.type === 'up-to' && isResourceName(source.resource);
+	if (source.type !== 'resource' || (!needsResource && !needsSource && !needsAmount)) return null;
 	const resources =
 		source.resource === 'any' ? tradeableResources : isResourceName(source.resource) ? [source.resource] : [];
 	if (!resources.length) return null;
@@ -2360,6 +2366,7 @@ function pendingResourceEffect(effect: CardEffectResultPayload): PendingResource
 		resources,
 		effect: source,
 		requiresSource: source.source === 'any',
+		canChooseZero: needsAmount,
 	};
 }
 
@@ -2392,8 +2399,8 @@ function resourceAmountMax(
 	if (amount === 'all') return Math.max(1, available);
 	if (!isObjectRecord(amount)) return 1;
 	if (amount.type === 'up-to') {
-		if (typeof amount.amount === 'number') return Math.max(1, Math.min(amount.amount, available || amount.amount));
-		if (amount.amount === 'available') return Math.max(1, available);
+		if (typeof amount.amount === 'number') return Math.max(0, Math.min(amount.amount, available));
+		if (amount.amount === 'available') return Math.max(0, available);
 		if (amount.amount === 'population') return Math.max(1, rolePopulation(game, role));
 	}
 	if (amount.type === 'per' && typeof amount.amount === 'number') {

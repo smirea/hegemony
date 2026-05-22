@@ -292,6 +292,9 @@ function applyResourceEffect(
 	const targets = resolveTargetRoles(game, roleName, effect.target);
 	const targetRoles = targets.length ? targets : isExternalTarget(effect.target) ? [roleName] : [];
 	const sources = resolveSourceRoles(game, roleName, effect.source);
+	if (resourceAmountNeedsInput(effect)) {
+		return [result(effect, targets.length ? targets : [resource], 0, false, 'resource amount needs table input')];
+	}
 	const amount = resolveAmount(game, roleName, effect.amount, {
 		resource,
 		target: effect.target,
@@ -325,7 +328,7 @@ function applyResourceEffect(
 		return [result(effect, targets, amount, targets.length > 0)];
 	}
 
-	if (!amount) return [result(effect, targets, amount, false, 'zero amount')];
+	if (!amount && effect.amount !== 0) return [result(effect, targets, amount, false, 'zero amount')];
 	for (const target of targetRoles) {
 		const manager = game.data.roles[target].data.resources[resource];
 		if (!manager) continue;
@@ -341,7 +344,30 @@ function applyResourceEffect(
 	if (effect.action === 'sell') {
 		for (const target of targets) game.data.roles[target].data.resources[resource]?.add(amount);
 	}
-	return [result(effect, targetRoles, amount, targetRoles.length > 0)];
+	return resourceResultsWithReward(game, roleName, effect, result(effect, targetRoles, amount, targetRoles.length > 0));
+}
+
+function resourceAmountNeedsInput(effect: Extract<StateEffect, { type: 'resource' }>) {
+	return effect.action === 'spend' && typeof effect.amount === 'object' && effect.amount.type === 'up-to';
+}
+
+function resourceResultsWithReward(
+	game: Game,
+	roleName: RoleName,
+	effect: Extract<StateEffect, { type: 'resource' }>,
+	applied: AppliedCardEffect,
+) {
+	if (!applied.applied || !effect.reward || applied.amount <= 0) return [applied];
+	if (effect.reward.type === 'victory-points-per-amount') {
+		const rewardEffect = {
+			type: 'victory-points',
+			action: 'gain',
+			amount: effect.reward.amount * applied.amount,
+			target: effect.reward.target ?? 'self',
+		} satisfies Extract<StateEffect, { type: 'victory-points' }>;
+		return [applied, ...applyScoreEffect(game, roleName, rewardEffect)];
+	}
+	return [applied];
 }
 
 function applyScoreEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'victory-points' }>) {
@@ -1184,11 +1210,39 @@ function resolveEventPerformEffect(
 		awaitingChoice: false,
 		awaitingEventPlacement: false,
 	};
+	const stateEffects = (card.stateEffects ?? []).map(stateEffect => eventStateEffectWithReward(card, stateEffect));
 	return [
 		result(effect, [cardId], 1, true),
-		...(card.stateEffects ?? []).flatMap(stateEffect => applyStateEffect(game, roleName, stateEffect, runtime)),
+		...stateEffects.flatMap(stateEffect => applyStateEffect(game, roleName, stateEffect, runtime)),
 		...eventChoiceEffects(card).flatMap(stateEffect => applyStateEffect(game, roleName, stateEffect, runtime)),
 	];
+}
+
+function eventStateEffectWithReward(
+	card: { choices?: Array<{ reward?: string }> },
+	stateEffect: StateEffect,
+): StateEffect {
+	if (stateEffect.type !== 'resource' || stateEffect.action !== 'spend') return stateEffect;
+	if (!isResourceName(stateEffect.resource)) return stateEffect;
+	const choices = card.choices ?? [];
+	if (choices.length !== 1) return stateEffect;
+	const match = choices[0].reward?.match(/^Gain (\d+) VP for every ([a-z ]+) spent\.$/i);
+	if (!match) return stateEffect;
+	const resource = resourceFromLabel(match[2]);
+	if (resource !== stateEffect.resource) return stateEffect;
+	return {
+		...stateEffect,
+		reward: {
+			type: 'victory-points-per-amount',
+			amount: Number(match[1]),
+		},
+	};
+}
+
+function resourceFromLabel(label: string): Resource | null {
+	const normalized = label.toLowerCase().trim();
+	if (normalized === 'health' || normalized === 'healthcare') return ResourceEnum.healthcare;
+	return (Object.values(ResourceEnum) as Resource[]).find(resource => resource === normalized) ?? null;
 }
 
 function eventChoiceEffects(card: { choices?: Array<{ label: string; stateEffects?: StateEffect[] }> }) {

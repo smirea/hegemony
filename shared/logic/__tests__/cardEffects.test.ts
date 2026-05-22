@@ -1279,10 +1279,17 @@ test('performs selected event cards and returns nested effects', () => {
 	});
 
 	expect(effects[0]).toMatchObject({ applied: true, targets: [eventId] });
-	expect(effects[1]).toMatchObject({ type: 'resource', action: 'spend', applied: true });
+	expect(effects[1]).toMatchObject({ type: 'resource', action: 'spend', applied: false });
+	const resolved = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
+		type: 'resource',
+		resource: ResourceEnum.healthcare,
+		amount: 4,
+	});
+	expect(resolved[0]).toMatchObject({ type: 'resource', action: 'spend', applied: true, amount: 4 });
+	expect(resolved[1]).toMatchObject({ type: 'victory-points', action: 'gain', applied: true, amount: 4 });
 	expect(game.data.roles.state.data.eventCards).toEqual([]);
 	expect(game.data.roles.state.data.eventDiscard).toContain(eventId);
-	expect(game.data.roles.state.data.resources.healthcare.value).toBeLessThan(healthcare);
+	expect(game.data.roles.state.data.resources.healthcare.value).toBe(healthcare - 4);
 });
 
 test('performs selected event cards with parsed choice rewards', () => {
