@@ -1,69 +1,360 @@
 import React, { useContext, useEffect, useMemo, useState } from 'react';
-import Game from 'shared/logic/Game';
 import { subscribe } from 'valtio/vanilla';
+import Game from 'shared/logic/Game';
+import { GamePhaseEnum, ResourceEnum, RoleEnum, type Resource, type RoleName } from 'shared/logic/types';
+import { type ActionEventName, type PlayerInput } from 'shared/logic/types.generated';
+import { actionCardsByRole, type ActionCard } from 'shared/logic/cards/actionCards';
 
-const GameContext = React.createContext<Game>(null as any);
-const useGame = () => {
-	const game = useContext(GameContext);
-	const [, setVersion] = useState(0);
+import { createActionSession, logSessionAction, type LoggedAction } from './api';
 
-	useEffect(() => subscribe(game.data, () => setVersion(version => version + 1)), [game]);
+type TurnActionInput<T extends ActionEventName> = T extends keyof PlayerInput ? PlayerInput[T] : never;
 
+interface ManualAdjustment {
+	role: RoleName;
+	resource?: Resource;
+	score?: number;
+	amount: number;
+}
+
+interface GameController {
+	game: Game;
+	playerCount: number;
+	sessionId: string | null;
+	actionLog: LoggedAction[];
+	apiError: string | null;
+	version: number;
+	resetGame: (playerCount: number) => void;
+	performTurnAction: <T extends ActionEventName>(
+		type: T,
+		input?: TurnActionInput<T>,
+		label?: string,
+		payload?: unknown,
+	) => void;
+	playCard: (cardId: ActionCard['id']) => void;
+	manualAdjust: (adjustment: ManualAdjustment) => void;
+	finishCurrentRole: () => void;
+	runProduction: () => void;
+	resolveElections: (input: PlayerInput['game:electionsCarryOut']) => void;
+	runScoring: () => void;
+}
+
+const GameContext = React.createContext<GameController>(null as any);
+
+function playersFor(count: number) {
+	const players = [
+		{ name: 'Working Class', role: RoleEnum.workingClass },
+		{ name: 'Middle Class', role: RoleEnum.middleClass },
+		{ name: 'Capitalist Class', role: RoleEnum.capitalist },
+		{ name: 'State', role: RoleEnum.state },
+	] satisfies Array<{ name: string; role: RoleName }>;
+	return count === 2 ? [players[0], players[2]] : players.slice(0, count);
+}
+
+function createGame(playerCount: number) {
+	const game = new Game({ players: playersFor(playerCount) });
+	game.setupBoard();
+	game.setupRound();
+	game.data.turn = 1;
+	game.data.currentRoleName = game.activeRoleNames[0] ?? null;
 	return game;
-};
+}
 
-export const GameContextProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-	const game = useMemo(() => {
-		const game = new Game({
-			// debug: true,
-			players: [
-				{
-					name: 'Player 1',
-					role: 'workingClass',
-				},
-			],
-			requestPlayerInput: async () => {},
-		});
+function actionLabel(type: string) {
+	const [, action] = type.split(':');
+	return action
+		.replace(/([A-Z])/g, ' $1')
+		.replace(/^./, c => c.toUpperCase())
+		.trim();
+}
 
-		game.data.roles.capitalist.data.companyDeck.shuffle = () => {};
-		game.data.roles.middleClass.data.companyDeck.shuffle = () => {};
+function requirementsMet(game: Game, card: ActionCard) {
+	return (card.requirements ?? []).every(requirement => {
+		if (requirement.type !== 'policy') return true;
+		const results = requirement.policies.map(policy => game.ifPolicy(policy));
+		return requirement.mode === 'all' ? results.every(Boolean) : results.some(Boolean);
+	});
+}
 
-		game.setupBoard();
-		game.setupRound();
-		game.data.currentRoleName = 'workingClass';
+function useGameControllerValue(): GameController {
+	const [playerCount, setPlayerCount] = useState(3);
+	const [game, setGame] = useState(() => createGame(3));
+	const [version, setVersion] = useState(0);
+	const [sessionId, setSessionId] = useState<string | null>(null);
+	const [actionLog, setActionLog] = useState<LoggedAction[]>([]);
+	const [apiError, setApiError] = useState<string | null>(null);
 
-		game.data.board.policyProposals.fiscalPolicy = {
-			role: 'workingClass',
-			value: 1,
+	useEffect(() => subscribe(game.data, () => setVersion(v => v + 1)), [game]);
+
+	useEffect(() => {
+		let cancelled = false;
+		createActionSession(playerCount)
+			.then(session => {
+				if (cancelled) return;
+				setSessionId(session.id);
+				setActionLog(session.actions);
+				setApiError(null);
+			})
+			.catch(error => {
+				if (cancelled) return;
+				setApiError(error instanceof Error ? error.message : String(error));
+			});
+		return () => {
+			cancelled = true;
 		};
-		game.data.board.policyProposals.laborMarket = {
-			role: 'middleClass',
-			value: 0,
-		};
-		game.data.board.policyProposals.taxation = {
-			role: 'capitalist',
-			value: 1,
-		};
-		game.data.board.policyProposals.education = {
-			role: 'state',
-			value: 1,
-		};
+	}, [playerCount, game]);
 
-		game.data.roles.capitalist.data.companies[1].automationToken = true;
+	const appendLog = React.useCallback(
+		(action: Omit<LoggedAction, 'id' | 'at'>) => {
+			const optimistic: LoggedAction = {
+				id: actionLog.length + 1,
+				at: new Date().toISOString(),
+				...action,
+			};
+			setActionLog(log => [...log, optimistic]);
+			if (!sessionId) return;
+			logSessionAction(sessionId, action)
+				.then(saved => {
+					setActionLog(log => log.map(entry => (entry.id === optimistic.id ? saved : entry)));
+					setApiError(null);
+				})
+				.catch(error => {
+					setApiError(error instanceof Error ? error.message : String(error));
+				});
+		},
+		[actionLog.length, sessionId],
+	);
 
-		game.data.roles.capitalist.data.companies.push({
-			id: game.data.roles.capitalist.data.companyDeck.drawById('c-car-manufacturer-1').id,
-			workers: [],
-			wages: 'l2',
-			automationToken: false,
-		});
-
-		game.data.roles.middleClass.data.companyMarket.pop();
-
-		return game;
+	const resetGame = React.useCallback((nextPlayerCount: number) => {
+		setPlayerCount(nextPlayerCount);
+		setGame(createGame(nextPlayerCount));
+		setActionLog([]);
+		setApiError(null);
 	}, []);
 
-	return <GameContext.Provider value={game}>{children}</GameContext.Provider>;
+	const startNextTurn = React.useCallback(() => {
+		for (const role of Object.values(game.data.roles)) role.data.usedActions = [];
+		game.data.phase = GamePhaseEnum.action;
+		game.data.currentRoleName = game.activeRoleNames[0] ?? null;
+		game.data.turn += 1;
+	}, [game]);
+
+	const runScoring = React.useCallback(() => {
+		game.data.phase = GamePhaseEnum.scoring;
+		game.scoreRound();
+		appendLog({ type: 'game:scoringStart', label: 'Scoring phase' });
+		game.cleanupRound();
+		if (game.data.round >= 5) {
+			game.finalizeGame();
+			appendLog({ type: 'game:end', label: 'Game end' });
+			setVersion(v => v + 1);
+			return;
+		}
+		game.setupRound();
+		game.data.turn = 1;
+		game.data.phase = GamePhaseEnum.action;
+		game.data.currentRoleName = game.activeRoleNames[0] ?? null;
+		for (const role of Object.values(game.data.roles)) role.data.usedActions = [];
+		appendLog({ type: 'game:roundStart', label: `Round ${game.data.round} start` });
+		setVersion(v => v + 1);
+	}, [appendLog, game]);
+
+	const runProduction = React.useCallback(() => {
+		game.data.phase = GamePhaseEnum.production;
+		game.data.currentRoleName = null;
+		game.produceGoodsAndServices();
+		appendLog({ type: 'game:productionProduceGoods', label: 'Production: goods and wages' });
+		game.coverNeeds();
+		appendLog({ type: 'game:productionCoverNeeds', label: 'Production: cover needs' });
+		game.checkImf();
+		game.payTaxes();
+		appendLog({ type: 'game:productionPayTaxes', label: 'Production: taxes and IMF check' });
+		game.data.phase = GamePhaseEnum.elections;
+		if (Object.keys(game.data.board.policyProposals).length === 0) runScoring();
+		else game.refillVotingBag();
+		setVersion(v => v + 1);
+	}, [appendLog, game, runScoring]);
+
+	const finishCurrentRole = React.useCallback(() => {
+		const currentRoleName = game.data.currentRoleName;
+		if (!currentRoleName || game.data.phase !== GamePhaseEnum.action) return;
+
+		const role = game.data.roles[currentRoleName];
+		if (!role.data.usedActions.includes('basic')) role.data.usedActions.push('basic');
+		if (!role.data.usedActions.includes('free')) role.data.usedActions.push('free');
+		appendLog({ type: `${currentRoleName}:finish`, role: currentRoleName, label: 'Finish role' });
+
+		const activeRoles = game.activeRoleNames;
+		const index = activeRoles.indexOf(currentRoleName);
+		if (index < activeRoles.length - 1) {
+			game.data.currentRoleName = activeRoles[index + 1];
+		} else if (game.data.turn >= 5) {
+			runProduction();
+			return;
+		} else {
+			startNextTurn();
+		}
+		setVersion(v => v + 1);
+	}, [appendLog, game, runProduction, startNextTurn]);
+
+	const performTurnAction = React.useCallback(
+		<T extends ActionEventName>(type: T, input?: TurnActionInput<T>, label = actionLabel(type), payload?: unknown) => {
+			const currentRoleName = game.data.currentRoleName;
+			const roleName = game.getActionRole(type);
+			const kind = game.getActionKind(type);
+			if (!currentRoleName || !roleName || !kind) throw new Error(`Cannot perform ${type} right now`);
+			if (roleName !== currentRoleName) throw new Error(`${actionLabel(type)} is not ${currentRoleName}'s action`);
+			if (game.data.roles[currentRoleName].data.usedActions.includes(kind)) {
+				throw new Error(`${currentRoleName} already used a ${kind} action this turn`);
+			}
+			game.runActionNow(type, input as any);
+			game.data.roles[currentRoleName].data.usedActions.push(kind);
+			appendLog({ type, role: currentRoleName, label, payload: payload ?? input });
+			setVersion(v => v + 1);
+		},
+		[appendLog, game],
+	);
+
+	const playCard = React.useCallback(
+		(cardId: ActionCard['id']) => {
+			const currentRoleName = game.data.currentRoleName;
+			if (!currentRoleName) return;
+			const role = game.data.roles[currentRoleName];
+			if (role.data.usedActions.includes('basic')) throw new Error(`${currentRoleName} already used a main action`);
+			const card = actionCardsByRole[currentRoleName].find(item => item.id === cardId);
+			if (!card) throw new Error(`Unknown card: ${cardId}`);
+			if (!role.data.actionHand.includes(cardId)) throw new Error(`${card.name} is not in hand`);
+			if (!requirementsMet(game, card)) throw new Error(`${card.name} requirements are not met`);
+
+			role.data.actionHand = role.data.actionHand.filter(id => id !== cardId);
+			role.data.actionDiscard.push(cardId);
+			role.data.usedActions.push('basic');
+			applySimpleCardEffects(game, currentRoleName, card);
+			appendLog({
+				type: `${currentRoleName}:playCard`,
+				role: currentRoleName,
+				label: `Played ${card.name}`,
+				payload: {
+					cardId,
+					effects: card.stateEffects,
+				},
+			});
+			setVersion(v => v + 1);
+		},
+		[appendLog, game],
+	);
+
+	const manualAdjust = React.useCallback(
+		(adjustment: ManualAdjustment) => {
+			const role = game.data.roles[adjustment.role];
+			if (adjustment.resource) {
+				const resource = role.data.resources[adjustment.resource];
+				if (adjustment.amount >= 0) resource.add(adjustment.amount);
+				else
+					resource.remove(Math.abs(adjustment.amount), {
+						canTakeLoans: adjustment.resource === ResourceEnum.money,
+					} as any);
+			}
+			if (adjustment.score) role.data.score += adjustment.score;
+			appendLog({
+				type: 'game:manualAdjust',
+				role: adjustment.role,
+				label: 'Manual adjustment',
+				payload: adjustment,
+			});
+			setVersion(v => v + 1);
+		},
+		[appendLog, game],
+	);
+
+	const resolveElections = React.useCallback(
+		(input: PlayerInput['game:electionsCarryOut']) => {
+			game.resolveElections(input);
+			appendLog({ type: 'game:electionsCarryOut', label: 'Resolve elections', payload: input });
+			runScoring();
+		},
+		[appendLog, game, runScoring],
+	);
+
+	return useMemo(
+		() => ({
+			game,
+			playerCount,
+			sessionId,
+			actionLog,
+			apiError,
+			version,
+			resetGame,
+			performTurnAction,
+			playCard,
+			manualAdjust,
+			finishCurrentRole,
+			runProduction,
+			resolveElections,
+			runScoring,
+		}),
+		[
+			actionLog,
+			apiError,
+			finishCurrentRole,
+			game,
+			manualAdjust,
+			performTurnAction,
+			playCard,
+			playerCount,
+			resetGame,
+			resolveElections,
+			runProduction,
+			runScoring,
+			sessionId,
+			version,
+		],
+	);
+}
+
+function applySimpleCardEffects(game: Game, roleName: RoleName, card: ActionCard) {
+	const role = game.data.roles[roleName];
+	for (const effect of card.stateEffects) {
+		if (effect.type === 'money' && typeof effect.amount === 'number') {
+			if (effect.action === 'gain' || effect.action === 'receive') role.data.resources.money.add(effect.amount);
+			if (effect.action === 'spend' || effect.action === 'pay') {
+				role.data.resources.money.remove(effect.amount, { canTakeLoans: true } as any);
+			}
+		}
+		if (effect.type === 'resource' && typeof effect.amount === 'number' && effect.resource in role.data.resources) {
+			const resource = role.data.resources[effect.resource as Resource];
+			if (effect.action === 'gain' || effect.action === 'receive') resource.add(effect.amount);
+			if (effect.action === 'spend' || effect.action === 'pay' || effect.action === 'discard')
+				resource.remove(effect.amount);
+		}
+		if (effect.type === 'victory-points' && typeof effect.amount === 'number' && effect.action === 'gain') {
+			role.data.score += effect.amount;
+		}
+		if (effect.type === 'prosperity' && typeof effect.amount === 'number' && 'increaseProsperity' in role) {
+			for (let i = 0; i < effect.amount; ++i) role.increaseProsperity();
+		}
+		if (effect.type === 'vote' && effect.action === 'add-cubes' && typeof effect.amount === 'number') {
+			if (roleName !== RoleEnum.state) {
+				const playerRole = game.data.roles[roleName] as typeof game.data.roles.workingClass;
+				const toAdd = Math.min(effect.amount, playerRole.data.availableVotingCubes);
+				playerRole.data.availableVotingCubes -= toAdd;
+				game.data.board.votingCubeBag[roleName] += toAdd;
+			}
+		}
+		if (effect.type === 'capital' && effect.action === 'move-revenue-to-capital' && roleName === RoleEnum.capitalist) {
+			game.data.roles.capitalist.data.resources.money.transferRevenueToCapital();
+		}
+	}
+}
+
+export const GameContextProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+	const value = useGameControllerValue();
+	return <GameContext.Provider value={value}>{children}</GameContext.Provider>;
 };
+
+export function useGameController() {
+	return useContext(GameContext);
+}
+
+const useGame = () => useGameController().game;
 
 export default useGame;

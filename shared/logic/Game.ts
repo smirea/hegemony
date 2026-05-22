@@ -929,6 +929,55 @@ export default class Game {
 		return result;
 	}
 
+	runActionNow<T extends ActionEventName>(type: T, input?: T extends keyof PlayerInput ? PlayerInput[T] : never) {
+		const event = { type, data: input } as AnyActionEvent;
+		const [targetName, key, ...rest] = type.split(':');
+
+		if (!targetName || !key || rest.length) {
+			throw new Error(`malformed action event name "${type}"`);
+		}
+
+		const target: any = targetName === 'game' ? this : this.data.roles[targetName as RoleName];
+		if (!target) throw new Error(`unknown action event target "${targetName}"`);
+
+		const action: Action<any> = target.actions?.[key] || target.freeActions?.[key] || target.basicActions?.[key];
+		if (!action) throw new Error(`unknown action event key "${targetName}": "${key}"`);
+
+		const actionContext: RunContext<RoleName> = {
+			next: null as any,
+			queueIndex: null,
+			currentRole: this.data.currentRoleName ? this.data.roles[this.data.currentRoleName] : (null as any),
+		};
+		actionContext.next = this.createNext(actionContext);
+
+		if (action.condition) {
+			const errors = action
+				// @ts-ignore
+				.condition(actionContext, event.data)
+				.filter((c: any) => !c[1])
+				.map((c: any) => c[0]);
+			if (errors.length > 0) throw new Error(`Event(${type}) condition not met: ${errors.join(', ')}`);
+		}
+
+		if (action.playerInputSchema) {
+			try {
+				event.data = action.playerInputSchema.parse(event.data);
+			} catch (e) {
+				if (this.config.debug) console.log(e);
+				throw new Error(`Event(${type}) player input validation failed, does not match schema`);
+			}
+			if (action.validateInput) {
+				const errors = action
+					.validateInput(event.data)
+					.filter(x => !x[1])
+					.map(x => x[0]);
+				if (errors.length > 0) throw new Error(`Event(${type}) player input validation failed: ${errors.join(', ')}`);
+			}
+		}
+
+		action.run.bind(target)(event.data);
+	}
+
 	async tick() {
 		try {
 			await this.unsafeTick();

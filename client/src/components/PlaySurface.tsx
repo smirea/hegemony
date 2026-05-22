@@ -1,0 +1,2253 @@
+import React from 'react';
+import styled from '@emotion/styled';
+import _ from 'lodash';
+import {
+	GamePhaseEnum,
+	PolicyEnum,
+	ResourceEnum,
+	RoleEnum,
+	WorkerTypeEnum,
+	type Company,
+	type CompanyWorker,
+	type CompanyWorkerType,
+	type Industry,
+	type PolicyName,
+	type PolicyValue,
+	type Resource,
+	type RoleName,
+	type TradeableResource,
+	type WageId,
+} from 'shared/logic/types';
+import { actionCardsByRole, type ActionCard } from 'shared/logic/cards/actionCards';
+
+import { assetUrl } from 'client/utils/api';
+import colors, { colorsRGBA } from 'client/utils/colors';
+import { useGameController } from 'client/utils/useGame';
+import {
+	companyCapacity,
+	companyStatus,
+	currentRoleDone,
+	eligibleAssignmentTargets,
+	exportAnalytics,
+	getAssignableWorkers,
+	getUnionStats,
+	industryLabels,
+	policyLabels,
+	resourceLabels,
+	roleLabels,
+	roleMoneyValue,
+	roleScore,
+	wageLabels,
+	workerLabel,
+} from 'client/utils/gameView';
+
+import ResourceIcon from './ResourceIcon';
+import RoleIcon from './RoleIcon';
+import MoneyResourceIcon from './icons/MoneyResourceIcon';
+
+type WorkingMiddleRole = typeof RoleEnum.workingClass | typeof RoleEnum.middleClass;
+type CompanyOwnerRole = typeof RoleEnum.middleClass | typeof RoleEnum.capitalist | typeof RoleEnum.state;
+
+const tradeableResources = [
+	ResourceEnum.food,
+	ResourceEnum.luxury,
+	ResourceEnum.healthcare,
+	ResourceEnum.education,
+] as const;
+const allResources = [
+	ResourceEnum.money,
+	ResourceEnum.food,
+	ResourceEnum.luxury,
+	ResourceEnum.healthcare,
+	ResourceEnum.education,
+	ResourceEnum.influence,
+] as const;
+const ownerRoles = [RoleEnum.capitalist, RoleEnum.middleClass, RoleEnum.state] as const;
+
+const PlaySurface: React.FC = () => {
+	const controller = useGameController();
+	const { game } = controller;
+
+	return (
+		<Root>
+			<TopBar>
+				<BrandBlock>
+					<Title>Hegemony</Title>
+					<Subtitle>Round {game.data.round} / 5</Subtitle>
+				</BrandBlock>
+				<PhaseStrip>
+					{Object.values(GamePhaseEnum)
+						.filter(phase => phase !== GamePhaseEnum.setup)
+						.map(phase => (
+							<PhasePill key={phase} data-active={game.data.phase === phase}>
+								{phase}
+							</PhasePill>
+						))}
+				</PhaseStrip>
+				<HeaderMetric>
+					<span>Turn</span>
+					<b>{game.data.turn || 1} / 5</b>
+				</HeaderMetric>
+				<HeaderMetric>
+					<span>Current</span>
+					<b>{game.data.currentRoleName ? roleLabels[game.data.currentRoleName] : 'System'}</b>
+				</HeaderMetric>
+				<PlayerCount>
+					{[2, 3, 4].map(count => (
+						<button
+							key={count}
+							type='button'
+							data-active={controller.playerCount === count}
+							onClick={() => controller.resetGame(count)}
+						>
+							{count}P
+						</button>
+					))}
+				</PlayerCount>
+			</TopBar>
+
+			<Layout>
+				<MainColumn>
+					<Scoreboard />
+					<CompanyBoard />
+					<BottomGrid>
+						<PoliciesPanel />
+						<ExportPanel />
+						<MarketsPanel />
+					</BottomGrid>
+				</MainColumn>
+				<SideColumn>
+					<CurrentPlayerPanel />
+					<ElectionsPanel />
+					<ManualAdjustmentPanel />
+					<ActionLogPanel />
+				</SideColumn>
+			</Layout>
+		</Root>
+	);
+};
+
+export default PlaySurface;
+
+const Scoreboard: React.FC = () => {
+	const { game } = useGameController();
+	return (
+		<ScoreRoot>
+			{game.activeRoleNames.map(role => (
+				<ScoreCard key={role} role={role} data-active={game.data.currentRoleName === role}>
+					<RoleIcon role={role} size={2.25} />
+					<div>
+						<strong>{roleLabels[role]}</strong>
+						<span>{roleScore(game, role)} VP</span>
+					</div>
+					<ResourceInline>
+						<MoneyResourceIcon height={0.8} />
+						{roleMoneyValue(game, role)}
+					</ResourceInline>
+				</ScoreCard>
+			))}
+		</ScoreRoot>
+	);
+};
+
+const CompanyBoard: React.FC = () => {
+	const { game } = useGameController();
+	return (
+		<BoardRoot>
+			<BoardHeader>
+				<div>
+					<PanelTitle>Company Board</PanelTitle>
+					<PanelSubtitle>Operational status, wages, production, open slots</PanelSubtitle>
+				</div>
+				<Legend>
+					<span data-status='operational'>Operational</span>
+					<span data-status='partial'>Partial</span>
+					<span data-status='strike'>Strike</span>
+					<span data-status='empty'>Open</span>
+				</Legend>
+			</BoardHeader>
+			{ownerRoles.map(role => {
+				const companies = game.data.roles[role].data.companies;
+				const capacity = companyCapacity(role);
+				return (
+					<Sector key={role} role={role}>
+						<SectorHeader>
+							<div className='row' data-align='center' data-spacing='.5'>
+								<RoleIcon role={role} size={1.75} />
+								<strong>{roleLabels[role]}</strong>
+							</div>
+							<span>
+								{companies.filter(company => game.isCompanyOperationalFor(company)).length} / {companies.length}{' '}
+								operational
+							</span>
+						</SectorHeader>
+						<CompanyGrid role={role}>
+							{companies.map(company => (
+								<CompanyTile key={company.id} company={company} owner={role} />
+							))}
+							{Array.from({ length: Math.max(0, capacity - companies.length) }, (_, index) => (
+								<EmptyCompanySlot key={`${role}:${index}`} role={role}>
+									+
+								</EmptyCompanySlot>
+							))}
+						</CompanyGrid>
+					</Sector>
+				);
+			})}
+		</BoardRoot>
+	);
+};
+
+const CompanyTile: React.FC<{ company: Company; owner: CompanyOwnerRole }> = ({ company, owner }) => {
+	const { game } = useGameController();
+	const def = game.getCompanyDefinition(company.id);
+	const status = companyStatus(game, company);
+	const production =
+		def.production +
+		(owner === RoleEnum.capitalist && (company.automationToken || def.fullyAutomated)
+			? (def.productionFromAutomation ?? 0)
+			: 0) +
+		(owner === RoleEnum.middleClass && company.workers.length === def.workers.length
+			? (def.productionFromOptionalWorkers ?? 0)
+			: 0);
+
+	return (
+		<CompanyTileRoot industry={def.industry} data-status={status}>
+			<CompanyTop>
+				<strong title={def.name}>{def.name}</strong>
+				<span>
+					{def.cost}
+					<MoneyResourceIcon height={0.58} />
+				</span>
+			</CompanyTop>
+			<CompanyMiddle>
+				<ProductionBadge industry={def.industry}>
+					{production}
+					<ResourceIcon name={def.industry} height={0.9} color='white' />
+				</ProductionBadge>
+				<WorkerSlots>
+					{def.fullyAutomated ? (
+						<AutoWorker>Auto</AutoWorker>
+					) : (
+						def.workers.map((slot, index) => {
+							const workerId = company.workers[index];
+							return (
+								<WorkerSlot
+									key={`${company.id}:${index}`}
+									slotType={slot.type}
+									worker={workerId ? game.getWorkerById(workerId).worker : null}
+									optional={slot.optional}
+								/>
+							);
+						})
+					)}
+				</WorkerSlots>
+			</CompanyMiddle>
+			<CompanyBottom>
+				<WageStrip>
+					{(['l1', 'l2', 'l3'] as const).map(wage => (
+						<span key={wage} data-active={company.wages === wage} data-disabled={!game.isWageAllowed(wage)}>
+							{wageLabels[wage]} {def.wages[wage] || '-'}
+						</span>
+					))}
+				</WageStrip>
+				{company.automationToken || def.fullyAutomated ? <SmallFlag>Machine</SmallFlag> : null}
+				{company.strike ? <SmallFlag data-alert>Strike</SmallFlag> : null}
+			</CompanyBottom>
+		</CompanyTileRoot>
+	);
+};
+
+const WorkerSlot: React.FC<{ slotType: CompanyWorkerType; worker: CompanyWorker | null; optional?: boolean }> = ({
+	slotType,
+	worker,
+	optional,
+}) => {
+	const type = worker?.type ?? slotType;
+	return (
+		<WorkerDot type={type} data-filled={!!worker} data-optional={optional} data-committed={!!worker?.committed}>
+			{worker ? (worker.role === RoleEnum.workingClass ? 'W' : 'M') : slotType === WorkerTypeEnum.unskilled ? '*' : ' '}
+		</WorkerDot>
+	);
+};
+
+const PoliciesPanel: React.FC = () => {
+	const { game } = useGameController();
+	return (
+		<Panel>
+			<PanelTitle>Politics</PanelTitle>
+			<PolicyGrid>
+				{Object.entries(game.data.board.policies).map(([policy, value], index) => {
+					const proposal = game.data.board.policyProposals[policy as PolicyName];
+					return (
+						<React.Fragment key={policy}>
+							<PolicyNameCell policy={policy as PolicyName}>
+								<span>{index + 1}</span>
+								{policyLabels[policy as PolicyName]}
+							</PolicyNameCell>
+							{([0, 1, 2] as const).map(section => (
+								<PolicyCell key={section} data-active={value === section}>
+									{'ABC'[section]}
+									{proposal?.value === section ? <RoleIcon role={proposal.role} size={1.05} /> : null}
+								</PolicyCell>
+							))}
+						</React.Fragment>
+					);
+				})}
+			</PolicyGrid>
+		</Panel>
+	);
+};
+
+const ExportPanel: React.FC = () => {
+	const { game } = useGameController();
+	const card = game.foreignMarketCard;
+	const image = assetUrl(card.frontImage);
+	const rows = exportAnalytics(game);
+	return (
+		<Panel>
+			<PanelHeader>
+				<div>
+					<PanelTitle>Export Market</PanelTitle>
+					<PanelSubtitle>{card.name}</PanelSubtitle>
+				</div>
+				{image ? <CardThumb src={image} alt={card.name} /> : null}
+			</PanelHeader>
+			<ExportRows>
+				{rows.map(row => (
+					<ExportRow key={row.key} data-positive={row.delta >= 0}>
+						<ResourceIcon name={row.resource} height={1} />
+						<span>
+							{row.resources} {'->'} {row.money}
+						</span>
+						<b>{row.unitValue.toFixed(1)}</b>
+						<small>
+							#{row.rank}/{row.total} {row.delta >= 0 ? '+' : ''}
+							{row.delta.toFixed(1)}
+						</small>
+					</ExportRow>
+				))}
+			</ExportRows>
+		</Panel>
+	);
+};
+
+const MarketsPanel: React.FC = () => {
+	const { game } = useGameController();
+	return (
+		<Panel>
+			<PanelTitle>Markets</PanelTitle>
+			<MarketSection>
+				<strong>Capitalist</strong>
+				<MarketCards>
+					{game.data.roles.capitalist.data.companyMarket.map(id => (
+						<MiniCompany key={id} company={{ id, workers: [], wages: game.getWageId() }} />
+					))}
+				</MarketCards>
+			</MarketSection>
+			{game.data.roles.middleClass.active ? (
+				<MarketSection>
+					<strong>Middle Class</strong>
+					<MarketCards>
+						{game.data.roles.middleClass.data.companyMarket.map(id => (
+							<MiniCompany key={id} company={{ id, workers: [], wages: game.getWageId() }} />
+						))}
+					</MarketCards>
+				</MarketSection>
+			) : null}
+			<MarketSection>
+				<strong>Business Deals</strong>
+				<DealCards>
+					{game.data.board.businessDealCards.map(id => {
+						const card = game.data.board.decks.businessDealDeck.getOriginalCard(id);
+						return (
+							<DealCard key={id}>
+								<b>{card.name}</b>
+								<span>Cost {card.cost}</span>
+								<small>
+									Food {card.goods.food ?? 0} / Lux {card.goods.luxury ?? 0}
+								</small>
+							</DealCard>
+						);
+					})}
+				</DealCards>
+			</MarketSection>
+		</Panel>
+	);
+};
+
+const MiniCompany: React.FC<{ company: Company }> = ({ company }) => {
+	const { game } = useGameController();
+	const def = game.getCompanyDefinition(company.id);
+	return (
+		<MiniCompanyRoot industry={def.industry} title={def.name}>
+			<strong>{def.name}</strong>
+			<span>
+				{def.production}
+				<ResourceIcon name={def.industry} height={0.85} color='white' />
+			</span>
+		</MiniCompanyRoot>
+	);
+};
+
+const CurrentPlayerPanel: React.FC = () => {
+	const controller = useGameController();
+	const { game } = controller;
+	const role = game.data.currentRoleName;
+	const [error, setError] = React.useState<string | null>(null);
+	const safe = (fn: () => void) => {
+		try {
+			fn();
+			setError(null);
+		} catch (e) {
+			setError(e instanceof Error ? e.message : String(e));
+		}
+	};
+
+	if (!role) {
+		return (
+			<Panel>
+				<PanelTitle>System Phase</PanelTitle>
+				<PanelSubtitle>{game.data.phase}</PanelSubtitle>
+				{game.data.phase === GamePhaseEnum.production ? (
+					<PrimaryButton type='button' onClick={() => safe(controller.runProduction)}>
+						Run Production
+					</PrimaryButton>
+				) : null}
+			</Panel>
+		);
+	}
+
+	return (
+		<Panel>
+			<PanelHeader>
+				<div className='row' data-align='center' data-spacing='.5'>
+					<RoleIcon role={role} size={2.4} />
+					<div>
+						<PanelTitle>{roleLabels[role]}</PanelTitle>
+						<PanelSubtitle>{game.data.roles[role].data.usedActions.join(' + ') || 'No actions used'}</PanelSubtitle>
+					</div>
+				</div>
+				<PrimaryButton
+					type='button'
+					disabled={!currentRoleDone(game)}
+					onClick={() => safe(controller.finishCurrentRole)}
+				>
+					Next
+				</PrimaryButton>
+			</PanelHeader>
+			<RoleResources role={role} />
+			<CardHand role={role} onPlay={cardId => safe(() => controller.playCard(cardId))} />
+			<ActionControls role={role} safe={safe} />
+			{error ? <ErrorText>{error}</ErrorText> : null}
+		</Panel>
+	);
+};
+
+const RoleResources: React.FC<{ role: RoleName }> = ({ role }) => {
+	const { game } = useGameController();
+	const data = game.data.roles[role].data as any;
+	return (
+		<ResourceGrid>
+			<ResourceMetric>
+				<span>VP</span>
+				<b>{roleScore(game, role)}</b>
+			</ResourceMetric>
+			{role === RoleEnum.capitalist ? (
+				<>
+					<ResourceMetric>
+						<span>Revenue</span>
+						<b>{data.resources.money.revenue}</b>
+					</ResourceMetric>
+					<ResourceMetric>
+						<span>Capital</span>
+						<b>{data.resources.money.capital}</b>
+					</ResourceMetric>
+				</>
+			) : (
+				<ResourceMetric>
+					<span>Money</span>
+					<b>{data.resources.money.value}</b>
+				</ResourceMetric>
+			)}
+			{allResources
+				.filter(resource => resource !== ResourceEnum.money)
+				.map(resource => (
+					<ResourceMetric key={resource}>
+						<span>{resourceLabels[resource]}</span>
+						<b>{data.resources[resource]?.value ?? 0}</b>
+					</ResourceMetric>
+				))}
+			{role === RoleEnum.workingClass || role === RoleEnum.middleClass ? (
+				<>
+					<ResourceMetric>
+						<span>Population</span>
+						<b>{game.data.roles[role].getPopulation()}</b>
+					</ResourceMetric>
+					<ResourceMetric>
+						<span>Prosperity</span>
+						<b>{game.data.roles[role].getProsperityValue()}</b>
+					</ResourceMetric>
+				</>
+			) : null}
+		</ResourceGrid>
+	);
+};
+
+const CardHand: React.FC<{ role: RoleName; onPlay: (cardId: ActionCard['id']) => void }> = ({ role, onPlay }) => {
+	const { game } = useGameController();
+	const hand = game.data.roles[role].data.actionHand
+		.map(cardId => actionCardsByRole[role].find(card => card.id === cardId))
+		.filter(Boolean) as ActionCard[];
+	return (
+		<HandStrip>
+			{hand.map(card => {
+				const image = assetUrl(card.frontImage);
+				const requirements = card.requirements
+					?.map(requirement => (requirement.type === 'policy' ? requirement.policies.join('/') : requirement.type))
+					.join(', ');
+				return (
+					<ActionCardButton key={card.id} type='button' onClick={() => onPlay(card.id)}>
+						{image ? <img src={image} alt='' /> : null}
+						<strong>{_.startCase(card.name.toLowerCase())}</strong>
+						<span>{requirements || 'No requirement'}</span>
+					</ActionCardButton>
+				);
+			})}
+		</HandStrip>
+	);
+};
+
+const ActionControls: React.FC<{ role: RoleName; safe: (fn: () => void) => void }> = ({ role, safe }) => {
+	return (
+		<ActionSections>
+			<TurnActions role={role} safe={safe} />
+			{role === RoleEnum.workingClass || role === RoleEnum.middleClass ? (
+				<>
+					<WorkerAssignment role={role} safe={safe} />
+					<BuyGoods role={role} safe={safe} />
+					<UseServices role={role} safe={safe} />
+				</>
+			) : null}
+			<PoliticalActions role={role} safe={safe} />
+			{role === RoleEnum.middleClass || role === RoleEnum.capitalist ? (
+				<>
+					<CompanyActions role={role} safe={safe} />
+					<PriceWageActions role={role} safe={safe} />
+					<ForeignMarketAction role={role} safe={safe} />
+				</>
+			) : null}
+			{role === RoleEnum.capitalist ? <CapitalistActions safe={safe} /> : null}
+			{role === RoleEnum.state ? <StateActions safe={safe} /> : null}
+			{role === RoleEnum.workingClass ? <WorkingClassActions safe={safe} /> : null}
+		</ActionSections>
+	);
+};
+
+const TurnActions: React.FC<{ role: RoleName; safe: (fn: () => void) => void }> = ({ role, safe }) => {
+	const controller = useGameController();
+	return (
+		<ActionSection>
+			<SectionTitle>Turn</SectionTitle>
+			<ButtonRow>
+				<button type='button' onClick={() => safe(() => controller.performTurnAction(`${role}:pass` as any))}>
+					Pass Main
+				</button>
+				<button type='button' onClick={() => safe(() => controller.performTurnAction(`${role}:skip` as any))}>
+					Skip Free
+				</button>
+				<button type='button' onClick={() => safe(controller.finishCurrentRole)}>
+					Finish Role
+				</button>
+			</ButtonRow>
+		</ActionSection>
+	);
+};
+
+const PoliticalActions: React.FC<{ role: RoleName; safe: (fn: () => void) => void }> = ({ role, safe }) => {
+	const { game, performTurnAction } = useGameController();
+	const firstPolicy = Object.values(PolicyEnum).find(policy => {
+		const value = game.data.board.policies[policy];
+		return value < 2 && !game.data.board.policyProposals[policy];
+	});
+	const [policy, setPolicy] = React.useState<PolicyName>(firstPolicy ?? PolicyEnum.fiscalPolicy);
+	const current = game.data.board.policies[policy];
+	const values = ([current - 1, current + 1] as PolicyValue[]).filter(value => value >= 0 && value <= 2);
+	const [value, setValue] = React.useState<PolicyValue>((values[0] ?? current) as PolicyValue);
+
+	React.useEffect(() => {
+		const nextValues = (
+			[game.data.board.policies[policy] - 1, game.data.board.policies[policy] + 1] as PolicyValue[]
+		).filter(item => item >= 0 && item <= 2);
+		setValue((nextValues[0] ?? game.data.board.policies[policy]) as PolicyValue);
+	}, [game.data.board.policies, policy]);
+
+	return (
+		<ActionSection>
+			<SectionTitle>Politics</SectionTitle>
+			<FormRow>
+				<select value={policy} onChange={event => setPolicy(event.target.value as PolicyName)}>
+					{Object.values(PolicyEnum).map(item => (
+						<option key={item} value={item}>
+							{policyLabels[item]}
+						</option>
+					))}
+				</select>
+				<select value={value} onChange={event => setValue(Number(event.target.value) as PolicyValue)}>
+					{values.map(item => (
+						<option key={item} value={item}>
+							{'ABC'[item]}
+						</option>
+					))}
+				</select>
+				<button
+					type='button'
+					onClick={() =>
+						safe(() => performTurnAction(`${role}:proposeBill` as any, { policy, value } as any, 'Propose bill'))
+					}
+				>
+					Propose
+				</button>
+			</FormRow>
+			<ButtonRow>
+				{role !== RoleEnum.state ? (
+					<button type='button' onClick={() => safe(() => performTurnAction(`${role}:applyPoliticalPressure` as any))}>
+						+3 Cubes
+					</button>
+				) : null}
+			</ButtonRow>
+		</ActionSection>
+	);
+};
+
+const WorkerAssignment: React.FC<{ role: WorkingMiddleRole; safe: (fn: () => void) => void }> = ({ role, safe }) => {
+	const { game, performTurnAction } = useGameController();
+	const workers = getAssignableWorkers(game, role);
+	const targets = eligibleAssignmentTargets(game, role);
+	const [target, setTarget] = React.useState(targets[0]?.id ?? '');
+	const [selected, setSelected] = React.useState<number[]>([]);
+
+	React.useEffect(() => {
+		setTarget(targets[0]?.id ?? '');
+		setSelected([]);
+	}, [game.data.round, game.data.turn, role]);
+
+	const toggleWorker = (id: number) => {
+		setSelected(current => (current.includes(id) ? current.filter(item => item !== id) : [...current, id].slice(0, 3)));
+	};
+
+	return (
+		<ActionSection>
+			<SectionTitle>Assign Workers</SectionTitle>
+			<FormRow>
+				<select value={target} onChange={event => setTarget(event.target.value)}>
+					{targets.map(item => (
+						<option key={item.id} value={item.id}>
+							{item.label}
+						</option>
+					))}
+				</select>
+				<button
+					type='button'
+					disabled={!selected.length || !target}
+					onClick={() =>
+						safe(() => {
+							const input = selected.map(workerId => {
+								if (target.startsWith('union:')) return { target: 'union', workerId };
+								return { target: 'company', workerId, companyId: target };
+							});
+							performTurnAction(`${role}:assignWorkers` as any, input as any, 'Assign workers');
+						})
+					}
+				>
+					Assign {selected.length || ''}
+				</button>
+			</FormRow>
+			<WorkerPicker>
+				{workers.map(worker => (
+					<button
+						key={worker.id}
+						type='button'
+						data-selected={selected.includes(worker.id)}
+						onClick={() => toggleWorker(worker.id)}
+					>
+						{workerLabel(worker)} #{worker.id}
+					</button>
+				))}
+			</WorkerPicker>
+			{role === RoleEnum.workingClass ? <UnionReadiness /> : null}
+		</ActionSection>
+	);
+};
+
+const UnionReadiness: React.FC = () => {
+	const { game } = useGameController();
+	return (
+		<UnionGrid>
+			{getUnionStats(game).map(stat => (
+				<UnionCell key={stat.industry} data-ready={stat.ready} data-built={stat.hasUnion}>
+					<ResourceIcon name={stat.industry} height={0.95} />
+					<span>{stat.working}/4</span>
+				</UnionCell>
+			))}
+		</UnionGrid>
+	);
+};
+
+const BuyGoods: React.FC<{ role: WorkingMiddleRole; safe: (fn: () => void) => void }> = ({ role, safe }) => {
+	const { performTurnAction } = useGameController();
+	const [resource, setResource] = React.useState<Resource>(ResourceEnum.food);
+	const [source, setSource] = React.useState('capitalist');
+	const [count, setCount] = React.useState(1);
+	return (
+		<ActionSection>
+			<SectionTitle>Buy Goods</SectionTitle>
+			<FormRow>
+				<select value={resource} onChange={event => setResource(event.target.value as Resource)}>
+					{[...tradeableResources, ResourceEnum.influence].map(item => (
+						<option key={item} value={item}>
+							{resourceLabels[item]}
+						</option>
+					))}
+				</select>
+				<select value={source} onChange={event => setSource(event.target.value)}>
+					<option value='capitalist'>Capitalist</option>
+					<option value='middleClass'>Middle</option>
+					<option value='state'>State</option>
+					<option value='foreign-market'>Foreign</option>
+				</select>
+				<input value={count} min={1} type='number' onChange={event => setCount(Number(event.target.value))} />
+				<button
+					type='button'
+					onClick={() =>
+						safe(() =>
+							performTurnAction(
+								`${role}:buyGoodsAndServices` as any,
+								[{ resource, source, count }] as any,
+								`Buy ${resourceLabels[resource]}`,
+							),
+						)
+					}
+				>
+					Buy
+				</button>
+			</FormRow>
+		</ActionSection>
+	);
+};
+
+const UseServices: React.FC<{ role: WorkingMiddleRole; safe: (fn: () => void) => void }> = ({ role, safe }) => {
+	const { game, performTurnAction } = useGameController();
+	const workers = game.data.roles[role].data.workers;
+	const [workerId, setWorkerId] = React.useState(workers[0]?.id ?? 0);
+	const [type, setType] = React.useState<CompanyWorkerType>(WorkerTypeEnum.food);
+	return (
+		<ActionSection>
+			<SectionTitle>Needs</SectionTitle>
+			<ButtonRow>
+				<button type='button' onClick={() => safe(() => performTurnAction(`${role}:useHealthcare` as any))}>
+					Use Health
+				</button>
+				<button type='button' onClick={() => safe(() => performTurnAction(`${role}:useLuxury` as any))}>
+					Use Luxury
+				</button>
+				<button type='button' onClick={() => safe(() => performTurnAction(`${role}:payLoan` as any))}>
+					Pay Loan
+				</button>
+			</ButtonRow>
+			<FormRow>
+				<select value={workerId} onChange={event => setWorkerId(Number(event.target.value))}>
+					{workers.map(worker => (
+						<option key={worker.id} value={worker.id}>
+							#{worker.id} {workerLabel(worker)}
+						</option>
+					))}
+				</select>
+				<select value={type} onChange={event => setType(event.target.value as CompanyWorkerType)}>
+					{Object.values(WorkerTypeEnum)
+						.filter(item => item !== WorkerTypeEnum.unskilled)
+						.map(item => (
+							<option key={item} value={item}>
+								{industryLabels[item as Industry]}
+							</option>
+						))}
+				</select>
+				<button
+					type='button'
+					onClick={() =>
+						safe(() => performTurnAction(`${role}:useEducation` as any, { workerId, type } as any, 'Use Education'))
+					}
+				>
+					Educate
+				</button>
+			</FormRow>
+		</ActionSection>
+	);
+};
+
+const CompanyActions: React.FC<{
+	role: typeof RoleEnum.middleClass | typeof RoleEnum.capitalist;
+	safe: (fn: () => void) => void;
+}> = ({ role, safe }) => {
+	const { game, performTurnAction } = useGameController();
+	const market = game.data.roles[role].data.companyMarket;
+	const companies = game.data.roles[role].data.companies;
+	const [buildId, setBuildId] = React.useState(market[0] ?? '');
+	const [sellId, setSellId] = React.useState(companies[0]?.id ?? '');
+
+	React.useEffect(() => {
+		setBuildId(market[0] ?? '');
+		setSellId(companies[0]?.id ?? '');
+	}, [game.data.turn, market.length, companies.length]);
+
+	const autofillWorkers = () => {
+		if (!buildId) return [];
+		const def = game.getCompanyDefinition(buildId);
+		const candidates =
+			role === RoleEnum.middleClass
+				? getAssignableWorkers(game, RoleEnum.middleClass)
+				: [
+						...getAssignableWorkers(game, RoleEnum.workingClass),
+						...(game.data.roles.middleClass.active ? getAssignableWorkers(game, RoleEnum.middleClass) : []),
+					];
+		const result: number[] = [];
+		for (const slot of def.workers.filter(slot => !slot.optional)) {
+			const candidate = candidates.find(worker => {
+				if (result.includes(worker.id)) return false;
+				if (!slot.roles.includes(worker.role)) return false;
+				return slot.type === WorkerTypeEnum.unskilled || slot.type === worker.type;
+			});
+			if (candidate) result.push(candidate.id);
+		}
+		return game.canWorkersFillCompany(result, buildId) ? result : [];
+	};
+
+	return (
+		<ActionSection>
+			<SectionTitle>Companies</SectionTitle>
+			<FormRow>
+				<select value={buildId} onChange={event => setBuildId(event.target.value)}>
+					{market.map(id => (
+						<option key={id} value={id}>
+							{game.getCompanyDefinition(id).name}
+						</option>
+					))}
+				</select>
+				<button
+					type='button'
+					disabled={!buildId}
+					onClick={() =>
+						safe(() =>
+							performTurnAction(
+								`${role}:buildCompany` as any,
+								{ companyId: buildId, workers: autofillWorkers() } as any,
+								'Build company',
+							),
+						)
+					}
+				>
+					Build
+				</button>
+			</FormRow>
+			<FormRow>
+				<select value={sellId} onChange={event => setSellId(event.target.value)}>
+					{companies.map(company => (
+						<option key={company.id} value={company.id}>
+							{game.getCompanyDefinition(company.id).name}
+						</option>
+					))}
+				</select>
+				<button
+					type='button'
+					disabled={!sellId}
+					onClick={() => safe(() => performTurnAction(`${role}:sellCompany` as any, sellId as any))}
+				>
+					Sell
+				</button>
+			</FormRow>
+			{role === RoleEnum.middleClass ? (
+				<ButtonRow>
+					<button
+						type='button'
+						disabled={!sellId}
+						onClick={() => safe(() => performTurnAction('middleClass:extraShift', sellId as any))}
+					>
+						Extra Shift
+					</button>
+				</ButtonRow>
+			) : null}
+		</ActionSection>
+	);
+};
+
+const PriceWageActions: React.FC<{
+	role: typeof RoleEnum.middleClass | typeof RoleEnum.capitalist;
+	safe: (fn: () => void) => void;
+}> = ({ role, safe }) => {
+	const { game, performTurnAction } = useGameController();
+	const [resource, setResource] = React.useState<TradeableResource>(ResourceEnum.food);
+	const [price, setPrice] = React.useState<PolicyValue>(1);
+	const [companyId, setCompanyId] = React.useState(game.data.roles[role].data.companies[0]?.id ?? '');
+	const [wage, setWage] = React.useState<WageId>(game.getWageId());
+
+	return (
+		<ActionSection>
+			<SectionTitle>Prices & Wages</SectionTitle>
+			<FormRow>
+				<select value={resource} onChange={event => setResource(event.target.value as TradeableResource)}>
+					{tradeableResources.map(item => (
+						<option key={item} value={item}>
+							{resourceLabels[item]}
+						</option>
+					))}
+				</select>
+				<select value={price} onChange={event => setPrice(Number(event.target.value) as PolicyValue)}>
+					<option value={0}>Low</option>
+					<option value={1}>Mid</option>
+					<option value={2}>High</option>
+				</select>
+				<button
+					type='button'
+					onClick={() =>
+						safe(() => performTurnAction(`${role}:adjustPrices` as any, { [resource]: price } as any, 'Adjust price'))
+					}
+				>
+					Set
+				</button>
+			</FormRow>
+			<FormRow>
+				<select value={companyId} onChange={event => setCompanyId(event.target.value)}>
+					{game.data.roles[role].data.companies.map(company => (
+						<option key={company.id} value={company.id}>
+							{game.getCompanyDefinition(company.id).name}
+						</option>
+					))}
+				</select>
+				<select value={wage} onChange={event => setWage(event.target.value as WageId)}>
+					{(['l1', 'l2', 'l3'] as const).map(item => (
+						<option key={item} value={item}>
+							{wageLabels[item]}
+						</option>
+					))}
+				</select>
+				<button
+					type='button'
+					onClick={() =>
+						safe(() => performTurnAction(`${role}:adjustWages` as any, [{ companyId, wages: wage }] as any))
+					}
+				>
+					Wage
+				</button>
+			</FormRow>
+		</ActionSection>
+	);
+};
+
+const ForeignMarketAction: React.FC<{ role: RoleName; safe: (fn: () => void) => void }> = ({ role, safe }) => {
+	const { game, performTurnAction } = useGameController();
+	const rows = exportAnalytics(game);
+	const [selection, setSelection] = React.useState<Record<string, boolean>>({});
+	const payload = Object.fromEntries(
+		tradeableResources.map(resource => [resource, [!!selection[`${resource}:0`], !!selection[`${resource}:1`]]]),
+	);
+	return (
+		<ActionSection>
+			<SectionTitle>Foreign Market</SectionTitle>
+			<TransactionPicker>
+				{rows.map(row => (
+					<button
+						key={row.key}
+						type='button'
+						data-selected={selection[row.key]}
+						onClick={() => setSelection(current => ({ ...current, [row.key]: !current[row.key] }))}
+					>
+						<ResourceIcon name={row.resource} height={0.9} />
+						{row.resources}
+						{'->'}
+						{row.money}
+					</button>
+				))}
+			</TransactionPicker>
+			<ButtonRow>
+				<button
+					type='button'
+					onClick={() => safe(() => performTurnAction(`${role}:sellToForeignMarket` as any, payload as any))}
+				>
+					Sell Selected
+				</button>
+			</ButtonRow>
+		</ActionSection>
+	);
+};
+
+const CapitalistActions: React.FC<{ safe: (fn: () => void) => void }> = ({ safe }) => {
+	const { game, performTurnAction } = useGameController();
+	const deals = game.data.board.businessDealCards;
+	const [dealId, setDealId] = React.useState(deals[0] ?? '');
+	const [storage, setStorage] = React.useState<TradeableResource>(ResourceEnum.food);
+	const [bonusCompany, setBonusCompany] = React.useState(game.data.roles.capitalist.data.companies[0]?.id ?? '');
+	return (
+		<ActionSection>
+			<SectionTitle>Capital</SectionTitle>
+			<FormRow>
+				<select value={dealId} onChange={event => setDealId(event.target.value)}>
+					{deals.map(id => (
+						<option key={id} value={id}>
+							{game.data.board.decks.businessDealDeck.getOriginalCard(id).name}
+						</option>
+					))}
+				</select>
+				<button
+					type='button'
+					disabled={!dealId}
+					onClick={() => {
+						const card = game.data.board.decks.businessDealDeck.getOriginalCard(dealId);
+						safe(() =>
+							performTurnAction(
+								'capitalist:makeBusinessDeal',
+								{
+									id: dealId,
+									storage: { food: card.goods.food ?? 0, luxury: card.goods.luxury ?? 0 },
+									freeTradeZone: {},
+								},
+								'Business deal',
+							),
+						);
+					}}
+				>
+					Deal
+				</button>
+			</FormRow>
+			<ButtonRow>
+				<button type='button' onClick={() => safe(() => performTurnAction('capitalist:lobby'))}>
+					Lobby
+				</button>
+				<button type='button' onClick={() => safe(() => performTurnAction('capitalist:payLoan'))}>
+					Pay Loan
+				</button>
+			</ButtonRow>
+			<FormRow>
+				<select value={storage} onChange={event => setStorage(event.target.value as TradeableResource)}>
+					{tradeableResources.map(item => (
+						<option key={item} value={item}>
+							{resourceLabels[item]}
+						</option>
+					))}
+				</select>
+				<button type='button' onClick={() => safe(() => performTurnAction('capitalist:buyStorage', storage))}>
+					Buy Storage
+				</button>
+			</FormRow>
+			<FormRow>
+				<select value={bonusCompany} onChange={event => setBonusCompany(event.target.value)}>
+					{game.data.roles.capitalist.data.companies.map(company => (
+						<option key={company.id} value={company.id}>
+							{game.getCompanyDefinition(company.id).name}
+						</option>
+					))}
+				</select>
+				<button
+					type='button'
+					disabled={!bonusCompany}
+					onClick={() => safe(() => performTurnAction('capitalist:giveBonus', bonusCompany))}
+				>
+					Bonus
+				</button>
+			</FormRow>
+		</ActionSection>
+	);
+};
+
+const WorkingClassActions: React.FC<{ safe: (fn: () => void) => void }> = ({ safe }) => {
+	const { game, performTurnAction } = useGameController();
+	const strikeTargets = ownerRoles
+		.flatMap(role => game.data.roles[role].data.companies)
+		.filter(company =>
+			company.workers.some(workerId => game.getWorkerById(workerId).roleName === RoleEnum.workingClass),
+		);
+	const [companyId, setCompanyId] = React.useState(strikeTargets[0]?.id ?? '');
+	return (
+		<ActionSection>
+			<SectionTitle>Labor Pressure</SectionTitle>
+			<FormRow>
+				<select value={companyId} onChange={event => setCompanyId(event.target.value)}>
+					{strikeTargets.map(company => (
+						<option key={company.id} value={company.id}>
+							{game.getCompanyDefinition(company.id).name}
+						</option>
+					))}
+				</select>
+				<button
+					type='button'
+					disabled={!companyId}
+					onClick={() => safe(() => performTurnAction('workingClass:strike', [companyId]))}
+				>
+					Strike
+				</button>
+			</FormRow>
+			<ButtonRow>
+				<button type='button' onClick={() => safe(() => performTurnAction('workingClass:demonstration'))}>
+					Demonstrate
+				</button>
+			</ButtonRow>
+		</ActionSection>
+	);
+};
+
+const StateActions: React.FC<{ safe: (fn: () => void) => void }> = ({ safe }) => {
+	const { performTurnAction } = useGameController();
+	const [target, setTarget] = React.useState(RoleEnum.workingClass);
+	const [influence, setInfluence] = React.useState(1);
+	return (
+		<ActionSection>
+			<SectionTitle>State</SectionTitle>
+			<FormRow>
+				<select value={target} onChange={event => setTarget(event.target.value as typeof RoleEnum.workingClass)}>
+					{[RoleEnum.workingClass, RoleEnum.middleClass, RoleEnum.capitalist].map(role => (
+						<option key={role} value={role}>
+							{roleLabels[role]}
+						</option>
+					))}
+				</select>
+				<button type='button' onClick={() => safe(() => performTurnAction('state:meetWithPartyMps', target))}>
+					Meet MPs
+				</button>
+			</FormRow>
+			<FormRow>
+				<input
+					value={influence}
+					min={0}
+					max={3}
+					type='number'
+					onChange={event => setInfluence(Number(event.target.value))}
+				/>
+				<button type='button' onClick={() => safe(() => performTurnAction('state:campaign', influence))}>
+					Campaign
+				</button>
+			</FormRow>
+			<ButtonRow>
+				<button
+					type='button'
+					onClick={() => safe(() => performTurnAction('state:extraTax', [RoleEnum.workingClass, RoleEnum.capitalist]))}
+				>
+					Extra Tax
+				</button>
+				<button type='button' onClick={() => safe(() => performTurnAction('state:payLoan'))}>
+					Pay Loan
+				</button>
+			</ButtonRow>
+		</ActionSection>
+	);
+};
+
+const ElectionsPanel: React.FC = () => {
+	const { game, resolveElections } = useGameController();
+	const proposals = Object.entries(game.data.board.policyProposals).filter(([, proposal]) => proposal);
+	const [votes, setVotes] = React.useState<Record<string, Record<string, boolean>>>({});
+	const [influence, setInfluence] = React.useState<Record<string, Record<string, number>>>({});
+
+	if (game.data.phase !== GamePhaseEnum.elections || proposals.length === 0) return null;
+
+	const toggle = (policy: string, role: RoleName) => {
+		setVotes(current => ({
+			...current,
+			[policy]: {
+				...current[policy],
+				[role]: !(current[policy]?.[role] ?? game.data.board.policyProposals[policy as PolicyName]?.role === role),
+			},
+		}));
+	};
+
+	return (
+		<Panel>
+			<PanelTitle>Elections</PanelTitle>
+			<PanelSubtitle>Draws 5 cubes per proposal, then applies influence.</PanelSubtitle>
+			{proposals.map(([policy, proposal]) => (
+				<ElectionCard key={policy}>
+					<strong>
+						{policyLabels[policy as PolicyName]} {'->'} {'ABC'[proposal!.value]}
+					</strong>
+					{game.activeRoleNames.map(role => (
+						<ElectionVote key={role}>
+							<label>
+								<input
+									type='checkbox'
+									checked={votes[policy]?.[role] ?? proposal!.role === role}
+									onChange={() => toggle(policy, role)}
+								/>
+								{roleLabels[role]}
+							</label>
+							<input
+								type='number'
+								min={0}
+								value={influence[policy]?.[role] ?? 0}
+								onChange={event =>
+									setInfluence(current => ({
+										...current,
+										[policy]: { ...current[policy], [role]: Number(event.target.value) },
+									}))
+								}
+							/>
+						</ElectionVote>
+					))}
+				</ElectionCard>
+			))}
+			<PrimaryButton
+				type='button'
+				onClick={() => {
+					const input = Object.fromEntries(
+						proposals.map(([policy, proposal]) => [
+							policy,
+							{
+								preferences: Object.fromEntries(
+									game.activeRoleNames.map(role => [role, votes[policy]?.[role] ?? proposal!.role === role]),
+								),
+								influence: influence[policy] ?? {},
+							},
+						]),
+					);
+					resolveElections(input as any);
+				}}
+			>
+				Resolve Elections
+			</PrimaryButton>
+		</Panel>
+	);
+};
+
+const ManualAdjustmentPanel: React.FC = () => {
+	const { game, manualAdjust } = useGameController();
+	const [role, setRole] = React.useState<RoleName>(game.activeRoleNames[0]);
+	const [resource, setResource] = React.useState<Resource>(ResourceEnum.money);
+	const [amount, setAmount] = React.useState(1);
+	const [score, setScore] = React.useState(0);
+	return (
+		<Panel>
+			<PanelTitle>Fast Fix</PanelTitle>
+			<PanelSubtitle>For card effects that need table judgement.</PanelSubtitle>
+			<FormRow>
+				<select value={role} onChange={event => setRole(event.target.value as RoleName)}>
+					{game.activeRoleNames.map(item => (
+						<option key={item} value={item}>
+							{roleLabels[item]}
+						</option>
+					))}
+				</select>
+				<select value={resource} onChange={event => setResource(event.target.value as Resource)}>
+					{allResources.map(item => (
+						<option key={item} value={item}>
+							{resourceLabels[item]}
+						</option>
+					))}
+				</select>
+				<input value={amount} type='number' onChange={event => setAmount(Number(event.target.value))} />
+				<button type='button' onClick={() => manualAdjust({ role, resource, amount })}>
+					Apply
+				</button>
+			</FormRow>
+			<FormRow>
+				<input value={score} type='number' onChange={event => setScore(Number(event.target.value))} />
+				<button type='button' onClick={() => manualAdjust({ role, score, amount: 0 })}>
+					VP
+				</button>
+			</FormRow>
+		</Panel>
+	);
+};
+
+const ActionLogPanel: React.FC = () => {
+	const { actionLog, sessionId, apiError } = useGameController();
+	return (
+		<Panel>
+			<PanelHeader>
+				<div>
+					<PanelTitle>Action Log</PanelTitle>
+					<PanelSubtitle>
+						{sessionId ? `Server session ${sessionId.slice(0, 8)}` : 'Starting server session'}
+					</PanelSubtitle>
+				</div>
+				<LogCount>{actionLog.length}</LogCount>
+			</PanelHeader>
+			{apiError ? <ErrorText>{apiError}</ErrorText> : null}
+			<LogList>
+				{actionLog
+					.toReversed()
+					.slice(0, 18)
+					.map(action => (
+						<LogItem key={`${action.id}:${action.at}`}>
+							<span>{action.id}</span>
+							<div>
+								<strong>{action.label}</strong>
+								<small>{action.role ? roleLabels[action.role as RoleName] : action.type}</small>
+							</div>
+						</LogItem>
+					))}
+			</LogList>
+		</Panel>
+	);
+};
+
+const Root = styled.div`
+	min-height: 100vh;
+	padding: 1rem;
+	color: ${colors.text};
+	background:
+		linear-gradient(rgba(${colorsRGBA.bodyBackground}, 0.92), rgba(${colorsRGBA.bodyBackground}, 0.96)),
+		url('/src/assets/images/backgroundArrowPattern.svg');
+
+	input,
+	select {
+		border: 1px solid rgba(255, 255, 255, 0.14);
+		border-radius: 4px;
+		background: rgba(0, 0, 0, 0.22);
+		color: ${colors.text};
+		padding: 0.42rem 0.45rem;
+		font-size: 0.72rem;
+	}
+
+	button {
+		border: 1px solid rgba(255, 255, 255, 0.14);
+		border-radius: 4px;
+		background: rgba(255, 255, 255, 0.08);
+		color: ${colors.text};
+		padding: 0.42rem 0.5rem;
+		font-size: 0.72rem;
+		font-weight: 700;
+		cursor: pointer;
+		transition:
+			background 150ms ease,
+			border-color 150ms ease;
+	}
+
+	button:hover:not(:disabled) {
+		background: rgba(255, 255, 255, 0.16);
+		border-color: rgba(255, 255, 255, 0.3);
+	}
+
+	button:disabled {
+		opacity: 0.42;
+		cursor: not-allowed;
+	}
+`;
+
+const TopBar = styled.header`
+	display: grid;
+	grid-template-columns: auto 1fr auto auto auto;
+	align-items: center;
+	gap: 1rem;
+	margin-bottom: 1rem;
+`;
+
+const BrandBlock = styled.div`
+	display: flex;
+	flex-direction: column;
+`;
+
+const Title = styled.h1`
+	margin: 0;
+	font-size: 1.6rem;
+	line-height: 1;
+	letter-spacing: 0;
+`;
+
+const Subtitle = styled.span`
+	color: ${colors.textMuted};
+	font-size: 0.78rem;
+`;
+
+const PhaseStrip = styled.div`
+	display: flex;
+	align-items: center;
+	gap: 0.35rem;
+	min-width: 0;
+`;
+
+const PhasePill = styled.span`
+	flex: 0 0 auto;
+	padding: 0.42rem 0.6rem;
+	border: 1px solid rgba(255, 255, 255, 0.14);
+	border-radius: 4px;
+	font-size: 0.72rem;
+	text-transform: uppercase;
+	color: ${colors.textMuted};
+
+	&[data-active='true'] {
+		color: ${colors.text};
+		background: rgba(255, 255, 255, 0.12);
+		border-color: rgba(255, 255, 255, 0.32);
+	}
+`;
+
+const HeaderMetric = styled.div`
+	display: flex;
+	flex-direction: column;
+	gap: 0.12rem;
+	min-width: 5rem;
+
+	span {
+		color: ${colors.textMuted};
+		font-size: 0.7rem;
+		text-transform: uppercase;
+	}
+
+	b {
+		font-size: 0.9rem;
+	}
+`;
+
+const PlayerCount = styled.div`
+	display: flex;
+	border: 1px solid rgba(255, 255, 255, 0.16);
+	border-radius: 5px;
+	overflow: hidden;
+
+	button {
+		border: 0;
+		padding: 0.55rem 0.7rem;
+		background: transparent;
+		color: ${colors.textMuted};
+		cursor: pointer;
+	}
+
+	button[data-active='true'] {
+		background: rgba(255, 255, 255, 0.16);
+		color: ${colors.text};
+	}
+`;
+
+const Layout = styled.div`
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 27rem;
+	gap: 1rem;
+	align-items: start;
+`;
+
+const MainColumn = styled.main`
+	display: flex;
+	flex-direction: column;
+	gap: 1rem;
+	min-width: 0;
+`;
+
+const SideColumn = styled.aside`
+	display: flex;
+	flex-direction: column;
+	gap: 1rem;
+	max-height: calc(100vh - 5rem);
+	overflow: auto;
+	padding-right: 0.2rem;
+`;
+
+const Panel = styled.section`
+	background: rgba(${colorsRGBA.board}, 0.9);
+	border: 1px solid rgba(255, 255, 255, 0.12);
+	border-radius: 6px;
+	padding: 0.85rem;
+	box-shadow: 0 10px 35px rgba(0, 0, 0, 0.16);
+`;
+
+const PanelHeader = styled.div`
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem;
+	margin-bottom: 0.75rem;
+`;
+
+const PanelTitle = styled.h2`
+	margin: 0;
+	font-size: 0.95rem;
+	line-height: 1.1;
+	letter-spacing: 0;
+`;
+
+const PanelSubtitle = styled.div`
+	color: ${colors.textMuted};
+	font-size: 0.74rem;
+	margin-top: 0.18rem;
+`;
+
+const ScoreRoot = styled.div`
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 0.65rem;
+`;
+
+const ScoreCard = styled.div<{ role: RoleName }>`
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 0.65rem;
+	min-height: 4.2rem;
+	padding: 0.7rem;
+	border-radius: 6px;
+	background: rgba(0, 0, 0, 0.22);
+	box-shadow: inset 0 0 0 2px ${p => colors.role[p.role]};
+	transition:
+		transform 180ms ease,
+		background 180ms ease;
+
+	&[data-active='true'] {
+		transform: translateY(-2px);
+		background: rgba(255, 255, 255, 0.1);
+	}
+
+	strong,
+	span {
+		display: block;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	span {
+		color: ${colors.textMuted};
+		font-size: 0.8rem;
+	}
+`;
+
+const ResourceInline = styled.div`
+	display: flex;
+	align-items: center;
+	gap: 0.25rem;
+	font-weight: 700;
+`;
+
+const BoardRoot = styled.section`
+	background: rgba(${colorsRGBA.board}, 0.82);
+	border: 1px solid rgba(255, 255, 255, 0.12);
+	border-radius: 6px;
+	padding: 1rem;
+`;
+
+const BoardHeader = styled.div`
+	display: flex;
+	align-items: start;
+	justify-content: space-between;
+	gap: 1rem;
+	margin-bottom: 0.9rem;
+`;
+
+const Legend = styled.div`
+	display: flex;
+	gap: 0.35rem;
+	flex-wrap: wrap;
+
+	span {
+		padding: 0.3rem 0.45rem;
+		border-radius: 4px;
+		font-size: 0.7rem;
+		background: rgba(255, 255, 255, 0.08);
+	}
+
+	span[data-status='operational'] {
+		box-shadow: inset 0 -2px 0 #56d364;
+	}
+	span[data-status='partial'] {
+		box-shadow: inset 0 -2px 0 #f0c44c;
+	}
+	span[data-status='strike'] {
+		box-shadow: inset 0 -2px 0 ${colors.role.workingClass};
+	}
+`;
+
+const Sector = styled.div<{ role: CompanyOwnerRole }>`
+	padding: 0.75rem;
+	border: 1px solid rgba(255, 255, 255, 0.1);
+	border-left: 4px solid ${p => colors.role[p.role]};
+	border-radius: 5px;
+	background: rgba(0, 0, 0, 0.12);
+
+	& + & {
+		margin-top: 0.75rem;
+	}
+`;
+
+const SectorHeader = styled.div`
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	margin-bottom: 0.65rem;
+
+	span {
+		color: ${colors.textMuted};
+		font-size: 0.78rem;
+	}
+`;
+
+const CompanyGrid = styled.div<{ role: CompanyOwnerRole }>`
+	display: grid;
+	grid-template-columns: repeat(
+		${p => (p.role === RoleEnum.capitalist ? 6 : p.role === RoleEnum.middleClass ? 4 : 3)},
+		minmax(0, 1fr)
+	);
+	gap: 0.55rem;
+`;
+
+const CompanyTileRoot = styled.article<{ industry: Industry }>`
+	min-height: 9.2rem;
+	display: flex;
+	flex-direction: column;
+	border-radius: 5px;
+	overflow: hidden;
+	background: linear-gradient(rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.16)), ${p => colors.industry[p.industry]};
+	box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+	transition:
+		transform 160ms ease,
+		filter 160ms ease,
+		box-shadow 160ms ease;
+
+	&:hover {
+		transform: translateY(-2px);
+		filter: brightness(1.06);
+	}
+
+	&[data-status='empty'] {
+		filter: saturate(0.55) brightness(0.78);
+	}
+
+	&[data-status='partial'] {
+		box-shadow:
+			inset 0 0 0 1px rgba(255, 255, 255, 0.22),
+			0 0 0 2px #f0c44c;
+	}
+
+	&[data-status='strike'] {
+		animation: pulseStrike 1.4s ease-in-out infinite;
+	}
+
+	@keyframes pulseStrike {
+		0%,
+		100% {
+			box-shadow: 0 0 0 1px ${colors.role.workingClass};
+		}
+		50% {
+			box-shadow: 0 0 0 4px ${colors.role.workingClass};
+		}
+	}
+`;
+
+const CompanyTop = styled.div`
+	display: flex;
+	align-items: start;
+	justify-content: space-between;
+	gap: 0.45rem;
+	min-height: 2.4rem;
+	padding: 0.45rem 0.5rem;
+	background: rgba(0, 0, 0, 0.42);
+
+	strong {
+		font-size: 0.72rem;
+		line-height: 1.12;
+		letter-spacing: 0;
+	}
+
+	span {
+		display: flex;
+		align-items: center;
+		gap: 0.16rem;
+		font-size: 0.72rem;
+		flex: 0 0 auto;
+	}
+`;
+
+const CompanyMiddle = styled.div`
+	flex: 1 1 auto;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.4rem;
+	padding: 0.55rem;
+`;
+
+const ProductionBadge = styled.div<{ industry: Industry }>`
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.28rem;
+	min-width: 2.55rem;
+	height: 2.2rem;
+	border-radius: 4px;
+	font-size: 1.15rem;
+	font-weight: 800;
+	background: rgba(0, 0, 0, 0.34);
+`;
+
+const WorkerSlots = styled.div`
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 0.22rem;
+	flex-wrap: wrap;
+	min-width: 0;
+`;
+
+const WorkerDot = styled.span<{ type: CompanyWorkerType }>`
+	width: 1.48rem;
+	height: 1.48rem;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 999px;
+	border: 1px dashed rgba(255, 255, 255, 0.62);
+	background: rgba(0, 0, 0, 0.2);
+	color: ${colors.text};
+	font-size: 0.62rem;
+	font-weight: 800;
+	transition: transform 160ms ease;
+
+	&[data-filled='true'] {
+		border-style: solid;
+		border-color: rgba(255, 255, 255, 0.86);
+		background: ${p => colors.worker[p.type]};
+		color: #111;
+	}
+
+	&[data-optional='true'] {
+		opacity: 0.72;
+	}
+
+	&[data-committed='true'] {
+		transform: rotate(90deg);
+	}
+`;
+
+const AutoWorker = styled.span`
+	border-radius: 999px;
+	padding: 0.36rem 0.48rem;
+	background: rgba(255, 255, 255, 0.18);
+	font-size: 0.72rem;
+	font-weight: 800;
+`;
+
+const CompanyBottom = styled.div`
+	display: flex;
+	align-items: center;
+	gap: 0.35rem;
+	min-height: 1.8rem;
+	padding: 0.35rem 0.45rem;
+	background: rgba(0, 0, 0, 0.26);
+`;
+
+const WageStrip = styled.div`
+	flex: 1 1 auto;
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 0.18rem;
+
+	span {
+		text-align: center;
+		font-size: 0.64rem;
+		border-radius: 3px;
+		padding: 0.18rem 0.12rem;
+		background: rgba(255, 255, 255, 0.1);
+		color: ${colors.textMuted};
+	}
+
+	span[data-active='true'] {
+		background: rgba(255, 255, 255, 0.28);
+		color: ${colors.text};
+		font-weight: 800;
+	}
+
+	span[data-disabled='true'] {
+		opacity: 0.34;
+	}
+`;
+
+const SmallFlag = styled.span`
+	flex: 0 0 auto;
+	padding: 0.18rem 0.3rem;
+	border-radius: 3px;
+	font-size: 0.58rem;
+	font-weight: 800;
+	background: rgba(255, 255, 255, 0.16);
+
+	&[data-alert='true'] {
+		background: ${colors.role.workingClass};
+	}
+`;
+
+const EmptyCompanySlot = styled.div<{ role: CompanyOwnerRole }>`
+	min-height: 9.2rem;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 5px;
+	border: 1px dashed ${p => colors.role[p.role]};
+	color: ${p => colors.role[p.role]};
+	background: rgba(255, 255, 255, 0.035);
+	font-size: 1.35rem;
+`;
+
+const BottomGrid = styled.div`
+	display: grid;
+	grid-template-columns: 1.05fr 1fr 1.2fr;
+	gap: 1rem;
+	align-items: start;
+`;
+
+const PolicyGrid = styled.div`
+	display: grid;
+	grid-template-columns: minmax(7rem, 1fr) repeat(3, 2.6rem);
+	gap: 0.25rem;
+`;
+
+const PolicyNameCell = styled.div<{ policy: PolicyName }>`
+	display: flex;
+	align-items: center;
+	gap: 0.42rem;
+	padding: 0.34rem 0.45rem;
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.08);
+	font-size: 0.78rem;
+
+	span {
+		width: 1.35rem;
+		height: 1.35rem;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		border-radius: 999px;
+		background: ${p => colors.policies[p.policy]};
+		font-weight: 800;
+	}
+`;
+
+const PolicyCell = styled.div`
+	min-height: 1.95rem;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.18rem;
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.06);
+	color: ${colors.textMuted};
+	font-weight: 700;
+
+	&[data-active='true'] {
+		background: rgba(255, 255, 255, 0.22);
+		color: ${colors.text};
+	}
+`;
+
+const CardThumb = styled.img`
+	width: 3.3rem;
+	aspect-ratio: 0.7;
+	object-fit: cover;
+	border-radius: 4px;
+`;
+
+const ExportRows = styled.div`
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 0.35rem;
+`;
+
+const ExportRow = styled.div`
+	display: grid;
+	grid-template-columns: auto 1fr auto;
+	align-items: center;
+	gap: 0.35rem;
+	padding: 0.35rem;
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.06);
+
+	span,
+	small {
+		font-size: 0.7rem;
+	}
+
+	small {
+		grid-column: 2 / span 2;
+		color: ${colors.textMuted};
+	}
+
+	&[data-positive='true'] small {
+		color: #7ee787;
+	}
+`;
+
+const MarketSection = styled.div`
+	& + & {
+		margin-top: 0.7rem;
+	}
+
+	> strong {
+		display: block;
+		margin-bottom: 0.35rem;
+		font-size: 0.78rem;
+		color: ${colors.textMuted};
+	}
+`;
+
+const MarketCards = styled.div`
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 0.35rem;
+`;
+
+const MiniCompanyRoot = styled.div<{ industry: Industry }>`
+	min-height: 3.1rem;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.35rem;
+	padding: 0.35rem;
+	border-radius: 4px;
+	background: ${p => colors.industry[p.industry]};
+
+	strong {
+		font-size: 0.68rem;
+		line-height: 1.1;
+	}
+
+	span {
+		display: flex;
+		align-items: center;
+		gap: 0.18rem;
+		font-weight: 800;
+	}
+`;
+
+const DealCards = styled.div`
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 0.35rem;
+`;
+
+const DealCard = styled.div`
+	padding: 0.42rem;
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.07);
+
+	b,
+	span,
+	small {
+		display: block;
+	}
+
+	b {
+		font-size: 0.7rem;
+	}
+
+	span,
+	small {
+		font-size: 0.68rem;
+		color: ${colors.textMuted};
+	}
+`;
+
+const ResourceGrid = styled.div`
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 0.35rem;
+	margin-bottom: 0.75rem;
+`;
+
+const ResourceMetric = styled.div`
+	min-width: 0;
+	padding: 0.4rem;
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.06);
+
+	span,
+	b {
+		display: block;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	span {
+		font-size: 0.64rem;
+		color: ${colors.textMuted};
+	}
+
+	b {
+		font-size: 0.9rem;
+	}
+`;
+
+const HandStrip = styled.div`
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 0.35rem;
+	margin-bottom: 0.75rem;
+`;
+
+const ActionCardButton = styled.button`
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 0.25rem;
+	min-height: 7rem;
+	padding: 0.35rem;
+	border: 1px solid rgba(255, 255, 255, 0.14);
+	border-radius: 5px;
+	background: rgba(255, 255, 255, 0.06);
+	color: ${colors.text};
+	text-align: left;
+	cursor: pointer;
+	transition:
+		transform 150ms ease,
+		border-color 150ms ease;
+
+	&:hover {
+		transform: translateY(-2px);
+		border-color: rgba(255, 255, 255, 0.35);
+	}
+
+	img {
+		width: 100%;
+		aspect-ratio: 0.72;
+		object-fit: cover;
+		border-radius: 3px;
+	}
+
+	strong {
+		font-size: 0.62rem;
+		line-height: 1.05;
+	}
+
+	span {
+		color: ${colors.textMuted};
+		font-size: 0.58rem;
+	}
+`;
+
+const ActionSections = styled.div`
+	display: flex;
+	flex-direction: column;
+	gap: 0.55rem;
+`;
+
+const ActionSection = styled.div`
+	padding: 0.55rem;
+	border-radius: 5px;
+	background: rgba(255, 255, 255, 0.045);
+`;
+
+const SectionTitle = styled.h3`
+	margin: 0 0 0.45rem;
+	font-size: 0.74rem;
+	color: ${colors.textMuted};
+	text-transform: uppercase;
+	letter-spacing: 0;
+`;
+
+const ButtonRow = styled.div`
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.35rem;
+
+	button {
+		flex: 1 1 auto;
+	}
+`;
+
+const FormRow = styled.div`
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 0.75fr) auto auto;
+	gap: 0.35rem;
+
+	& + & {
+		margin-top: 0.35rem;
+	}
+
+	input,
+	select,
+	button {
+		min-width: 0;
+	}
+`;
+
+const PrimaryButton = styled.button`
+	border: 0;
+	border-radius: 4px;
+	padding: 0.55rem 0.65rem;
+	background: rgba(255, 255, 255, 0.18);
+	color: ${colors.text};
+	font-weight: 800;
+	cursor: pointer;
+
+	&:disabled {
+		cursor: not-allowed;
+		opacity: 0.42;
+	}
+`;
+
+const WorkerPicker = styled.div`
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.28rem;
+	margin-top: 0.45rem;
+
+	button {
+		border: 1px solid rgba(255, 255, 255, 0.12);
+		border-radius: 999px;
+		padding: 0.25rem 0.44rem;
+		background: transparent;
+		color: ${colors.textMuted};
+		font-size: 0.66rem;
+		cursor: pointer;
+	}
+
+	button[data-selected='true'] {
+		background: rgba(255, 255, 255, 0.22);
+		color: ${colors.text};
+	}
+`;
+
+const UnionGrid = styled.div`
+	display: grid;
+	grid-template-columns: repeat(5, minmax(0, 1fr));
+	gap: 0.28rem;
+	margin-top: 0.45rem;
+`;
+
+const UnionCell = styled.div`
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.2rem;
+	padding: 0.28rem;
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.06);
+	font-size: 0.66rem;
+
+	&[data-ready='true'] {
+		background: rgba(126, 231, 135, 0.18);
+	}
+
+	&[data-built='true'] {
+		background: rgba(255, 255, 255, 0.2);
+	}
+`;
+
+const TransactionPicker = styled.div`
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 0.28rem;
+	margin-bottom: 0.4rem;
+
+	button {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.2rem;
+		border: 1px solid rgba(255, 255, 255, 0.12);
+		border-radius: 4px;
+		background: transparent;
+		color: ${colors.textMuted};
+		padding: 0.3rem;
+		font-size: 0.68rem;
+	}
+
+	button[data-selected='true'] {
+		background: rgba(255, 255, 255, 0.18);
+		color: ${colors.text};
+	}
+`;
+
+const ElectionCard = styled.div`
+	padding: 0.5rem;
+	border-radius: 5px;
+	background: rgba(255, 255, 255, 0.055);
+
+	& + & {
+		margin-top: 0.45rem;
+	}
+
+	> strong {
+		display: block;
+		margin-bottom: 0.35rem;
+	}
+`;
+
+const ElectionVote = styled.div`
+	display: grid;
+	grid-template-columns: 1fr 4rem;
+	gap: 0.35rem;
+	align-items: center;
+	margin-top: 0.25rem;
+
+	label {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		font-size: 0.75rem;
+	}
+`;
+
+const LogCount = styled.div`
+	width: 2rem;
+	height: 2rem;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 999px;
+	background: rgba(255, 255, 255, 0.14);
+	font-weight: 800;
+`;
+
+const LogList = styled.div`
+	display: flex;
+	flex-direction: column;
+	gap: 0.35rem;
+	max-height: 19rem;
+	overflow: auto;
+`;
+
+const LogItem = styled.div`
+	display: grid;
+	grid-template-columns: 1.7rem minmax(0, 1fr);
+	gap: 0.45rem;
+	align-items: start;
+	padding: 0.42rem;
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.05);
+	animation: logIn 180ms ease;
+
+	> span {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		height: 1.45rem;
+		border-radius: 999px;
+		background: rgba(255, 255, 255, 0.1);
+		font-size: 0.68rem;
+	}
+
+	strong,
+	small {
+		display: block;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	small {
+		color: ${colors.textMuted};
+	}
+
+	@keyframes logIn {
+		from {
+			opacity: 0;
+			transform: translateY(-4px);
+		}
+		to {
+			opacity: 1;
+			transform: translateY(0);
+		}
+	}
+`;
+
+const ErrorText = styled.div`
+	margin-top: 0.55rem;
+	padding: 0.5rem;
+	border-radius: 4px;
+	background: rgba(237, 28, 37, 0.18);
+	color: #ffb4b4;
+	font-size: 0.76rem;
+`;
