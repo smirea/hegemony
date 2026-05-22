@@ -46,6 +46,7 @@ import {
 
 import ResourceIcon from './ResourceIcon';
 import RoleIcon from './RoleIcon';
+import AnyWorkerIcon from './icons/AnyWorkerIcon';
 import MoneyResourceIcon from './icons/MoneyResourceIcon';
 import WorkerIcon from './icons/WorkerIcon';
 
@@ -365,18 +366,26 @@ const WorkerSlot: React.FC<{ slotType: CompanyWorkerType; worker: CompanyWorker 
 	optional,
 }) => {
 	const type = worker?.type ?? slotType;
-	const emptyLabel = slotType === WorkerTypeEnum.unskilled ? '+' : slotType.slice(0, 1).toUpperCase();
+	const title = worker
+		? `${roleLabels[worker.role]} ${workerTypeLabel(worker.type)} worker`
+		: `${optional ? 'Optional ' : ''}${workerTypeLabel(slotType)} slot`;
 	return (
-		<WorkerDot type={type} data-filled={!!worker} data-optional={optional} data-committed={!!worker?.committed}>
+		<WorkerDot
+			type={type}
+			title={title}
+			data-filled={!!worker}
+			data-optional={optional}
+			data-committed={!!worker?.committed}
+		>
 			{worker ? (
 				<WorkerIcon
 					role={worker.role}
 					type={worker.type}
 					status={worker.committed ? 'committed' : 'uncommitted'}
-					height={0.9}
+					height={0.96}
 				/>
 			) : (
-				emptyLabel
+				<AnyWorkerIcon type={slotType} height={0.82} />
 			)}
 		</WorkerDot>
 	);
@@ -4720,8 +4729,8 @@ const WorkerSlots = styled.div`
 `;
 
 const WorkerDot = styled.span<{ type: CompanyWorkerType }>`
-	width: 1.05rem;
-	height: 1.05rem;
+	width: 1.14rem;
+	height: 1.14rem;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -4732,6 +4741,17 @@ const WorkerDot = styled.span<{ type: CompanyWorkerType }>`
 	font-size: 0.5rem;
 	font-weight: 800;
 	transition: transform 160ms ease;
+
+	&[data-filled='false'] {
+		color: ${p => colors.worker[p.type]};
+		border-color: rgba(255, 255, 255, 0.45);
+		background: rgba(0, 0, 0, 0.28);
+	}
+
+	&[data-filled='false'] svg {
+		opacity: 0.9;
+		filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.55));
+	}
 
 	&[data-filled='true'] {
 		border-style: solid;
