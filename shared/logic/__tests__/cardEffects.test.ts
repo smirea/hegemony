@@ -1,0 +1,211 @@
+import { expect, test } from 'vitest';
+
+import Game from '../Game';
+import { applyCardEffects, isCardRequirementMet } from '../cardEffects';
+import { PolicyEnum, RoleEnum } from '../types';
+
+import type { ActionCard } from '../cards/actionCards';
+
+function setupGame() {
+	const game = new Game({
+		players: [
+			{ name: 'Working Class', role: RoleEnum.workingClass },
+			{ name: 'Middle Class', role: RoleEnum.middleClass },
+			{ name: 'Capitalist Class', role: RoleEnum.capitalist },
+			{ name: 'State', role: RoleEnum.state },
+		],
+	});
+	game.setupBoard();
+	game.setupRound();
+	return game;
+}
+
+function testCard(stateEffects: ActionCard['stateEffects']): ActionCard {
+	return {
+		id: 'test-card',
+		name: 'Test Card',
+		rawText: '',
+		frontImage: 'fixtures/assets/decks-sorted/test.png',
+		backImage: null,
+		source: { deck: 'test', file: 'test.png' },
+		stateEffectsCoverage: 'complete',
+		stateEffects,
+	} as unknown as ActionCard;
+}
+
+test('transfers explicit money and resources to target roles', () => {
+	const game = setupGame();
+	const stateMoney = game.data.roles.state.data.resources.money.value;
+	const workingMoney = game.data.roles.workingClass.data.resources.money.value;
+	const workingHealthcare = game.data.roles.workingClass.data.resources.healthcare.value;
+
+	const effects = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([
+			{ type: 'money', action: 'provide', amount: 15, target: RoleEnum.workingClass },
+			{ type: 'resource', action: 'provide', resource: 'healthcare', amount: 1, target: RoleEnum.workingClass },
+		]),
+	);
+
+	expect(effects.every(effect => effect.applied)).toBe(true);
+	expect(game.data.roles.state.data.resources.money.value).toBe(stateMoney - 15);
+	expect(game.data.roles.workingClass.data.resources.money.value).toBe(workingMoney + 15);
+	expect(game.data.roles.workingClass.data.resources.healthcare.value).toBe(workingHealthcare + 1);
+});
+
+test('resolves per-worker amounts and policy-gated effects', () => {
+	const game = setupGame();
+	game.data.board.policies.taxation = 0;
+	const unemployed = game.data.roles.workingClass.data.workers.filter(
+		worker => !worker.company && !worker.union,
+	).length;
+
+	const effects = applyCardEffects(
+		game,
+		RoleEnum.workingClass,
+		testCard([
+			{
+				type: 'victory-points',
+				action: 'gain',
+				amount: { type: 'per', amount: 2, per: 'unemployed-worker', target: 'self' },
+				target: 'self',
+			},
+			{
+				type: 'money',
+				action: 'gain',
+				amount: 99,
+				target: 'self',
+				condition: { type: 'policy', mode: 'all', policies: ['3C'] },
+			},
+		]),
+	);
+
+	expect(game.data.roles.workingClass.data.score).toBe(unemployed * 2);
+	expect(effects[1]).toMatchObject({ applied: false, note: 'condition not met' });
+});
+
+test('treats supply and foreign market targets as costs paid by the player', () => {
+	const game = setupGame();
+	const money = game.data.roles.workingClass.data.resources.money.value;
+	game.data.roles.workingClass.data.resources.food.add(3);
+
+	applyCardEffects(
+		game,
+		RoleEnum.workingClass,
+		testCard([
+			{ type: 'money', action: 'spend', amount: 5, target: 'supply' },
+			{
+				type: 'resource',
+				action: 'sell',
+				resource: 'food',
+				amount: { type: 'up-to', amount: 2 },
+				target: 'foreign-market',
+			},
+		]),
+	);
+
+	expect(game.data.roles.workingClass.data.resources.money.value).toBe(money - 5);
+	expect(game.data.roles.workingClass.data.resources.food.value).toBe(1);
+});
+
+test('uses the previous resource purchase cost for fraction money effects', () => {
+	const game = setupGame();
+	const money = game.data.roles.workingClass.data.resources.money.value;
+	const stateMoney = game.data.roles.state.data.resources.money.value;
+	const healthcarePrice = game.data.roles.state.getPrice('healthcare');
+
+	applyCardEffects(
+		game,
+		RoleEnum.workingClass,
+		testCard([
+			{
+				type: 'resource',
+				action: 'buy',
+				resource: 'healthcare',
+				amount: { type: 'up-to', amount: 'population' },
+				source: 'state',
+				target: 'self',
+			},
+			{
+				type: 'money',
+				action: 'pay',
+				amount: { type: 'fraction', numerator: 1, denominator: 2, of: 'cost', round: 'up' },
+				source: 'self',
+				target: 'state',
+			},
+		]),
+	);
+
+	const expectedCost = Math.ceil((healthcarePrice * game.data.roles.workingClass.getPopulation()) / 2);
+	expect(game.data.roles.workingClass.data.resources.healthcare.value).toBe(
+		game.data.roles.workingClass.getPopulation(),
+	);
+	expect(game.data.roles.workingClass.data.resources.money.value).toBe(money - expectedCost);
+	expect(game.data.roles.state.data.resources.money.value).toBe(stateMoney + expectedCost);
+});
+
+test('changes and proposes policy values', () => {
+	const game = setupGame();
+
+	applyCardEffects(
+		game,
+		RoleEnum.capitalist,
+		testCard([
+			{ type: 'policy', action: 'change', policy: PolicyEnum.taxation, value: 2 },
+			{ type: 'policy', action: 'propose', value: '4A' },
+		]),
+	);
+
+	expect(game.data.board.policies.taxation).toBe(2);
+	expect(game.data.board.policyProposals.healthcare).toEqual({
+		role: RoleEnum.capitalist,
+		value: 0,
+	});
+});
+
+test('adds voting cubes, legitimacy, storage, and drawn cards', () => {
+	const game = setupGame();
+	const capitalistHand = game.data.roles.capitalist.data.actionHand.length;
+	const capitalistCubes = game.data.board.votingCubeBag.capitalist;
+	const availableCubes = game.data.roles.capitalist.data.availableVotingCubes;
+
+	applyCardEffects(
+		game,
+		RoleEnum.capitalist,
+		testCard([
+			{ type: 'vote', action: 'add-cubes', amount: 3, target: 'bag' },
+			{ type: 'state:legitimacy-increment', className: RoleEnum.capitalist, value: 1 },
+			{ type: 'storage', action: 'build', resource: 'food', target: 'self' },
+			{ type: 'card', action: 'draw', amount: 1, target: 'self' },
+		]),
+	);
+
+	expect(game.data.board.votingCubeBag.capitalist).toBe(capitalistCubes + 3);
+	expect(game.data.roles.capitalist.data.availableVotingCubes).toBe(availableCubes - 3);
+	expect(game.data.roles.state.data.legitimacy.capitalist).toBe(3);
+	expect(game.data.roles.capitalist.data.storage.food).toBe(true);
+	expect(game.data.roles.capitalist.data.actionHand.length).toBe(capitalistHand + 1);
+});
+
+test('evaluates non-policy card requirements', () => {
+	const game = setupGame();
+	game.data.board.policyProposals.taxation = { role: RoleEnum.workingClass, value: 1 };
+
+	expect(
+		isCardRequirementMet(game, RoleEnum.workingClass, {
+			type: 'proposed-bills',
+			count: 1,
+			operator: '>=',
+		}),
+	).toBe(true);
+	expect(
+		isCardRequirementMet(game, RoleEnum.capitalist, {
+			type: 'companies',
+			owner: 'self',
+			operational: true,
+			count: 1,
+			operator: '>=',
+		}),
+	).toBe(true);
+});

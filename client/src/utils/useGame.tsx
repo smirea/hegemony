@@ -1,6 +1,7 @@
 import React, { useContext, useEffect, useMemo, useState } from 'react';
 import { subscribe } from 'valtio/vanilla';
 import Game from 'shared/logic/Game';
+import { applyCardEffects, isCardRequirementMet } from 'shared/logic/cardEffects';
 import { createGameFromSnapshot, serializeGame } from 'shared/logic/gameSnapshot';
 import {
 	GamePhaseEnum,
@@ -119,11 +120,9 @@ function actionLabel(type: string) {
 }
 
 function requirementsMet(game: Game, card: ActionCard) {
-	return (card.requirements ?? []).every(requirement => {
-		if (requirement.type !== 'policy') return true;
-		const results = requirement.policies.map(policy => game.ifPolicy(policy));
-		return requirement.mode === 'all' ? results.every(Boolean) : results.some(Boolean);
-	});
+	const roleName = game.data.currentRoleName;
+	if (!roleName) return false;
+	return (card.requirements ?? []).every(requirement => isCardRequirementMet(game, roleName, requirement));
 }
 
 function useGameControllerValue(): GameController {
@@ -456,14 +455,14 @@ function useGameControllerValue(): GameController {
 			role.data.actionHand = role.data.actionHand.filter(id => id !== cardId);
 			role.data.actionDiscard.push(cardId);
 			role.data.usedActions.push('basic');
-			applySimpleCardEffects(game, currentRoleName, card);
+			const effectResults = applyCardEffects(game, currentRoleName, card);
 			appendLog({
 				type: `${currentRoleName}:playCard`,
 				role: currentRoleName,
 				label: `Played ${card.name}`,
 				payload: {
 					cardId,
-					effects: card.stateEffects,
+					effects: effectResults,
 				},
 			});
 			setVersion(v => v + 1);
@@ -903,41 +902,6 @@ function createFinishedEvent(game: Game): PhaseEventDraft {
 function cardName<T extends { id: string; name: string }>(cards: Map<string, T>, id: string | null | undefined) {
 	if (!id) return 'none';
 	return cards.get(id)?.name ?? id;
-}
-
-function applySimpleCardEffects(game: Game, roleName: RoleName, card: ActionCard) {
-	const role = game.data.roles[roleName];
-	for (const effect of card.stateEffects) {
-		if (effect.type === 'money' && typeof effect.amount === 'number') {
-			if (effect.action === 'gain' || effect.action === 'receive') role.data.resources.money.add(effect.amount);
-			if (effect.action === 'spend' || effect.action === 'pay') {
-				role.data.resources.money.remove(effect.amount, { canTakeLoans: true } as any);
-			}
-		}
-		if (effect.type === 'resource' && typeof effect.amount === 'number' && effect.resource in role.data.resources) {
-			const resource = role.data.resources[effect.resource as Resource];
-			if (effect.action === 'gain' || effect.action === 'receive') resource.add(effect.amount);
-			if (effect.action === 'spend' || effect.action === 'pay' || effect.action === 'discard')
-				resource.remove(effect.amount);
-		}
-		if (effect.type === 'victory-points' && typeof effect.amount === 'number' && effect.action === 'gain') {
-			role.data.score += effect.amount;
-		}
-		if (effect.type === 'prosperity' && typeof effect.amount === 'number' && 'increaseProsperity' in role) {
-			for (let i = 0; i < effect.amount; ++i) role.increaseProsperity();
-		}
-		if (effect.type === 'vote' && effect.action === 'add-cubes' && typeof effect.amount === 'number') {
-			if (roleName !== RoleEnum.state) {
-				const playerRole = game.data.roles[roleName] as typeof game.data.roles.workingClass;
-				const toAdd = Math.min(effect.amount, playerRole.data.availableVotingCubes);
-				playerRole.data.availableVotingCubes -= toAdd;
-				game.data.board.votingCubeBag[roleName] += toAdd;
-			}
-		}
-		if (effect.type === 'capital' && effect.action === 'move-revenue-to-capital' && roleName === RoleEnum.capitalist) {
-			game.data.roles.capitalist.data.resources.money.transferRevenueToCapital();
-		}
-	}
 }
 
 function discardActionCard(game: Game, roleName: RoleName) {

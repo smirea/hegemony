@@ -1,0 +1,496 @@
+import Game from './Game';
+import { PolicyEnum, RoleEnum, type PolicyName, type PolicyValue, type Resource, type RoleName } from './types';
+
+import type { ActionCard } from './cards/actionCards';
+import type {
+	CardRequirement,
+	StateEffect,
+	StateEffectAmount,
+	TargetRole,
+} from '../../fixtures/assets/decks-sorted/types';
+
+export interface AppliedCardEffect {
+	type: string;
+	action?: string;
+	targets: string[];
+	amount: number;
+	applied: boolean;
+	note?: string;
+}
+
+interface EffectRuntime {
+	lastCost: number;
+}
+
+export function applyCardEffects(game: Game, roleName: RoleName, card: ActionCard): AppliedCardEffect[] {
+	const results: AppliedCardEffect[] = [];
+	const runtime: EffectRuntime = { lastCost: 0 };
+	for (const effect of card.stateEffects) results.push(...applyStateEffect(game, roleName, effect, runtime));
+	return results;
+}
+
+export function isCardRequirementMet(game: Game, roleName: RoleName, requirement: CardRequirement): boolean {
+	switch (requirement.type) {
+		case 'policy':
+			return requirement.mode === 'all'
+				? requirement.policies.every(policy => game.ifPolicy(policy))
+				: requirement.policies.some(policy => game.ifPolicy(policy));
+		case 'policy-section-count': {
+			const policies = requirement.policies ?? (Object.values(PolicyEnum) as PolicyName[]);
+			const count = policies.filter(policy => game.data.board.policies[policy] === requirement.section).length;
+			return compare(count, requirement.operator, requirement.count);
+		}
+		case 'proposed-bills':
+			return compare(
+				Object.values(game.data.board.policyProposals).filter(Boolean).length,
+				requirement.operator,
+				requirement.count,
+			);
+		case 'loans': {
+			const count = resolveRequirementRoles(game, roleName, requirement.owner).reduce(
+				(total, role) => total + (game.data.roles[role].data.resources.money.loans ?? 0),
+				0,
+			);
+			return compare(count, requirement.operator, requirement.count);
+		}
+		case 'companies': {
+			const roles = requirement.owner
+				? resolveRequirementRoles(game, roleName, requirement.owner)
+				: companyOwnerRoles(game);
+			const count = roles.reduce((total, role) => {
+				if (role === RoleEnum.workingClass) return total;
+				return (
+					total +
+					game.data.roles[role].data.companies.filter(company => {
+						const def = game.getCompanyDefinition(company.id);
+						if (requirement.industry === 'agriculture-or-luxury' && !['food', 'luxury'].includes(def.industry))
+							return false;
+						if (
+							requirement.industry &&
+							requirement.industry !== 'agriculture-or-luxury' &&
+							def.industry !== requirement.industry
+						)
+							return false;
+						if (requirement.operational != null && game.isCompanyOperationalFor(company) !== requirement.operational)
+							return false;
+						return true;
+					}).length
+				);
+			}, 0);
+			return compare(count, requirement.operator, requirement.count);
+		}
+		case 'round':
+			return compare(game.data.round, requirement.operator, requirement.round);
+		default:
+			return false;
+	}
+}
+
+function applyStateEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: StateEffect,
+	runtime: EffectRuntime,
+): AppliedCardEffect[] {
+	if ('condition' in effect && effect.condition && !isCardRequirementMet(game, roleName, effect.condition)) {
+		return [result(effect, [], 0, false, 'condition not met')];
+	}
+
+	if (effect.type === 'choice') return [result(effect, [], 0, false, 'choice needs table input')];
+	if (effect.type === 'money') return applyMoneyEffect(game, roleName, effect, runtime);
+	if (effect.type === 'resource') return applyResourceEffect(game, roleName, effect, runtime);
+	if (effect.type === 'victory-points') return applyScoreEffect(game, roleName, effect);
+	if (effect.type === 'prosperity') return applyProsperityEffect(game, roleName, effect);
+	if (effect.type === 'vote') return applyVoteEffect(game, roleName, effect);
+	if (effect.type === 'policy') return applyPolicyEffect(game, roleName, effect);
+	if (effect.type === 'state:legitimacy-increment' || effect.type === 'state:legitimacy-decrement') {
+		return applyLegitimacyEffect(game, roleName, effect);
+	}
+	if (effect.type === 'capital') return applyCapitalEffect(game, roleName, effect);
+	if (effect.type === 'card') return applyCardDrawEffect(game, roleName, effect);
+	if (effect.type === 'storage') return applyStorageEffect(game, roleName, effect);
+	if (effect.type === 'worker') return applyWorkerEffect(game, roleName, effect);
+	return [result(effect, [], 0, false, 'effect needs table input')];
+}
+
+function applyMoneyEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: Extract<StateEffect, { type: 'money' }>,
+	runtime: EffectRuntime,
+) {
+	const targets = resolveTargetRoles(game, roleName, effect.target);
+	const targetRoles = targets.length ? targets : isExternalTarget(effect.target) ? [roleName] : [];
+	const sources = resolveSourceRoles(game, roleName, effect.source);
+	const amount = resolveAmount(game, roleName, effect.amount, { target: effect.target, cost: runtime.lastCost });
+	if (!amount && effect.action !== 'take-loan') return [result(effect, targets, amount, false, 'zero amount')];
+
+	if (effect.action === 'provide' || effect.action === 'pay' || effect.action === 'tax') {
+		if (!targets.length && !isExternalTarget(effect.target)) {
+			return [result(effect, [], amount, false, 'target needs table input')];
+		}
+		for (const target of targets) game.data.roles[target].data.resources.money.add(amount);
+		for (const source of sources) {
+			game.data.roles[source].data.resources.money.remove(amount * Math.max(1, targets.length), {
+				canTakeLoans: true,
+			} as any);
+		}
+		return [result(effect, targets.length ? targets : sources, amount, true)];
+	}
+
+	for (const target of targetRoles) {
+		const money = game.data.roles[target].data.resources.money;
+		if (effect.action === 'gain' || effect.action === 'receive') money.add(amount);
+		if (effect.action === 'spend') money.remove(amount, { canTakeLoans: true } as any);
+		if (effect.action === 'take-loan') money.addLoans(amount);
+	}
+	if ((effect.action === 'gain' || effect.action === 'receive') && effect.source && !isExternalTarget(effect.source)) {
+		for (const source of sources) {
+			game.data.roles[source].data.resources.money.remove(amount * targetRoles.length, { canTakeLoans: true } as any);
+		}
+	}
+	return [result(effect, targetRoles, amount, targetRoles.length > 0)];
+}
+
+function applyResourceEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: Extract<StateEffect, { type: 'resource' }>,
+	runtime: EffectRuntime,
+) {
+	if (effect.resource === 'any') return [result(effect, [], 0, false, 'resource choice needs table input')];
+	const resource = effect.resource as Resource;
+	const targets = resolveTargetRoles(game, roleName, effect.target);
+	const targetRoles = targets.length ? targets : isExternalTarget(effect.target) ? [roleName] : [];
+	const sources = resolveSourceRoles(game, roleName, effect.source);
+	const amount = resolveAmount(game, roleName, effect.amount, {
+		resource,
+		target: effect.target,
+		source: effect.source,
+	});
+	if (!amount) return [result(effect, targets, amount, false, 'zero amount')];
+
+	if (
+		effect.action === 'provide' ||
+		effect.action === 'buy' ||
+		effect.action === 'receive' ||
+		effect.action === 'gain'
+	) {
+		if (!targets.length && !isExternalTarget(effect.target)) {
+			return [result(effect, [], amount, false, 'target needs table input')];
+		}
+		for (const target of targets) game.data.roles[target].data.resources[resource]?.add(amount);
+		if (effect.source && !isExternalTarget(effect.source)) {
+			for (const source of sources) game.data.roles[source].data.resources[resource]?.remove(amount * targets.length);
+		}
+		if (effect.action === 'buy') runtime.lastCost = resourceTradeCost(game, sources[0], resource, amount);
+		return [result(effect, targets, amount, targets.length > 0)];
+	}
+
+	for (const target of targetRoles) {
+		const manager = game.data.roles[target].data.resources[resource];
+		if (!manager) continue;
+		if (
+			effect.action === 'spend' ||
+			effect.action === 'pay' ||
+			effect.action === 'discard' ||
+			effect.action === 'sell'
+		) {
+			manager.remove(amount);
+		}
+	}
+	if (effect.action === 'sell') {
+		for (const target of targets) game.data.roles[target].data.resources[resource]?.add(amount);
+	}
+	return [result(effect, targetRoles, amount, targetRoles.length > 0)];
+}
+
+function applyScoreEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'victory-points' }>) {
+	const targets = resolveTargetRoles(game, roleName, effect.target);
+	const amount = resolveAmount(game, roleName, effect.amount, { target: effect.target });
+	for (const target of targets) game.data.roles[target].data.score += effect.action === 'lose' ? -amount : amount;
+	return [result(effect, targets, amount, targets.length > 0)];
+}
+
+function applyProsperityEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'prosperity' }>) {
+	const targets = resolveTargetRoles(game, roleName, effect.target).filter(
+		role => role === RoleEnum.workingClass || role === RoleEnum.middleClass,
+	);
+	const amount = resolveAmount(game, roleName, effect.amount, { target: effect.target });
+	for (const target of targets) {
+		const role = game.data.roles[target];
+		for (let i = 0; i < amount; ++i) {
+			if (effect.action === 'gain') role.increaseProsperity();
+			else role.data.prosperityIndex.remove(1);
+		}
+	}
+	return [result(effect, targets, amount, targets.length > 0)];
+}
+
+function applyVoteEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'vote' }>) {
+	const targets = effect.target === 'bag' ? [roleName] : resolveTargetRoles(game, roleName, effect.target);
+	const amount = resolveAmount(game, roleName, effect.amount ?? 0, { target: effect.target });
+	if (effect.action !== 'add-cubes' && effect.action !== 'remove-cubes') {
+		return [result(effect, targets, amount, false, 'vote effect needs table input')];
+	}
+	for (const target of targets) {
+		if (target === RoleEnum.state) continue;
+		const role = game.data.roles[target] as typeof game.data.roles.workingClass;
+		if (effect.action === 'add-cubes') {
+			const toAdd = Math.min(amount, role.data.availableVotingCubes);
+			role.data.availableVotingCubes -= toAdd;
+			game.data.board.votingCubeBag[target] += toAdd;
+		} else {
+			const toRemove = Math.min(amount, game.data.board.votingCubeBag[target]);
+			game.data.board.votingCubeBag[target] -= toRemove;
+			role.data.availableVotingCubes += toRemove;
+		}
+	}
+	return [result(effect, targets, amount, targets.length > 0)];
+}
+
+function applyPolicyEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'policy' }>) {
+	const target = effect.value != null ? policyValue(effect.policy, effect.value) : null;
+	if (!target) return [result(effect, [], 0, false, 'policy choice needs table input')];
+	if (effect.action === 'change') game.data.board.policies[target.policy] = target.value;
+	if (effect.action === 'propose')
+		game.data.board.policyProposals[target.policy] = { role: roleName, value: target.value };
+	return [result(effect, [target.policy], target.value, effect.action === 'change' || effect.action === 'propose')];
+}
+
+function applyLegitimacyEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: Extract<StateEffect, { type: 'state:legitimacy-increment' | 'state:legitimacy-decrement' }>,
+) {
+	if (effect.className === 'chosen') return [result(effect, [], 0, false, 'legitimacy choice needs table input')];
+	const amount = resolveAmount(game, roleName, effect.value, { target: effect.className });
+	const sign = effect.type === 'state:legitimacy-decrement' ? -1 : 1;
+	game.data.roles.state.data.legitimacy[effect.className] += amount * sign;
+	return [result(effect, [effect.className], amount, true)];
+}
+
+function applyCapitalEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'capital' }>) {
+	if (effect.action === 'move-revenue-to-capital' && roleName === RoleEnum.capitalist) {
+		game.data.roles.capitalist.data.resources.money.transferRevenueToCapital();
+		return [result(effect, [RoleEnum.capitalist], 0, true)];
+	}
+	const amount = resolveAmount(game, roleName, effect.amount, { target: effect.target });
+	if (effect.action === 'spend' && roleName === RoleEnum.capitalist) {
+		game.data.roles.capitalist.data.resources.money.remove(amount, { canTakeLoans: true, useCapital: true });
+		return [result(effect, [RoleEnum.capitalist], amount, true)];
+	}
+	return [result(effect, [], amount, false, 'capital effect not applicable')];
+}
+
+function applyCardDrawEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'card' }>) {
+	if (effect.action !== 'draw') return [result(effect, [], 0, false, 'card effect needs table input')];
+	const targets = resolveTargetRoles(game, roleName, effect.target);
+	const amount = resolveAmount(game, roleName, effect.amount ?? 1, { target: effect.target });
+	for (const target of targets) {
+		const data = game.data.roles[target].data as any;
+		if (effect.deck?.includes('company') && data.companyDeck && data.companyMarket) {
+			for (let i = 0; i < amount && data.companyDeck.size > 0; ++i) data.companyMarket.push(data.companyDeck.draw().id);
+		} else if (data.actionDeck && data.actionHand) {
+			for (let i = 0; i < amount && data.actionDeck.size > 0; ++i) data.actionHand.push(data.actionDeck.draw().id);
+		}
+	}
+	return [result(effect, targets, amount, targets.length > 0)];
+}
+
+function applyStorageEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'storage' }>) {
+	if (effect.action !== 'build' || !effect.resource || effect.resource === 'any') {
+		return [result(effect, [], 0, false, 'storage choice needs table input')];
+	}
+	const targets = resolveTargetRoles(game, roleName, effect.target);
+	for (const target of targets) {
+		const data = game.data.roles[target].data as any;
+		if (data.storage) data.storage[effect.resource] = true;
+	}
+	return [result(effect, targets, 1, targets.length > 0)];
+}
+
+function applyWorkerEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'worker' }>) {
+	if (effect.action !== 'add' || !effect.workerType || effect.workerType === 'any') {
+		return [result(effect, [], 0, false, 'worker effect needs table input')];
+	}
+	const targets = resolveTargetRoles(game, roleName, effect.target).filter(
+		role => role === RoleEnum.workingClass || role === RoleEnum.middleClass,
+	);
+	const amount = resolveAmount(game, roleName, effect.amount ?? 1, { target: effect.target });
+	for (const target of targets) {
+		for (let i = 0; i < amount; ++i) game.data.roles[target].newWorker(effect.workerType);
+	}
+	return [result(effect, targets, amount, targets.length > 0)];
+}
+
+function resolveAmount(
+	game: Game,
+	roleName: RoleName,
+	amount: StateEffectAmount,
+	context: { resource?: Resource; target?: TargetRole | string; source?: TargetRole | string; cost?: number } = {},
+): number {
+	if (typeof amount === 'number') return amount;
+	if (amount === 'all') return availableAmount(game, roleName, context);
+	if (amount === 'any') return 0;
+	if (amount.type === 'up-to') {
+		const available =
+			amount.amount === 'available'
+				? availableAmount(game, roleName, context)
+				: amountValue(game, roleName, amount.amount);
+		return typeof amount.amount === 'number'
+			? Math.min(amount.amount, availableAmount(game, roleName, context) || amount.amount)
+			: available;
+	}
+	if (amount.type === 'per')
+		return amount.amount * countPer(game, roleName, amount.per, amount.target ?? context.target);
+	if (amount.type === 'fraction') {
+		const base = amountValue(game, roleName, amount.of, context);
+		const value = (base * amount.numerator) / amount.denominator;
+		if (amount.round === 'up') return Math.ceil(value);
+		if (amount.round === 'down') return Math.floor(value);
+		return Math.round(value);
+	}
+	return 0;
+}
+
+function amountValue(
+	game: Game,
+	roleName: RoleName,
+	value: number | 'population' | 'available' | 'cost' | 'revenue',
+	context: { cost?: number } = {},
+) {
+	if (typeof value === 'number') return value;
+	if (value === 'population') return population(game, roleName);
+	if (value === 'available') return availableAmount(game, roleName, {});
+	if (value === 'revenue') return game.data.roles.capitalist.data.resources.money.revenue;
+	if (value === 'cost') return context.cost ?? 0;
+	return 0;
+}
+
+function countPer(game: Game, roleName: RoleName, per: string, target: TargetRole | string | undefined) {
+	const roles = resolveTargetRoles(game, roleName, target);
+	if (per === 'proposed-bill') return Object.values(game.data.board.policyProposals).filter(Boolean).length;
+	if (per === 'trade-union') return Object.values(game.data.roles.workingClass.data.unions).filter(Boolean).length;
+	if (per === 'matching-policy') return 0;
+	return roles.reduce((total, role) => {
+		const data = game.data.roles[role].data as any;
+		if (per === 'population') return total + population(game, role);
+		if (per === 'loan') return total + (data.resources.money.loans ?? 0);
+		if (per === 'company') return total + (data.companies?.length ?? 0);
+		if (per === 'operational-company' && role !== RoleEnum.workingClass) {
+			return total + game.countOperationalCompanies(role as Exclude<RoleName, 'workingClass'>);
+		}
+		if (per === 'employed-worker') return total + (data.workers?.filter((worker: any) => worker.company).length ?? 0);
+		if (per === 'unemployed-worker') {
+			return total + (data.workers?.filter((worker: any) => !worker.company && !worker.union).length ?? 0);
+		}
+		if (per === 'available') return total + availableAmount(game, role, {});
+		return total;
+	}, 0);
+}
+
+function availableAmount(game: Game, roleName: RoleName, context: { resource?: Resource }) {
+	if (context.resource) return game.data.roles[roleName].data.resources[context.resource]?.value ?? 0;
+	return 0;
+}
+
+function resolveTargetRoles(game: Game, roleName: RoleName, target: TargetRole | string | undefined): RoleName[] {
+	if (!target || target === 'self') return [roleName];
+	if (target === 'all') return game.activeRoleNames;
+	if (target === 'other') return game.activeRoleNames.filter(role => role !== roleName);
+	if (isRoleName(target)) return game.data.roles[target].active || target === RoleEnum.state ? [target] : [];
+	return [];
+}
+
+function resolveSourceRoles(game: Game, roleName: RoleName, source: TargetRole | string | undefined): RoleName[] {
+	if (!source || source === 'self') return [roleName];
+	if (source === 'all') return game.activeRoleNames;
+	if (source === 'other') return game.activeRoleNames.filter(role => role !== roleName);
+	if (isRoleName(source)) return game.data.roles[source].active || source === RoleEnum.state ? [source] : [];
+	return [];
+}
+
+function resolveRequirementRoles(game: Game, roleName: RoleName, target: TargetRole | 'all-players'): RoleName[] {
+	if (target === 'all-players') return game.activeRoleNames;
+	return resolveTargetRoles(game, roleName, target);
+}
+
+function companyOwnerRoles(game: Game) {
+	return game.activeRoleNames.filter(role => role !== RoleEnum.workingClass);
+}
+
+function population(game: Game, roleName: RoleName) {
+	const role = game.data.roles[roleName] as any;
+	return typeof role.getPopulation === 'function' ? role.getPopulation() : 0;
+}
+
+function resourceTradeCost(game: Game, source: RoleName | undefined, resource: Resource, amount: number) {
+	if (!source) return 0;
+	const role = game.data.roles[source] as any;
+	return typeof role.getPrice === 'function' ? role.getPrice(resource) * amount : 0;
+}
+
+function policyValue(policy: PolicyName | undefined, value: PolicyValue | string) {
+	if (typeof value === 'number') return policy ? { policy, value } : null;
+	const parsed = parsePolicyString(value);
+	return parsed ?? null;
+}
+
+function parsePolicyString(value: string): { policy: PolicyName; value: PolicyValue } | null {
+	const match = value.match(/^([1-7])([ABC])$/);
+	if (!match) return null;
+	const policy = (
+		[
+			PolicyEnum.fiscalPolicy,
+			PolicyEnum.laborMarket,
+			PolicyEnum.taxation,
+			PolicyEnum.healthcare,
+			PolicyEnum.education,
+			PolicyEnum.foreignTrade,
+			PolicyEnum.immigration,
+		] as const
+	)[Number(match[1]) - 1];
+	const section = { A: 0, B: 1, C: 2 }[match[2] as 'A' | 'B' | 'C'] as PolicyValue;
+	return { policy, value: section };
+}
+
+function compare(left: number, operator: string, right: number) {
+	if (operator === '==') return left === right;
+	if (operator === '!=') return left !== right;
+	if (operator === '<') return left < right;
+	if (operator === '<=') return left <= right;
+	if (operator === '>') return left > right;
+	if (operator === '>=') return left >= right;
+	return false;
+}
+
+function isRoleName(value: string): value is RoleName {
+	return (
+		value === RoleEnum.workingClass ||
+		value === RoleEnum.middleClass ||
+		value === RoleEnum.capitalist ||
+		value === RoleEnum.state
+	);
+}
+
+function isExternalTarget(value: string | undefined) {
+	return value === 'supply' || value === 'bank' || value === 'foreign-market' || value === 'market';
+}
+
+function result(
+	effect: StateEffect,
+	targets: string[],
+	amount: number,
+	applied: boolean,
+	note?: string,
+): AppliedCardEffect {
+	return {
+		type: effect.type,
+		action: 'action' in effect ? effect.action : undefined,
+		targets,
+		amount,
+		applied,
+		note,
+	};
+}
