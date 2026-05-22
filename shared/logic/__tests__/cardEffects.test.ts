@@ -835,6 +835,26 @@ test('defers company build cost payments until the company is chosen', () => {
 	expect(game.data.roles.state.data.resources.money.value).toBe(stateMoney - cost);
 });
 
+test('rejects company build choices below the minimum cost', () => {
+	const game = setupGame();
+	const companyId = 'm-doctors-office-1';
+	game.data.roles.middleClass.data.companyMarket = [companyId];
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([{ type: 'company', action: 'build', target: RoleEnum.middleClass, minimumCost: 15 }]),
+	);
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
+		type: 'company',
+		companyId,
+	});
+
+	expect(resolved).toMatchObject({ applied: false, targets: [companyId], note: 'company cost below minimum' });
+	expect(game.data.roles.middleClass.data.companyMarket).toContain(companyId);
+	expect(game.data.roles.middleClass.company(companyId, { safe: true })).toBeUndefined();
+});
+
 test('resolves company sell choices', () => {
 	const game = setupGame();
 	const company = game.data.roles.capitalist.data.companies[0];
@@ -1440,6 +1460,75 @@ test('resolves fixed-count event money target selections with chosen rewards', (
 	expect(game.data.roles.state.data.legitimacy.workingClass).toBe(workingLegitimacy + 1);
 	expect(game.data.roles.state.data.legitimacy.middleClass).toBe(middleLegitimacy + 1);
 	expect(game.data.roles.state.data.legitimacy.capitalist).toBe(capitalistLegitimacy);
+});
+
+test('resolves Infant Industry with target branch, cost payment, and required middle workers', () => {
+	const game = setupGame();
+	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-4';
+	const companyId = 'm-regional-radio-station-1';
+	const influenceWorker = game.data.roles.middleClass.newWorker(ResourceEnum.influence);
+	game.data.roles.middleClass.data.companyMarket = [companyId];
+	game.data.roles.state.data.eventDeck.drawById(eventId);
+	game.data.roles.state.data.eventCards = [eventId];
+	const cost = game.getCompanyDefinition(companyId).cost;
+	const stateMoney = game.data.roles.state.data.resources.money.value;
+	const legitimacy = game.data.roles.state.data.legitimacy.middleClass;
+	const companyCount = game.data.roles.middleClass.data.companies.length;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
+	);
+	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
+		type: 'event',
+		cardId: eventId,
+	});
+	const branch = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
+		type: 'choice',
+		optionIndex: 0,
+	});
+
+	expect(branch[0]).toMatchObject({ type: 'choice', applied: true, amount: 0 });
+	expect(branch[1]).toMatchObject({
+		type: 'company',
+		action: 'build',
+		applied: false,
+		targets: [RoleEnum.middleClass],
+		note: 'company choice needs table input',
+	});
+	expect(branch[2]).toMatchObject({
+		type: 'money',
+		action: 'pay',
+		applied: false,
+		targets: [RoleEnum.state],
+		note: 'company cost needs table input',
+	});
+	expect(branch[3]).toMatchObject({
+		type: 'state:legitimacy-increment',
+		applied: true,
+		targets: [RoleEnum.middleClass],
+		amount: 1,
+	});
+
+	const [built] = resolvePendingCardEffect(game, RoleEnum.state, branch[1].effect, {
+		type: 'company',
+		companyId,
+	});
+	const [paid] = resolvePendingCardEffect(game, RoleEnum.state, branch[2].effect, {
+		type: 'cost',
+		cost,
+	});
+	const builtCompany = game.data.roles.middleClass.company(companyId);
+
+	expect(built).toMatchObject({ applied: true, targets: [companyId], amount: 1 });
+	expect(paid).toMatchObject({ applied: true, targets: [RoleEnum.state], amount: cost });
+	expect(game.data.roles.middleClass.data.companyMarket).not.toContain(companyId);
+	expect(game.data.roles.middleClass.data.companies).toHaveLength(companyCount + 1);
+	expect(builtCompany.workers).toEqual([influenceWorker]);
+	expect(game.getWorkerById(influenceWorker).worker).toMatchObject({ company: companyId, committed: true });
+	expect(game.data.roles.state.data.resources.money.value).toBe(stateMoney - cost);
+	expect(game.data.roles.state.data.legitimacy.middleClass).toBe(legitimacy + 1);
 });
 
 test('resolves event resource purchases split across source classes', () => {

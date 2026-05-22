@@ -9,6 +9,7 @@ import {
 	RoleEnum,
 	WorkerTypeEnum,
 	type Company,
+	type CompanyCard,
 	type CompanyWorker,
 	type CompanyWorkerType,
 	type Industry,
@@ -3325,6 +3326,8 @@ function companyMarketTargets(
 		.flatMap(owner =>
 			game.data.roles[owner].data.companyMarket
 				.filter(companyId => companyMatchesPendingIndustry(game, companyId, effect.industry))
+				.filter(companyId => companyMatchesPendingMinimumCost(game, companyId, effect.minimumCost))
+				.filter(companyId => companyHasRequiredAutoAssignedWorkers(game, owner, companyId, effect))
 				.map(companyId => {
 					const def = game.getCompanyDefinition(companyId);
 					return {
@@ -3444,6 +3447,46 @@ function companyMatchesPendingIndustry(
 	const def = game.getCompanyDefinition(companyId);
 	if (industry === 'agriculture-or-luxury') return def.industry === 'food' || def.industry === 'luxury';
 	return def.industry === industry;
+}
+
+function companyMatchesPendingMinimumCost(
+	game: ReturnType<typeof useGameController>['game'],
+	companyId: string,
+	minimumCost: unknown,
+) {
+	if (minimumCost == null) return true;
+	if (typeof minimumCost !== 'number') return true;
+	return game.getCompanyDefinition(companyId).cost >= minimumCost;
+}
+
+function companyHasRequiredAutoAssignedWorkers(
+	game: ReturnType<typeof useGameController>['game'],
+	owner: CompanyOwnerRole,
+	companyId: string,
+	effect: Record<string, unknown>,
+) {
+	if (!effect.autoAssignRequiredWorkers || owner !== RoleEnum.middleClass) return true;
+	const requiredSlots = game
+		.getCompanyDefinition(companyId)
+		.workers.filter(slot => !slot.optional && slot.roles.includes(RoleEnum.middleClass));
+	if (!requiredSlots.length) return true;
+	const availableWorkers = game.data.roles.middleClass.data.workers.filter(
+		worker => !worker.company && !worker.committed && !worker.union,
+	);
+	const used = new Set<CompanyWorker['id']>();
+	const workerIds: CompanyWorker['id'][] = [];
+	for (const slot of requiredSlots) {
+		const worker = availableWorkers.find(item => !used.has(item.id) && companyWorkerMatchesSlot(item, slot));
+		if (!worker) return false;
+		used.add(worker.id);
+		workerIds.push(worker.id);
+	}
+	return game.canWorkersFillCompany(workerIds, companyId);
+}
+
+function companyWorkerMatchesSlot(worker: CompanyWorker, slot: CompanyCard['workers'][number]) {
+	if (!slot.roles.includes(worker.role)) return false;
+	return slot.type === WorkerTypeEnum.unskilled || slot.type === worker.type;
 }
 
 function companyCapacityFor(owner: CompanyOwnerRole) {

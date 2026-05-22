@@ -1524,14 +1524,63 @@ const eventCards = [
 			'Infant Industry Requires Help\nPay the cost and build a company costing 15 money or more for another class.\nNo Action: Middle Class and Capitalist Class lose 1 Legitimacy.\nChoices: Middle Class (Gain 1 Middle Class Legitimacy.); Capitalist Class (Gain 1 Capitalist Class Legitimacy.)',
 		stateEffects: [
 			{
-				type: 'company',
-				action: 'build',
-				industry: 'any',
-				target: 'other',
-				amount: {
-					type: 'up-to',
-					amount: 'available',
-				},
+				type: 'choice',
+				options: ['Middle Class', 'Capitalist Class'],
+				branches: [
+					[
+						{
+							type: 'company',
+							action: 'build',
+							industry: 'any',
+							target: 'middleClass',
+							minimumCost: 15,
+							autoAssignRequiredWorkers: true,
+						},
+						{
+							type: 'money',
+							action: 'pay',
+							amount: {
+								type: 'fraction',
+								numerator: 1,
+								denominator: 1,
+								of: 'cost',
+							},
+							source: 'self',
+							target: 'supply',
+						},
+						{
+							type: 'state:legitimacy-increment',
+							className: 'middleClass',
+							value: 1,
+						},
+					],
+					[
+						{
+							type: 'company',
+							action: 'build',
+							industry: 'any',
+							target: 'capitalist',
+							minimumCost: 15,
+						},
+						{
+							type: 'money',
+							action: 'pay',
+							amount: {
+								type: 'fraction',
+								numerator: 1,
+								denominator: 1,
+								of: 'cost',
+							},
+							source: 'self',
+							target: 'supply',
+						},
+						{
+							type: 'state:legitimacy-increment',
+							className: 'capitalist',
+							value: 1,
+						},
+					],
+				],
 			},
 		],
 		task: 'Pay the cost and build a company costing 15 money or more for another class.',
@@ -1574,7 +1623,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-3-4',

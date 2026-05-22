@@ -232,6 +232,8 @@ export type StateEffect =
 			target?: TargetRole | 'company' | 'market';
 			source?: TargetRole | 'company' | 'market';
 			amount?: StateEffectAmount;
+			minimumCost?: number;
+			autoAssignRequiredWorkers?: boolean;
 			condition?: CardRequirement;
 	  }
 	| {
