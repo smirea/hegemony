@@ -1545,10 +1545,16 @@ function amountValue(
 	game: Game,
 	roleName: RoleName,
 	value: number | 'population' | 'available' | 'cost' | 'revenue',
-	context: { cost?: number } = {},
+	context: { cost?: number; target?: TargetRole | string } = {},
 ) {
 	if (typeof value === 'number') return value;
-	if (value === 'population') return population(game, roleName);
+	if (value === 'population') {
+		const targetPopulation = resolveTargetRoles(game, roleName, context.target).reduce(
+			(total, role) => total + population(game, role),
+			0,
+		);
+		return targetPopulation || population(game, roleName);
+	}
 	if (value === 'available') return availableAmount(game, roleName, {});
 	if (value === 'revenue') return game.data.roles.capitalist.data.resources.money.revenue;
 	if (value === 'cost') return context.cost ?? 0;

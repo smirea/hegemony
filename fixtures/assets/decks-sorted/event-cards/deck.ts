@@ -379,7 +379,21 @@ const eventCards = [
 		name: 'Low Education Index',
 		content:
 			'Low Education Index\nProvide education to a class equal to half its population, rounded up.\nNo Action: Working Class and Middle Class lose 1 Legitimacy.\nChoices: Working Class (Gain 1 Working Class Legitimacy.); Middle Class (Gain 1 Middle Class Legitimacy.)',
-		stateEffects: [],
+		stateEffects: [
+			{
+				type: 'resource',
+				action: 'provide',
+				resource: 'education',
+				amount: {
+					type: 'fraction',
+					numerator: 1,
+					denominator: 2,
+					of: 'population',
+					round: 'up',
+				},
+				target: 'any',
+			},
+		],
 		task: 'Provide education to a class equal to half its population, rounded up.',
 		choices: [
 			{
@@ -648,7 +662,21 @@ const eventCards = [
 		name: 'Declining Birth Rate',
 		content:
 			'Declining Birth Rate\nProvide healthcare to a class equal to half its population, rounded up.\nNo Action: Working Class and Middle Class lose 1 Legitimacy.\nChoices: Working Class (Gain 1 Working Class Legitimacy.); Middle Class (Gain 1 Middle Class Legitimacy.)',
-		stateEffects: [],
+		stateEffects: [
+			{
+				type: 'resource',
+				action: 'provide',
+				resource: 'healthcare',
+				amount: {
+					type: 'fraction',
+					numerator: 1,
+					denominator: 2,
+					of: 'population',
+					round: 'up',
+				},
+				target: 'any',
+			},
+		],
 		task: 'Provide healthcare to a class equal to half its population, rounded up.',
 		choices: [
 			{
