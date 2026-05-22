@@ -1,5 +1,16 @@
 import Game from './Game';
-import { PolicyEnum, RoleEnum, type PolicyName, type PolicyValue, type Resource, type RoleName } from './types';
+import {
+	PolicyEnum,
+	RoleEnum,
+	WorkerTypeEnum,
+	type CompanyWorker,
+	type CompanyWorkerType,
+	type PolicyName,
+	type PolicyValue,
+	type Resource,
+	type RoleName,
+	type RoleNameWorkingMiddleClass,
+} from './types';
 
 import type { ActionCard } from './cards/actionCards';
 import type {
@@ -25,7 +36,14 @@ export type CardEffectResolution =
 	| { type: 'choice'; optionIndex: number }
 	| { type: 'target-role'; role: PlayerClass }
 	| { type: 'storage-resource'; resource: Resource }
-	| { type: 'company'; companyId: string };
+	| { type: 'company'; companyId: string }
+	| { type: 'worker-type'; workerType: CompanyWorkerType; role?: RoleNameWorkingMiddleClass; companyId?: string }
+	| { type: 'worker-assignment'; assignments: WorkerAssignmentResolution[] }
+	| { type: 'worker-selection'; workerIds: CompanyWorker['id'][] };
+
+type WorkerAssignmentResolution =
+	| { target: 'company'; workerId: CompanyWorker['id']; companyId: string }
+	| { target: 'union'; workerId: CompanyWorker['id'] };
 
 interface EffectRuntime {
 	lastCost: number;
@@ -118,6 +136,15 @@ export function resolvePendingCardEffect(
 	}
 	if (resolution.type === 'company') {
 		return resolveCompanyEffect(game, roleName, effect, resolution);
+	}
+	if (resolution.type === 'worker-type') {
+		return resolveWorkerTypeEffect(game, roleName, effect, resolution);
+	}
+	if (resolution.type === 'worker-assignment') {
+		return resolveWorkerAssignmentEffect(game, roleName, effect, resolution);
+	}
+	if (resolution.type === 'worker-selection') {
+		return resolveWorkerSelectionEffect(game, roleName, effect, resolution);
 	}
 	return [result(effect, [], 0, false, 'resolution not supported')];
 }
@@ -458,6 +485,103 @@ function resolveCompanyEffect(
 	return [result(effect, [resolution.companyId], amount, true)];
 }
 
+function resolveWorkerTypeEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: StateEffect,
+	resolution: Extract<CardEffectResolution, { type: 'worker-type' }>,
+) {
+	if (effect.type !== 'worker' || effect.action !== 'add') {
+		return [result(effect, [resolution.workerType], 0, false, 'worker type not applicable')];
+	}
+	if (!isCompanyWorkerType(resolution.workerType)) {
+		return [result(effect, [resolution.workerType], 0, false, 'worker type not found')];
+	}
+	if (effect.workerType && effect.workerType !== 'any' && effect.workerType !== resolution.workerType) {
+		return [result(effect, [resolution.workerType], 0, false, 'wrong worker type')];
+	}
+	const targetRole = resolution.role ?? (isWorkerOwnerRole(roleName) ? roleName : null);
+	if (!targetRole || !game.data.roles[targetRole].active) {
+		return [result(effect, [resolution.workerType], 0, false, 'worker role not active')];
+	}
+	const amount = resolveWorkerAmountLimit(game, roleName, effect);
+	if (!Number.isFinite(amount) || amount < 1) return [result(effect, [targetRole], 0, false, 'zero amount')];
+	if (!hasSupplyWorkers(game, targetRole, resolution.workerType, amount, effect.source)) {
+		return [result(effect, [targetRole], amount, false, 'worker supply unavailable')];
+	}
+
+	if (effect.target === 'company') {
+		if (!resolution.companyId) return [result(effect, [targetRole], amount, false, 'company not selected')];
+		const workerIds: CompanyWorker['id'][] = [];
+		try {
+			for (let i = 0; i < amount; ++i) {
+				workerIds.push(createEffectWorker(game, targetRole, resolution.workerType, effect.source));
+			}
+			game.assignWorkers(
+				workerIds.map(workerId => ({ target: 'company', workerId, companyId: resolution.companyId! })),
+				{ maxWorkers: amount },
+			);
+		} catch (error) {
+			for (const workerId of workerIds) removeEffectWorker(game, workerId, effect.source);
+			return [result(effect, [resolution.companyId], amount, false, errorMessage(error))];
+		}
+		return [result(effect, [resolution.companyId], amount, true)];
+	}
+
+	const targets = workerTargetRoles(game, roleName, effect.target);
+	if (!targets.includes(targetRole)) return [result(effect, [targetRole], amount, false, 'wrong worker target')];
+	for (let i = 0; i < amount; ++i) createEffectWorker(game, targetRole, resolution.workerType, effect.source);
+	return [result(effect, [targetRole], amount, true)];
+}
+
+function resolveWorkerAssignmentEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: StateEffect,
+	resolution: Extract<CardEffectResolution, { type: 'worker-assignment' }>,
+) {
+	if (effect.type !== 'worker' || effect.action !== 'assign') {
+		return [result(effect, [], 0, false, 'worker assignment not applicable')];
+	}
+	if (effect.target !== 'company') return [result(effect, [], 0, false, 'worker target not supported')];
+	const limit = resolveWorkerAmountLimit(game, roleName, effect);
+	if (resolution.assignments.length > limit) return [result(effect, [], limit, false, 'too many workers')];
+	const invalid = resolution.assignments.find(assignment => !workerMatchesEffect(game, assignment.workerId, effect));
+	if (invalid) return [result(effect, [String(invalid.workerId)], 0, false, 'worker does not match effect')];
+	try {
+		game.assignWorkers(resolution.assignments, {
+			maxWorkers: Number.isFinite(limit) ? limit : resolution.assignments.length,
+		});
+	} catch (error) {
+		return [result(effect, [], resolution.assignments.length, false, errorMessage(error))];
+	}
+	const targets = [
+		...new Set(
+			resolution.assignments.map(assignment =>
+				assignment.target === 'company' ? assignment.companyId : 'trade-union',
+			),
+		),
+	];
+	return [result(effect, targets, resolution.assignments.length, true)];
+}
+
+function resolveWorkerSelectionEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: StateEffect,
+	resolution: Extract<CardEffectResolution, { type: 'worker-selection' }>,
+) {
+	if (effect.type !== 'worker' || effect.action !== 'remove') {
+		return [result(effect, [], 0, false, 'worker selection not applicable')];
+	}
+	const limit = resolveWorkerAmountLimit(game, roleName, effect);
+	if (resolution.workerIds.length > limit) return [result(effect, [], limit, false, 'too many workers')];
+	const invalid = resolution.workerIds.find(workerId => !workerMatchesEffect(game, workerId, effect));
+	if (invalid != null) return [result(effect, [String(invalid)], 0, false, 'worker does not match effect')];
+	for (const workerId of resolution.workerIds) removeEffectWorker(game, workerId, 'supply');
+	return [result(effect, resolution.workerIds.map(String), resolution.workerIds.length, true)];
+}
+
 function applyLegitimacyEffect(
 	game: Game,
 	roleName: RoleName,
@@ -511,15 +635,20 @@ function applyStorageEffect(game: Game, roleName: RoleName, effect: Extract<Stat
 }
 
 function applyWorkerEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'worker' }>) {
-	if (effect.action !== 'add' || !effect.workerType || effect.workerType === 'any') {
+	if (effect.action !== 'add') {
 		return [result(effect, [], 0, false, 'worker effect needs table input')];
 	}
-	const targets = resolveTargetRoles(game, roleName, effect.target).filter(
-		role => role === RoleEnum.workingClass || role === RoleEnum.middleClass,
-	);
+	if (!effect.workerType || effect.workerType === 'any') {
+		return [result(effect, [], 0, false, 'worker type needs table input')];
+	}
+	if (effect.target === 'company') return [result(effect, [], 0, false, 'worker company needs table input')];
+	const targets = workerTargetRoles(game, roleName, effect.target);
 	const amount = resolveAmount(game, roleName, effect.amount ?? 1, { target: effect.target });
 	for (const target of targets) {
-		for (let i = 0; i < amount; ++i) game.data.roles[target].newWorker(effect.workerType);
+		if (!hasSupplyWorkers(game, target, effect.workerType, amount, effect.source)) {
+			return [result(effect, [target], amount, false, 'worker supply unavailable')];
+		}
+		for (let i = 0; i < amount; ++i) createEffectWorker(game, target, effect.workerType, effect.source);
 	}
 	return [result(effect, targets, amount, targets.length > 0)];
 }
@@ -531,6 +660,94 @@ function applyCompanyEffect(game: Game, roleName: RoleName, effect: Extract<Stat
 		];
 	}
 	return [result(effect, [], 0, false, 'company effect needs table input')];
+}
+
+function workerTargetRoles(
+	game: Game,
+	roleName: RoleName,
+	target: Extract<StateEffect, { type: 'worker' }>['target'],
+): RoleNameWorkingMiddleClass[] {
+	if (target === 'unemployed-workers') return isWorkerOwnerRole(roleName) ? [roleName] : [];
+	return resolveTargetRoles(game, roleName, target).filter(isWorkerOwnerRole);
+}
+
+function resolveWorkerAmountLimit(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'worker' }>) {
+	const amount = effect.amount ?? 1;
+	if (amount === 'all') return Number.POSITIVE_INFINITY;
+	if (typeof amount === 'object' && amount.type === 'up-to') {
+		if (amount.amount === 'available') return countMatchingWorkers(game, effect);
+		if (typeof amount.amount === 'number') return amount.amount;
+	}
+	return resolveAmount(game, roleName, amount, { target: effect.target });
+}
+
+function countMatchingWorkers(game: Game, effect: Extract<StateEffect, { type: 'worker' }>) {
+	return [RoleEnum.workingClass, RoleEnum.middleClass].reduce(
+		(total, role) =>
+			total + game.data.roles[role].data.workers.filter(worker => workerMatchesEffect(game, worker.id, effect)).length,
+		0,
+	);
+}
+
+function workerMatchesEffect(
+	game: Game,
+	workerId: CompanyWorker['id'],
+	effect: Extract<StateEffect, { type: 'worker' }>,
+) {
+	const { worker } = game.getWorkerById(workerId);
+	if (effect.workerType && effect.workerType !== 'any' && worker.type !== effect.workerType) return false;
+	if (effect.source === 'unemployed-workers') return !worker.company && !worker.union;
+	if (effect.source === 'company') return !!worker.company;
+	if (effect.source === 'supply') return false;
+	return true;
+}
+
+function hasSupplyWorkers(
+	game: Game,
+	role: RoleNameWorkingMiddleClass,
+	workerType: CompanyWorkerType,
+	amount: number,
+	source: Extract<StateEffect, { type: 'worker' }>['source'],
+) {
+	return source !== 'supply' || game.data.roles[role].data.availableWorkers[workerType] >= amount;
+}
+
+function createEffectWorker(
+	game: Game,
+	role: RoleNameWorkingMiddleClass,
+	workerType: CompanyWorkerType,
+	source: Extract<StateEffect, { type: 'worker' }>['source'],
+) {
+	if (source === 'supply') game.data.roles[role].data.availableWorkers[workerType] -= 1;
+	return game.data.roles[role].newWorker(workerType);
+}
+
+function removeEffectWorker(
+	game: Game,
+	workerId: CompanyWorker['id'],
+	destination: Extract<StateEffect, { type: 'worker' }>['source'],
+) {
+	const { roleName, worker } = game.getWorkerById(workerId);
+	if (worker.company) {
+		const { company } = game.getCompanyById(worker.company);
+		company.workers = company.workers.filter(id => id !== workerId);
+	}
+	if (destination === 'supply') game.data.roles[roleName].data.availableWorkers[worker.type] += 1;
+	game.data.roles[roleName].data.workers = game.data.roles[roleName].data.workers.filter(
+		worker => worker.id !== workerId,
+	);
+}
+
+function isWorkerOwnerRole(role: RoleName): role is RoleNameWorkingMiddleClass {
+	return role === RoleEnum.workingClass || role === RoleEnum.middleClass;
+}
+
+function isCompanyWorkerType(value: string): value is CompanyWorkerType {
+	return Object.values(WorkerTypeEnum).includes(value as CompanyWorkerType);
+}
+
+function errorMessage(error: unknown) {
+	return error instanceof Error ? error.message : String(error);
 }
 
 function resolveAmount(

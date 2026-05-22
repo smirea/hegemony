@@ -894,6 +894,27 @@ type PendingCompanyEffect = {
 	companies: Array<{ id: string; label: string }>;
 };
 
+type PendingWorkerTypeEffect = {
+	type: 'worker-type';
+	workerTypes: readonly CompanyWorkerType[];
+	roles: WorkingMiddleRole[];
+	companies: Array<{ id: string; label: string }>;
+	requiresCompany: boolean;
+};
+
+type PendingWorkerAssignmentEffect = {
+	type: 'worker-assignment';
+	workers: CompanyWorker[];
+	companies: Array<{ id: string; label: string }>;
+	max: number;
+};
+
+type PendingWorkerSelectionEffect = {
+	type: 'worker-selection';
+	workers: CompanyWorker[];
+	max: number;
+};
+
 const CardEffectStatus: React.FC<{ role: RoleName; canResolve: boolean }> = ({ role, canResolve }) => {
 	const { actionLog, game } = useGameController();
 	const action = actionLog
@@ -914,7 +935,10 @@ const CardEffectStatus: React.FC<{ role: RoleName; canResolve: boolean }> = ({ r
 			!!pendingChoiceEffect(effects[index]) ||
 			!!pendingTargetRoleEffect(effects[index], game) ||
 			!!pendingStorageResourceEffect(effects[index]) ||
-			!!pendingCompanyEffect(effects[index], game, role),
+			!!pendingCompanyEffect(effects[index], game, role) ||
+			!!pendingWorkerTypeEffect(effects[index], game, role) ||
+			!!pendingWorkerAssignmentEffect(effects[index], game) ||
+			!!pendingWorkerSelectionEffect(effects[index], game),
 	);
 	return (
 		<CardEffectResult data-pending={pending.length > 0}>
@@ -965,6 +989,9 @@ const CardEffectDecision: React.FC<{
 	const targetRoleSource = pendingTargetRoleEffect(effect, game);
 	const storageResourceSource = pendingStorageResourceEffect(effect);
 	const companySource = pendingCompanyEffect(effect, game, role);
+	const workerTypeSource = pendingWorkerTypeEffect(effect, game, role);
+	const workerAssignmentSource = pendingWorkerAssignmentEffect(effect, game);
+	const workerSelectionSource = pendingWorkerSelectionEffect(effect, game);
 	const policyOptions = policySource ? policyChoices(game, policySource) : [];
 	const [policy, setPolicy] = React.useState<PolicyName>(policyOptions[0]?.policy ?? PolicyEnum.fiscalPolicy);
 	const [value, setValue] = React.useState<PolicyValue>(policyOptions[0]?.values[0] ?? 0);
@@ -976,6 +1003,16 @@ const CardEffectDecision: React.FC<{
 		storageResourceSource?.resources[0] ?? ResourceEnum.food,
 	);
 	const [companyId, setCompanyId] = React.useState(companySource?.companies[0]?.id ?? '');
+	const [workerType, setWorkerType] = React.useState<CompanyWorkerType>(
+		workerTypeSource?.workerTypes[0] ?? WorkerTypeEnum.unskilled,
+	);
+	const [workerRole, setWorkerRole] = React.useState<WorkingMiddleRole>(
+		workerTypeSource?.roles[0] ?? RoleEnum.workingClass,
+	);
+	const [workerCompanyId, setWorkerCompanyId] = React.useState(workerTypeSource?.companies[0]?.id ?? '');
+	const [assignmentCompanyId, setAssignmentCompanyId] = React.useState(workerAssignmentSource?.companies[0]?.id ?? '');
+	const [assignmentWorkerIds, setAssignmentWorkerIds] = React.useState<number[]>([]);
+	const [selectionWorkerIds, setSelectionWorkerIds] = React.useState<number[]>([]);
 	const [error, setError] = React.useState<string | null>(null);
 	const policyChoice = policyOptions.find(item => item.policy === policy) ?? policyOptions[0];
 	const selectedValue = policyChoice?.values.includes(value) ? value : policyChoice?.values[0];
@@ -1012,7 +1049,55 @@ const CardEffectDecision: React.FC<{
 		}
 	}, [companySource, companyId]);
 
-	if (!policySource && !choiceSource && !targetRoleSource && !storageResourceSource && !companySource) {
+	React.useEffect(() => {
+		if (!workerTypeSource) return;
+		if (!workerTypeSource.workerTypes.includes(workerType)) setWorkerType(workerTypeSource.workerTypes[0]);
+		if (!workerTypeSource.roles.includes(workerRole)) setWorkerRole(workerTypeSource.roles[0]);
+		if (
+			workerTypeSource.requiresCompany &&
+			!workerTypeSource.companies.some(company => company.id === workerCompanyId)
+		) {
+			setWorkerCompanyId(workerTypeSource.companies[0]?.id ?? '');
+		}
+	}, [workerTypeSource, workerType, workerRole, workerCompanyId]);
+
+	React.useEffect(() => {
+		if (!workerAssignmentSource) return;
+		if (!workerAssignmentSource.companies.some(company => company.id === assignmentCompanyId)) {
+			setAssignmentCompanyId(workerAssignmentSource.companies[0]?.id ?? '');
+		}
+		setAssignmentWorkerIds(ids =>
+			stableNumberList(
+				ids,
+				ids
+					.filter(id => workerAssignmentSource.workers.some(worker => worker.id === id))
+					.slice(0, workerAssignmentSource.max),
+			),
+		);
+	}, [workerAssignmentSource, assignmentCompanyId]);
+
+	React.useEffect(() => {
+		if (!workerSelectionSource) return;
+		setSelectionWorkerIds(ids =>
+			stableNumberList(
+				ids,
+				ids
+					.filter(id => workerSelectionSource.workers.some(worker => worker.id === id))
+					.slice(0, workerSelectionSource.max),
+			),
+		);
+	}, [workerSelectionSource]);
+
+	if (
+		!policySource &&
+		!choiceSource &&
+		!targetRoleSource &&
+		!storageResourceSource &&
+		!companySource &&
+		!workerTypeSource &&
+		!workerAssignmentSource &&
+		!workerSelectionSource
+	) {
 		return (
 			<CardDecisionRoot data-testid='card-effect-decision'>
 				<small>Manual table input still needed.</small>
@@ -1166,6 +1251,182 @@ const CardEffectDecision: React.FC<{
 					</button>
 				</CardDecisionRow>
 				{error ? <small>{error}</small> : companySource.companies.length ? null : <small>No valid company.</small>}
+			</CardDecisionRoot>
+		);
+	}
+
+	if (workerTypeSource) {
+		const selectedCompany = workerTypeSource.companies.find(company => company.id === workerCompanyId);
+		const canApply =
+			workerTypeSource.workerTypes.includes(workerType) &&
+			workerTypeSource.roles.includes(workerRole) &&
+			(!workerTypeSource.requiresCompany || !!selectedCompany);
+		return (
+			<CardDecisionRoot data-testid='card-effect-decision'>
+				<strong>Choose worker</strong>
+				<CardDecisionRow>
+					<select value={workerType} onChange={event => setWorkerType(event.target.value as CompanyWorkerType)}>
+						{workerTypeSource.workerTypes.map(type => (
+							<option key={type} value={type}>
+								{workerTypeLabel(type)}
+							</option>
+						))}
+					</select>
+					{workerTypeSource.roles.length > 1 ? (
+						<select value={workerRole} onChange={event => setWorkerRole(event.target.value as WorkingMiddleRole)}>
+							{workerTypeSource.roles.map(item => (
+								<option key={item} value={item}>
+									{roleLabels[item]}
+								</option>
+							))}
+						</select>
+					) : null}
+					{workerTypeSource.requiresCompany ? (
+						<select value={workerCompanyId} onChange={event => setWorkerCompanyId(event.target.value)}>
+							{workerTypeSource.companies.map(company => (
+								<option key={company.id} value={company.id}>
+									{company.label}
+								</option>
+							))}
+						</select>
+					) : null}
+					<button
+						type='button'
+						data-testid='card-effect-decision:apply'
+						disabled={!canApply}
+						onClick={() => {
+							try {
+								if (!canApply) return;
+								controller.resolveCardEffect(playId, effectIndex, {
+									type: 'worker-type',
+									workerType,
+									role: workerRole,
+									companyId: selectedCompany?.id,
+								});
+								setError(null);
+							} catch (e) {
+								setError(e instanceof Error ? e.message : String(e));
+							}
+						}}
+					>
+						Apply
+					</button>
+				</CardDecisionRow>
+				{error ? (
+					<small>{error}</small>
+				) : workerTypeSource.requiresCompany && !workerTypeSource.companies.length ? (
+					<small>No company slot.</small>
+				) : null}
+			</CardDecisionRoot>
+		);
+	}
+
+	if (workerAssignmentSource) {
+		const selectedCompany = workerAssignmentSource.companies.find(company => company.id === assignmentCompanyId);
+		const toggleWorker = (workerId: number) => {
+			setAssignmentWorkerIds(ids =>
+				ids.includes(workerId)
+					? ids.filter(id => id !== workerId)
+					: [...ids, workerId].slice(0, workerAssignmentSource.max),
+			);
+		};
+		return (
+			<CardDecisionRoot data-testid='card-effect-decision'>
+				<strong>Assign card workers</strong>
+				<CardDecisionRow>
+					<select value={assignmentCompanyId} onChange={event => setAssignmentCompanyId(event.target.value)}>
+						{workerAssignmentSource.companies.map(company => (
+							<option key={company.id} value={company.id}>
+								{company.label}
+							</option>
+						))}
+					</select>
+					<button
+						type='button'
+						data-testid='card-effect-decision:apply'
+						disabled={!selectedCompany || !assignmentWorkerIds.length}
+						onClick={() => {
+							try {
+								if (!selectedCompany || !assignmentWorkerIds.length) return;
+								controller.resolveCardEffect(playId, effectIndex, {
+									type: 'worker-assignment',
+									assignments: assignmentWorkerIds.map(workerId => ({
+										target: 'company',
+										workerId,
+										companyId: selectedCompany.id,
+									})),
+								});
+								setError(null);
+							} catch (e) {
+								setError(e instanceof Error ? e.message : String(e));
+							}
+						}}
+					>
+						Assign {assignmentWorkerIds.length || ''}
+					</button>
+				</CardDecisionRow>
+				<WorkerPicker>
+					{workerAssignmentSource.workers.map(worker => (
+						<button
+							key={worker.id}
+							type='button'
+							data-selected={assignmentWorkerIds.includes(worker.id)}
+							onClick={() => toggleWorker(worker.id)}
+						>
+							{workerLabel(worker)} #{worker.id}
+						</button>
+					))}
+				</WorkerPicker>
+				{error ? <small>{error}</small> : null}
+			</CardDecisionRoot>
+		);
+	}
+
+	if (workerSelectionSource) {
+		const toggleWorker = (workerId: number) => {
+			setSelectionWorkerIds(ids =>
+				ids.includes(workerId)
+					? ids.filter(id => id !== workerId)
+					: [...ids, workerId].slice(0, workerSelectionSource.max),
+			);
+		};
+		return (
+			<CardDecisionRoot data-testid='card-effect-decision'>
+				<strong>Select workers</strong>
+				<CardDecisionRow>
+					<button
+						type='button'
+						data-testid='card-effect-decision:apply'
+						disabled={!selectionWorkerIds.length}
+						onClick={() => {
+							try {
+								if (!selectionWorkerIds.length) return;
+								controller.resolveCardEffect(playId, effectIndex, {
+									type: 'worker-selection',
+									workerIds: selectionWorkerIds,
+								});
+								setError(null);
+							} catch (e) {
+								setError(e instanceof Error ? e.message : String(e));
+							}
+						}}
+					>
+						Apply {selectionWorkerIds.length || ''}
+					</button>
+				</CardDecisionRow>
+				<WorkerPicker>
+					{workerSelectionSource.workers.map(worker => (
+						<button
+							key={worker.id}
+							type='button'
+							data-selected={selectionWorkerIds.includes(worker.id)}
+							onClick={() => toggleWorker(worker.id)}
+						>
+							{workerLabel(worker)} #{worker.id}
+						</button>
+					))}
+				</WorkerPicker>
+				{error ? <small>{error}</small> : null}
 			</CardDecisionRoot>
 		);
 	}
@@ -1335,6 +1596,51 @@ function pendingCompanyEffect(
 	return companies.length ? { type: 'company', companies } : null;
 }
 
+function pendingWorkerTypeEffect(
+	effect: CardEffectResultPayload,
+	game: ReturnType<typeof useGameController>['game'],
+	role: RoleName,
+): PendingWorkerTypeEffect | null {
+	if (!effectNeedsInput(effect) || !effect.effect || typeof effect.effect !== 'object') return null;
+	const source = effect.effect as Record<string, unknown>;
+	if (source.type !== 'worker' || source.action !== 'add') return null;
+	if (source.workerType !== 'any' && source.target !== 'company') return null;
+	const roles = workerEffectRoles(game, role, source);
+	const requiresCompany = source.target === 'company';
+	const companies = requiresCompany ? workerCompanyTargets(game) : [];
+	const workerTypes = isCompanyWorkerType(source.workerType) ? [source.workerType] : workerTypeOptions;
+	if (!roles.length || (requiresCompany && !companies.length)) return null;
+	return { type: 'worker-type', workerTypes, roles, companies, requiresCompany };
+}
+
+function pendingWorkerAssignmentEffect(
+	effect: CardEffectResultPayload,
+	game: ReturnType<typeof useGameController>['game'],
+): PendingWorkerAssignmentEffect | null {
+	if (!effectNeedsInput(effect) || !effect.effect || typeof effect.effect !== 'object') return null;
+	const source = effect.effect as Record<string, unknown>;
+	if (source.type !== 'worker' || source.action !== 'assign' || source.target !== 'company') return null;
+	if (source.source === 'supply') return null;
+	const workers = cardEffectWorkers(game, source);
+	const companies = workerCompanyTargets(game);
+	const max = workerEffectMax(source, workers.length);
+	if (!workers.length || !companies.length || max < 1) return null;
+	return { type: 'worker-assignment', workers, companies, max };
+}
+
+function pendingWorkerSelectionEffect(
+	effect: CardEffectResultPayload,
+	game: ReturnType<typeof useGameController>['game'],
+): PendingWorkerSelectionEffect | null {
+	if (!effectNeedsInput(effect) || !effect.effect || typeof effect.effect !== 'object') return null;
+	const source = effect.effect as Record<string, unknown>;
+	if (source.type !== 'worker' || source.action !== 'remove') return null;
+	const workers = cardEffectWorkers(game, source);
+	const max = workerEffectMax(source, workers.length);
+	if (!workers.length || max < 1) return null;
+	return { type: 'worker-selection', workers, max };
+}
+
 function companyEffectOwnerRoles(game: ReturnType<typeof useGameController>['game'], role: RoleName, target: unknown) {
 	if (target === 'company')
 		return ownerRoles.filter(owner => game.data.roles[owner].active || owner === RoleEnum.state);
@@ -1345,6 +1651,84 @@ function companyEffectOwnerRoles(game: ReturnType<typeof useGameController>['gam
 		return ownerRoles.filter(owner => owner !== role && (game.data.roles[owner].active || owner === RoleEnum.state));
 	if (isRoleName(target) && target !== RoleEnum.workingClass) return [target];
 	return [];
+}
+
+const workerTypeOptions = Object.values(WorkerTypeEnum) as CompanyWorkerType[];
+
+function workerEffectRoles(
+	game: ReturnType<typeof useGameController>['game'],
+	role: RoleName,
+	effect: Record<string, unknown>,
+): WorkingMiddleRole[] {
+	if (effect.target === 'unemployed-workers' && isWorkingMiddleRole(role)) return [role];
+	if (effect.target === 'company') {
+		const preferred = isWorkingMiddleRole(role) ? [role] : [];
+		return preferred.length ? preferred : game.activeRoleNames.filter(isWorkingMiddleRole);
+	}
+	if (isWorkingMiddleRole(role)) return [role];
+	return game.activeRoleNames.filter(isWorkingMiddleRole);
+}
+
+function cardEffectWorkers(
+	game: ReturnType<typeof useGameController>['game'],
+	effect: Record<string, unknown>,
+): CompanyWorker[] {
+	return ([RoleEnum.workingClass, RoleEnum.middleClass] as const)
+		.flatMap(role => game.data.roles[role].data.workers)
+		.filter(worker => workerMatchesPendingEffect(worker, effect));
+}
+
+function workerMatchesPendingEffect(worker: CompanyWorker, effect: Record<string, unknown>) {
+	if (typeof effect.workerType === 'string' && effect.workerType !== 'any' && worker.type !== effect.workerType) {
+		return false;
+	}
+	if (worker.committed || worker.union) return false;
+	if (effect.source === 'unemployed-workers') return !worker.company;
+	if (effect.source === 'company') return !!worker.company;
+	return true;
+}
+
+function workerEffectMax(effect: Record<string, unknown>, available: number) {
+	const amount = effect.amount;
+	if (typeof amount === 'number') return amount;
+	if (amount === 'all') return available;
+	if (isObjectRecord(amount) && amount.type === 'up-to') {
+		return typeof amount.amount === 'number' ? amount.amount : available;
+	}
+	return 1;
+}
+
+function workerCompanyTargets(game: ReturnType<typeof useGameController>['game']) {
+	return ownerRoles.flatMap(owner =>
+		game.data.roles[owner].data.companies
+			.filter(company => {
+				const def = game.getCompanyDefinition(company.id);
+				return !def.fullyAutomated && company.workers.length < def.workers.length;
+			})
+			.map(company => {
+				const def = game.getCompanyDefinition(company.id);
+				return {
+					id: company.id,
+					label: `${roleLabels[owner]} / ${def.name} ${company.workers.length}/${def.workers.length}`,
+				};
+			}),
+	);
+}
+
+function isWorkingMiddleRole(role: RoleName): role is WorkingMiddleRole {
+	return role === RoleEnum.workingClass || role === RoleEnum.middleClass;
+}
+
+function workerTypeLabel(type: CompanyWorkerType) {
+	return type === WorkerTypeEnum.unskilled ? 'Unskilled' : resourceLabels[type];
+}
+
+function stableNumberList(previous: number[], next: number[]) {
+	return previous.length === next.length && previous.every((value, index) => value === next[index]) ? previous : next;
+}
+
+function isCompanyWorkerType(value: unknown): value is CompanyWorkerType {
+	return typeof value === 'string' && workerTypeOptions.includes(value as CompanyWorkerType);
 }
 
 function isPlayerClassRole(role: RoleName): role is PlayerClassRole {

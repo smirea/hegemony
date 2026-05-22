@@ -41,6 +41,7 @@ import immigrationCards, { type ImmigrationCard } from './cards/immigrationCards
 import loanCards, { type LoanCard } from './cards/loanCards';
 
 type RunContextNoRole = Omit<RunContext<RoleName>, 'currentRole'>;
+type AssignWorkersOptions = { maxWorkers?: number };
 
 const getDefaultDecks = (): GameState['board']['decks'] => ({
 	foreignMarketDeck: new Deck('foreign market', defaultForeignMarketCards),
@@ -320,9 +321,13 @@ export default class Game {
 		return search(0);
 	}
 
-	validateAssignWorkers(toAssign: z.infer<typeof AssignWorkersSchema>, roleName?: RoleNameWorkingMiddleClass) {
+	validateAssignWorkers(
+		toAssign: z.infer<typeof AssignWorkersSchema>,
+		roleName?: RoleNameWorkingMiddleClass,
+		options: AssignWorkersOptions = {},
+	) {
 		const errors: Array<[string, boolean]> = [];
-		errors.push(['maxThreeWorkers', toAssign.length <= 3]);
+		errors.push(['maxWorkers', toAssign.length <= (options.maxWorkers ?? 3)]);
 		errors.push(['uniqueWorkers', new Set(toAssign.map(x => x.workerId)).size === toAssign.length]);
 
 		const targetCompanyIds = new Set<Company['id']>();
@@ -1155,8 +1160,8 @@ export default class Game {
 		this.data.roles[RoleEnum.state].data.resources.money.add(tarriff * count);
 	}
 
-	assignWorkers(toAssign: z.infer<typeof AssignWorkersSchema>) {
-		const errors = this.validateAssignWorkers(toAssign)
+	assignWorkers(toAssign: z.infer<typeof AssignWorkersSchema>, options: AssignWorkersOptions = {}) {
+		const errors = this.validateAssignWorkers(toAssign, undefined, options)
 			.filter(([, valid]) => !valid)
 			.map(([message]) => message);
 		if (errors.length) throw new Error(`assignWorkers failed: ${errors.join(', ')}`);

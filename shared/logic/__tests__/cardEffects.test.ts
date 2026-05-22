@@ -402,6 +402,151 @@ test('resolves company production choices', () => {
 	expect(game.data.roles.state.data.resources[def.industry].value).toBe(before + def.production);
 });
 
+test('resolves worker type choices from supply', () => {
+	const game = setupGame();
+	const workers = game.data.roles.workingClass.data.workers.length;
+	const available = game.data.roles.workingClass.data.availableWorkers.education;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.workingClass,
+		testCard([
+			{
+				type: 'worker',
+				action: 'add',
+				amount: 1,
+				workerType: 'any',
+				source: 'supply',
+				target: 'unemployed-workers',
+			},
+		]),
+	);
+
+	expect(pending).toMatchObject({ applied: false, note: 'worker type needs table input' });
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.workingClass, pending.effect, {
+		type: 'worker-type',
+		workerType: 'education',
+	});
+
+	expect(resolved).toMatchObject({ applied: true, targets: [RoleEnum.workingClass], amount: 1 });
+	expect(game.data.roles.workingClass.data.workers).toHaveLength(workers + 1);
+	expect(game.data.roles.workingClass.data.workers.at(-1)?.type).toBe('education');
+	expect(game.data.roles.workingClass.data.availableWorkers.education).toBe(available - 1);
+});
+
+test('resolves worker type choices into company slots', () => {
+	const game = setupGame();
+	const companyId = 'm-regional-radio-station-1';
+	game.data.roles.middleClass.data.companies.push({ id: companyId, workers: [], wages: game.getWageId() });
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.middleClass,
+		testCard([
+			{
+				type: 'worker',
+				action: 'add',
+				amount: 1,
+				workerType: 'any',
+				source: 'supply',
+				target: 'company',
+			},
+		]),
+	);
+
+	expect(pending).toMatchObject({ applied: false, note: 'worker type needs table input' });
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.middleClass, pending.effect, {
+		type: 'worker-type',
+		workerType: 'influence',
+		companyId,
+	});
+
+	const company = game.data.roles.middleClass.company(companyId);
+	expect(resolved).toMatchObject({ applied: true, targets: [companyId], amount: 1 });
+	expect(company.workers).toHaveLength(1);
+	expect(game.getWorkerById(company.workers[0]).worker).toMatchObject({
+		role: RoleEnum.middleClass,
+		type: 'influence',
+		company: companyId,
+		committed: true,
+	});
+});
+
+test('resolves selected worker assignments from card effects', () => {
+	const game = setupGame();
+	const company = game.data.roles.capitalist.company('c-supermarket-2');
+	for (const workerId of company.workers) game.getWorkerById(workerId).worker.company = null;
+	company.workers = [];
+	const food = game.data.roles.workingClass.newWorker('food');
+	const unskilled = game.data.roles.workingClass.newWorker('unskilled');
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.workingClass,
+		testCard([
+			{
+				type: 'worker',
+				action: 'assign',
+				amount: { type: 'up-to', amount: 4 },
+				workerType: 'any',
+				source: 'unemployed-workers',
+				target: 'company',
+			},
+		]),
+	);
+
+	expect(pending).toMatchObject({ applied: false, note: 'worker effect needs table input' });
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.workingClass, pending.effect, {
+		type: 'worker-assignment',
+		assignments: [
+			{ target: 'company', workerId: food, companyId: company.id },
+			{ target: 'company', workerId: unskilled, companyId: company.id },
+		],
+	});
+
+	expect(resolved).toMatchObject({ applied: true, amount: 2 });
+	expect(company.workers).toEqual([food, unskilled]);
+	expect(game.getWorkerById(food).worker.committed).toBe(true);
+	expect(game.getWorkerById(unskilled).worker.committed).toBe(true);
+});
+
+test('resolves selected worker removal effects', () => {
+	const game = setupGame();
+	const worker = game.data.roles.workingClass.data.workers.find(item => !item.company && !item.union);
+	if (!worker) throw new Error('Expected unemployed worker');
+	const workers = game.data.roles.workingClass.data.workers.length;
+	const available = game.data.roles.workingClass.data.availableWorkers[worker.type];
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.workingClass,
+		testCard([
+			{
+				type: 'worker',
+				action: 'remove',
+				amount: { type: 'up-to', amount: 2 },
+				workerType: 'any',
+				source: 'unemployed-workers',
+			},
+		]),
+	);
+
+	expect(pending).toMatchObject({ applied: false, note: 'worker effect needs table input' });
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.workingClass, pending.effect, {
+		type: 'worker-selection',
+		workerIds: [worker.id],
+	});
+
+	expect(resolved).toMatchObject({ applied: true, amount: 1 });
+	expect(game.data.roles.workingClass.data.workers).toHaveLength(workers - 1);
+	expect(game.data.roles.workingClass.worker(worker.id, { safe: true })).toBeUndefined();
+	expect(game.data.roles.workingClass.data.availableWorkers[worker.type]).toBe(available + 1);
+});
+
 test('adds voting cubes, legitimacy, storage, and drawn cards', () => {
 	const game = setupGame();
 	const capitalistHand = game.data.roles.capitalist.data.actionHand.length;

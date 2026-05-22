@@ -133,6 +133,45 @@ async function main() {
 	});
 	await publish(game);
 
+	const workerPlayId = crypto.randomUUID();
+	const workerEffects = playCard(game, RoleEnum.workingClass, 'working-class-action-specialization-1');
+	await logAction(room.sessionId, {
+		type: 'workingClass:playCard',
+		role: RoleEnum.workingClass,
+		label: 'Played SPECIALIZATION',
+		payload: {
+			playId: workerPlayId,
+			cardId: 'working-class-action-specialization-1',
+			effects: workerEffects,
+		},
+	});
+	await publish(game);
+
+	await resolveFirstPendingEffect(game, room.sessionId, {
+		playId: workerPlayId,
+		role: RoleEnum.workingClass,
+		effects: workerEffects,
+		label: 'Resolved worker type effect',
+		find: effect => effect.note?.includes('worker type') || false,
+		resolution: { type: 'worker-type', workerType: 'unskilled' },
+	});
+	await publish(game);
+
+	const assignedWorker = game.data.roles.workingClass.data.workers.at(-1);
+	if (!assignedWorker) throw new Error('Expected Specialization to add a worker');
+	await resolveFirstPendingEffect(game, room.sessionId, {
+		playId: workerPlayId,
+		role: RoleEnum.workingClass,
+		effects: workerEffects,
+		label: 'Resolved worker assignment effect',
+		find: effect => effect.note?.includes('worker effect') || false,
+		resolution: {
+			type: 'worker-assignment',
+			assignments: [{ target: 'company', workerId: assignedWorker.id, companyId: 'm-convenience-store-1' }],
+		},
+	});
+	await publish(game);
+
 	const targetPlayId = crypto.randomUUID();
 	const targetEffects = playCard(game, RoleEnum.state, 'state-action-healthcare-program-1');
 	await logAction(room.sessionId, {
@@ -305,6 +344,7 @@ async function resolveFirstPendingEffect(
 			effects,
 		},
 	});
+	return effects;
 }
 
 function choosePolicyResolution(
@@ -384,6 +424,8 @@ function verifyRoom(room: Room) {
 		'Resolved legitimacy class effect',
 		'Resolved storage effect',
 		'Resolved company effect',
+		'Resolved worker type effect',
+		'Resolved worker assignment effect',
 	]) {
 		if (!room.session.actions.some(action => action.label === label)) throw new Error(`Missing ${label}`);
 	}
@@ -404,6 +446,15 @@ function verifyRoom(room: Room) {
 		throw new Error('Expected Middle Class food storage from Growing Business');
 	}
 	const hydrated = createGameFromSnapshot(room.gameSnapshot);
+	const convenienceStore = hydrated.data.roles.middleClass.data.companies.find(
+		company => company.id === 'm-convenience-store-1',
+	);
+	const assignedWorker = hydrated.data.roles.workingClass.data.workers.find(
+		worker => worker.company === 'm-convenience-store-1',
+	);
+	if (!convenienceStore?.workers.includes(assignedWorker?.id ?? -1)) {
+		throw new Error('Expected Specialization worker assigned to the Middle Class convenience store');
+	}
 	if (hydrated.data.turn !== 2 || hydrated.data.currentRoleName !== RoleEnum.workingClass) {
 		throw new Error(`Expected turn 2 Working Class, got turn ${hydrated.data.turn} ${hydrated.data.currentRoleName}`);
 	}
