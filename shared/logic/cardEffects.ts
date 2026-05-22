@@ -1187,6 +1187,19 @@ function resolveEventPerformEffect(
 	return [
 		result(effect, [cardId], 1, true),
 		...(card.stateEffects ?? []).flatMap(stateEffect => applyStateEffect(game, roleName, stateEffect, runtime)),
+		...eventChoiceEffects(card).flatMap(stateEffect => applyStateEffect(game, roleName, stateEffect, runtime)),
+	];
+}
+
+function eventChoiceEffects(card: { choices?: Array<{ label: string; stateEffects?: StateEffect[] }> }) {
+	const choices = card.choices?.filter(choice => choice.stateEffects?.length) ?? [];
+	if (!choices.length) return [];
+	return [
+		{
+			type: 'choice',
+			options: choices.map(choice => choice.label),
+			branches: choices.map(choice => choice.stateEffects ?? []),
+		} satisfies Extract<StateEffect, { type: 'choice' }>,
 	];
 }
 
