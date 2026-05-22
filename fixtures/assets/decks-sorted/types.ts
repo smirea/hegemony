@@ -102,6 +102,7 @@ export type StateEffectAmount =
 			per:
 				| 'population'
 				| 'employed-worker'
+				| 'public-sector-worker'
 				| 'unemployed-worker'
 				| 'company'
 				| 'operational-company'
@@ -116,7 +117,7 @@ export type StateEffectAmount =
 			type: 'fraction';
 			numerator: number;
 			denominator: number;
-			of: 'cost' | 'population' | 'operational-company' | 'revenue';
+			of: 'cost' | 'population' | 'operational-company' | 'population-or-operational-company' | 'revenue';
 			round?: 'up' | 'down';
 	  };
 

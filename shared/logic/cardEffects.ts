@@ -1604,7 +1604,14 @@ function amountUsesCost(amount: StateEffectAmount) {
 function amountValue(
 	game: Game,
 	roleName: RoleName,
-	value: number | 'population' | 'operational-company' | 'available' | 'cost' | 'revenue',
+	value:
+		| number
+		| 'population'
+		| 'operational-company'
+		| 'population-or-operational-company'
+		| 'available'
+		| 'cost'
+		| 'revenue',
 	context: { cost?: number; target?: TargetRole | string } = {},
 ) {
 	if (typeof value === 'number') return value;
@@ -1616,6 +1623,15 @@ function amountValue(
 		return targetPopulation || population(game, roleName);
 	}
 	if (value === 'operational-company') return countPer(game, roleName, value, context.target);
+	if (value === 'population-or-operational-company') {
+		return (
+			resolveTargetRoles(game, roleName, context.target).reduce((total, role) => {
+				const rolePopulation = population(game, role);
+				if (rolePopulation) return total + rolePopulation;
+				return role === RoleEnum.workingClass ? total : total + game.countOperationalCompanies(role);
+			}, 0) || population(game, roleName)
+		);
+	}
 	if (value === 'available') return availableAmount(game, roleName, {});
 	if (value === 'revenue') return game.data.roles.capitalist.data.resources.money.revenue;
 	if (value === 'cost') return context.cost ?? 0;
@@ -1636,12 +1652,21 @@ function countPer(game: Game, roleName: RoleName, per: string, target: TargetRol
 			return total + game.countOperationalCompanies(role as Exclude<RoleName, 'workingClass'>);
 		}
 		if (per === 'employed-worker') return total + (data.workers?.filter((worker: any) => worker.company).length ?? 0);
+		if (per === 'public-sector-worker') return total + countPublicSectorWorkers(game, role);
 		if (per === 'unemployed-worker') {
 			return total + (data.workers?.filter((worker: any) => !worker.company && !worker.union).length ?? 0);
 		}
 		if (per === 'available') return total + availableAmount(game, role, {});
 		return total;
 	}, 0);
+}
+
+function countPublicSectorWorkers(game: Game, role: RoleName) {
+	if (role !== RoleEnum.workingClass && role !== RoleEnum.middleClass) return 0;
+	return game.data.roles[role].data.workers.filter(worker => {
+		if (!worker.company) return false;
+		return game.getCompanyById(worker.company).roleName === RoleEnum.state;
+	}).length;
 }
 
 function availableAmount(game: Game, roleName: RoleName, context: { resource?: Resource }) {

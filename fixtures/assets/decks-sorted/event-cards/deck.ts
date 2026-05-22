@@ -865,7 +865,19 @@ const eventCards = [
 		name: 'Demand for Thirteen Month Pay',
 		content:
 			'Demand for Thirteen Month Pay\nProvide 5 money to a class for each of its workers employed in the public sector.\nNo Action: Working Class and Middle Class lose 1 Legitimacy.\nChoices: Working Class (Gain 1 Working Class Legitimacy for every 25 money provided.); Middle Class (Gain 1 Middle Class Legitimacy for every 15 money provided.)',
-		stateEffects: [],
+		stateEffects: [
+			{
+				type: 'money',
+				action: 'provide',
+				amount: {
+					type: 'per',
+					amount: 5,
+					per: 'public-sector-worker',
+					target: 'chosen',
+				},
+				target: 'any',
+			},
+		],
 		task: 'Provide 5 money to a class for each of its workers employed in the public sector.',
 		choices: [
 			{
@@ -1032,7 +1044,21 @@ const eventCards = [
 		name: 'Drought',
 		content:
 			'Drought\nProvide food to a class equal to half its population or half its operational companies, rounded up.\nNo Action: Working Class and Capitalist Class lose 1 Legitimacy.\nChoices: Working Class (Gain 1 Working Class Legitimacy.); Capitalist Class (Gain 1 Capitalist Class Legitimacy.)',
-		stateEffects: [],
+		stateEffects: [
+			{
+				type: 'resource',
+				action: 'provide',
+				resource: 'food',
+				amount: {
+					type: 'fraction',
+					numerator: 1,
+					denominator: 2,
+					of: 'population-or-operational-company',
+					round: 'up',
+				},
+				target: 'any',
+			},
+		],
 		task: 'Provide food to a class equal to half its population or half its operational companies, rounded up.',
 		choices: [
 			{

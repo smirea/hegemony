@@ -1476,6 +1476,84 @@ test('resolves targeted event money rewards from the provided amount', () => {
 	]);
 });
 
+test('resolves public-sector worker event money tasks', () => {
+	const game = setupGame();
+	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-5-2';
+	game.data.roles.state.data.eventDeck.drawById(eventId);
+	game.data.roles.state.data.eventCards = [eventId];
+	const publicSectorWorkers = game.data.roles.middleClass.data.workers.filter(worker => {
+		if (!worker.company) return false;
+		return game.getCompanyById(worker.company).roleName === RoleEnum.state;
+	}).length;
+	const amount = publicSectorWorkers * 5;
+	const legitimacy = game.data.roles.state.data.legitimacy.middleClass;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
+	);
+	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
+		type: 'event',
+		cardId: eventId,
+	});
+	const resolved = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
+		type: 'target-role',
+		role: RoleEnum.middleClass,
+	});
+
+	expect(resolved[0]).toMatchObject({
+		type: 'money',
+		action: 'provide',
+		applied: true,
+		targets: [RoleEnum.middleClass],
+		amount,
+	});
+	expect(resolved[1]).toMatchObject({
+		type: 'state:legitimacy-increment',
+		applied: true,
+		targets: [RoleEnum.middleClass],
+		amount: Math.floor(amount / 15),
+	});
+	expect(game.data.roles.state.data.legitimacy.middleClass).toBe(legitimacy + Math.floor(amount / 15));
+});
+
+test('resolves population-or-company event resource tasks', () => {
+	const game = setupGame();
+	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-3';
+	game.data.roles.state.data.eventDeck.drawById(eventId);
+	game.data.roles.state.data.eventCards = [eventId];
+	game.data.roles.state.data.resources.food.add(10);
+	const food = game.data.roles.state.data.resources.food.value;
+	const amount = Math.ceil(game.countOperationalCompanies(RoleEnum.capitalist) / 2);
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
+	);
+	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
+		type: 'event',
+		cardId: eventId,
+	});
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
+		type: 'target-role',
+		role: RoleEnum.capitalist,
+	});
+
+	expect(resolved).toMatchObject({
+		type: 'resource',
+		action: 'provide',
+		applied: true,
+		targets: [RoleEnum.capitalist],
+		amount,
+	});
+	expect(game.data.roles.state.data.resources.food.value).toBe(food - amount);
+	expect(game.data.roles.state.data.benefits.capitalist).toEqual([
+		{ type: 'resource', resource: ResourceEnum.food, amount },
+	]);
+});
+
 test('performs selected event cards with parsed choice rewards', () => {
 	const game = setupGame();
 	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-2';
