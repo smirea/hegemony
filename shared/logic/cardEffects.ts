@@ -71,6 +71,7 @@ interface EffectRuntime {
 	awaitingCompanyBuildCost: boolean;
 	awaitingChoice: boolean;
 	awaitingEventPlacement: boolean;
+	providedBenefitTargets: Set<RoleNameNoState>;
 }
 
 export function applyCardEffects(game: Game, roleName: RoleName, card: ActionCard): AppliedCardEffect[] {
@@ -80,6 +81,7 @@ export function applyCardEffects(game: Game, roleName: RoleName, card: ActionCar
 		awaitingCompanyBuildCost: false,
 		awaitingChoice: false,
 		awaitingEventPlacement: false,
+		providedBenefitTargets: new Set(),
 	};
 	for (const effect of card.stateEffects) results.push(...applyStateEffect(game, roleName, effect, runtime));
 	return results;
@@ -245,6 +247,18 @@ function applyMoneyEffect(
 			return [result(effect, [], amount, false, 'target needs table input')];
 		}
 		if (!amount) return [result(effect, targets, amount, false, 'zero amount')];
+		const benefitTargets = stateBenefitTargets(roleName, targets);
+		if (effect.action === 'provide' && benefitTargets.length) {
+			for (const target of benefitTargets) {
+				addStateBenefit(game, runtime, target, { type: 'resource', resource: ResourceEnum.money, amount });
+			}
+			for (const source of sources) {
+				game.data.roles[source].data.resources.money.remove(amount * benefitTargets.length, {
+					canTakeLoans: true,
+				} as any);
+			}
+			return [result(effect, benefitTargets, amount, true)];
+		}
 		for (const target of targets) game.data.roles[target].data.resources.money.add(amount);
 		for (const source of sources) {
 			game.data.roles[source].data.resources.money.remove(amount * Math.max(1, targets.length), {
@@ -296,6 +310,15 @@ function applyResourceEffect(
 			return [result(effect, [], amount, false, 'target needs table input')];
 		}
 		if (!amount) return [result(effect, targets, amount, false, 'zero amount')];
+		const benefitTargets = stateBenefitTargets(roleName, targets);
+		if (effect.action === 'provide' && benefitTargets.length) {
+			for (const target of benefitTargets) {
+				addStateBenefit(game, runtime, target, { type: 'resource', resource, amount });
+			}
+			for (const source of sources)
+				game.data.roles[source].data.resources[resource]?.remove(amount * benefitTargets.length);
+			return [result(effect, benefitTargets, amount, true)];
+		}
 		for (const target of targets) game.data.roles[target].data.resources[resource]?.add(amount);
 		if ((effect.action === 'provide' || effect.source) && !isExternalTarget(effect.source)) {
 			for (const source of sources) game.data.roles[source].data.resources[resource]?.remove(amount * targets.length);
@@ -518,6 +541,7 @@ function resolveChoiceEffect(
 		awaitingCompanyBuildCost: false,
 		awaitingChoice: false,
 		awaitingEventPlacement: false,
+		providedBenefitTargets: new Set(),
 	};
 	return [
 		result(effect, [], resolution.optionIndex, true, option),
@@ -572,6 +596,7 @@ function resolveTargetRoleEffect(
 		awaitingCompanyBuildCost: false,
 		awaitingChoice: false,
 		awaitingEventPlacement: false,
+		providedBenefitTargets: new Set(),
 	};
 	if (effect.type === 'state:legitimacy-increment' || effect.type === 'state:legitimacy-decrement') {
 		if (effect.className !== 'chosen')
@@ -641,6 +666,7 @@ function resolveResourceEffect(
 		awaitingCompanyBuildCost: false,
 		awaitingChoice: false,
 		awaitingEventPlacement: false,
+		providedBenefitTargets: new Set(),
 	});
 }
 
@@ -658,6 +684,7 @@ function resolveCostMoneyEffect(
 		awaitingCompanyBuildCost: false,
 		awaitingChoice: false,
 		awaitingEventPlacement: false,
+		providedBenefitTargets: new Set(),
 	});
 }
 
@@ -1150,6 +1177,7 @@ function resolveEventPerformEffect(
 		awaitingCompanyBuildCost: false,
 		awaitingChoice: false,
 		awaitingEventPlacement: false,
+		providedBenefitTargets: new Set(),
 	};
 	return [
 		result(effect, [cardId], 1, true),
@@ -1436,6 +1464,25 @@ function resolveSourceRoles(game: Game, roleName: RoleName, source: TargetRole |
 function resolveRequirementRoles(game: Game, roleName: RoleName, target: TargetRole | 'all-players'): RoleName[] {
 	if (target === 'all-players') return game.activeRoleNames;
 	return resolveTargetRoles(game, roleName, target);
+}
+
+function stateBenefitTargets(roleName: RoleName, targets: RoleName[]): RoleNameNoState[] {
+	if (roleName !== RoleEnum.state) return [];
+	return targets.filter((target): target is RoleNameNoState => target !== RoleEnum.state);
+}
+
+function addStateBenefit(
+	game: Game,
+	runtime: EffectRuntime,
+	target: RoleNameNoState,
+	benefit: { type: 'resource'; resource: Resource; amount: number } | { type: 'voting-cube'; amount: number },
+) {
+	const benefits = game.data.roles.state.data.benefits;
+	if (!runtime.providedBenefitTargets.has(target)) {
+		benefits[target] = [];
+		runtime.providedBenefitTargets.add(target);
+	}
+	benefits[target].push(benefit);
 }
 
 function companyOwnerRoles(game: Game) {

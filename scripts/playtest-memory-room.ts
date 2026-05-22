@@ -38,7 +38,7 @@ type Room = {
 
 const apiBase = (Bun.env.PLAYTEST_API_BASE ?? `http://localhost:${Bun.env.API_PORT ?? 6041}`).replace(/\/$/, '');
 const roomId = `playtest-${Date.now().toString(36)}`;
-const playerCount = 3;
+const playerCount = 4;
 const playerId = 'memory-playtest';
 
 async function main() {
@@ -46,6 +46,7 @@ async function main() {
 	let room = await joinRoom(RoleEnum.workingClass);
 	await joinRoom(RoleEnum.middleClass);
 	await joinRoom(RoleEnum.capitalist);
+	await joinRoom(RoleEnum.state);
 
 	const game = createGame(playerCount);
 	await publish(game);
@@ -85,7 +86,7 @@ async function main() {
 	await logAction(room.sessionId, { type: 'workingClass:finish', role: RoleEnum.workingClass, label: 'Finish role' });
 	await publish(game);
 
-	for (const role of [RoleEnum.middleClass, RoleEnum.capitalist] as const) {
+	for (const role of [RoleEnum.middleClass, RoleEnum.capitalist, RoleEnum.state] as const) {
 		const discardedCard = passMain(game, role);
 		await logAction(room.sessionId, {
 			type: `${role}:pass`,
@@ -203,6 +204,14 @@ async function main() {
 		label: 'Resolved legitimacy class effect',
 		find: effect => effect.note?.includes('legitimacy choice') || false,
 		resolution: { type: 'target-role', role: RoleEnum.workingClass },
+	});
+	await publish(game);
+
+	receiveBenefits(game, RoleEnum.workingClass);
+	await logAction(room.sessionId, {
+		type: 'workingClass:receiveBenefits',
+		role: RoleEnum.workingClass,
+		label: 'Received Healthcare Program benefits',
 	});
 	await publish(game);
 
@@ -525,6 +534,12 @@ function skipFree(game: Game, role: RoleName) {
 	game.data.roles[role].data.usedActions.push('free');
 }
 
+function receiveBenefits(game: Game, role: Exclude<RoleName, typeof RoleEnum.state>) {
+	game.data.currentRoleName = role;
+	game.runActionNow(`${role}:receiveBenefits` as any);
+	game.data.roles[role].data.usedActions.push('free');
+}
+
 function finishRole(game: Game, role: RoleName) {
 	if (!game.data.roles[role].data.usedActions.includes('basic')) game.data.roles[role].data.usedActions.push('basic');
 	if (!game.data.roles[role].data.usedActions.includes('free')) game.data.roles[role].data.usedActions.push('free');
@@ -571,6 +586,7 @@ function verifyRoom(room: Room) {
 		'Resolved worker assignment effect',
 		'Resolved wage company effect',
 		'Resolved resource effect',
+		'Received Healthcare Program benefits',
 		'Resolved company build effect',
 		'Resolved company sell effect',
 		'Resolved company transfer effect',
@@ -578,14 +594,21 @@ function verifyRoom(room: Room) {
 		if (!room.session.actions.some(action => action.label === label)) throw new Error(`Missing ${label}`);
 	}
 	const proposal = room.gameSnapshot.board.policyProposals.immigration;
-	if (proposal?.role !== RoleEnum.workingClass || proposal.value !== 1) {
-		throw new Error('Expected Working Class immigration proposal at B');
+	const expectedImmigrationProposal = room.playerCount === 4 ? 0 : 1;
+	if (proposal?.role !== RoleEnum.workingClass || proposal.value !== expectedImmigrationProposal) {
+		throw new Error('Expected Working Class immigration proposal');
 	}
 	if (room.gameSnapshot.roles.workingClass.data.score < 5) {
 		throw new Error('Expected Working Class to score the resolved choice reward');
 	}
 	if (room.gameSnapshot.roles.workingClass.data.resources.healthcare.value < 3) {
 		throw new Error('Expected Working Class to receive Healthcare Program resources');
+	}
+	if (room.gameSnapshot.roles.state.data.benefits.workingClass.length) {
+		throw new Error('Expected Working Class State benefits to be cleared after receiving them');
+	}
+	if (room.gameSnapshot.roles.state.data.score < 1) {
+		throw new Error('Expected State to score for provided benefits');
 	}
 	if (room.gameSnapshot.roles.state.data.legitimacy.workingClass <= 2) {
 		throw new Error('Expected State legitimacy to increase for Working Class');

@@ -658,10 +658,29 @@ const PlayerBoardPanel: React.FC<{ role: RoleName }> = ({ role }) => {
 						</BoardMetric>
 					))}
 			</BoardMetricGrid>
+			{role !== RoleEnum.state ? <StateBenefitSummary role={role} /> : null}
 			{role === RoleEnum.workingClass || role === RoleEnum.middleClass ? <WorkerClassBoard role={role} /> : null}
 			{role === RoleEnum.capitalist ? <CapitalistBoard /> : null}
 			{role === RoleEnum.state ? <StateBoard /> : null}
 		</RoleBoard>
+	);
+};
+
+const StateBenefitSummary: React.FC<{ role: Exclude<RoleName, typeof RoleEnum.state> }> = ({ role }) => {
+	const { game } = useGameController();
+	if (!game.data.roles.state.active) return null;
+	const benefits = game.data.roles.state.getBenefits(role);
+	if (!benefits.length) return null;
+	return (
+		<MarketList>
+			{benefits.map((benefit, index) => (
+				<MarketItem key={`${benefit.type}:${index}`}>
+					{benefit.type === 'voting-cube'
+						? `${benefit.amount} voting cubes`
+						: `${benefit.amount} ${resourceLabels[benefit.resource]}`}
+				</MarketItem>
+			))}
+		</MarketList>
 	);
 };
 
@@ -2774,6 +2793,10 @@ const ActionControls: React.FC<{ role: RoleName; safe: (fn: () => void) => void 
 
 const TurnActions: React.FC<{ role: RoleName; safe: (fn: () => void) => void }> = ({ role, safe }) => {
 	const controller = useGameController();
+	const benefits =
+		role !== RoleEnum.state && controller.game.data.roles.state.active
+			? controller.game.data.roles.state.getBenefits(role).length
+			: 0;
 	return (
 		<ActionSection>
 			<SectionTitle>Turn</SectionTitle>
@@ -2787,6 +2810,15 @@ const TurnActions: React.FC<{ role: RoleName; safe: (fn: () => void) => void }> 
 				<button type='button' onClick={() => safe(controller.finishCurrentRole)}>
 					Finish Role
 				</button>
+				{role !== RoleEnum.state ? (
+					<button
+						type='button'
+						disabled={!benefits}
+						onClick={() => safe(() => controller.performTurnAction(`${role}:receiveBenefits` as any))}
+					>
+						Benefits
+					</button>
+				) : null}
 			</ButtonRow>
 		</ActionSection>
 	);

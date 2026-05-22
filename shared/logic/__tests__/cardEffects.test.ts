@@ -52,8 +52,12 @@ test('transfers explicit money and resources to target roles', () => {
 	expect(effects.every(effect => effect.applied)).toBe(true);
 	expect(game.data.roles.state.data.resources.money.value).toBe(stateMoney - 15);
 	expect(game.data.roles.state.data.resources.healthcare.value).toBe(stateHealthcare - 1);
-	expect(game.data.roles.workingClass.data.resources.money.value).toBe(workingMoney + 15);
-	expect(game.data.roles.workingClass.data.resources.healthcare.value).toBe(workingHealthcare + 1);
+	expect(game.data.roles.workingClass.data.resources.money.value).toBe(workingMoney);
+	expect(game.data.roles.workingClass.data.resources.healthcare.value).toBe(workingHealthcare);
+	expect(game.data.roles.state.data.benefits.workingClass).toEqual([
+		{ type: 'resource', resource: ResourceEnum.money, amount: 15 },
+		{ type: 'resource', resource: ResourceEnum.healthcare, amount: 1 },
+	]);
 });
 
 test('resolves per-worker amounts and policy-gated effects', () => {
@@ -356,8 +360,11 @@ test('resolves target class resource effects with chosen per amounts', () => {
 	});
 
 	expect(resolved).toMatchObject({ applied: true, targets: [RoleEnum.workingClass], amount: population });
-	expect(game.data.roles.workingClass.data.resources.healthcare.value).toBe(workingHealthcare + population);
+	expect(game.data.roles.workingClass.data.resources.healthcare.value).toBe(workingHealthcare);
 	expect(game.data.roles.state.data.resources.healthcare.value).toBe(stateHealthcare - population);
+	expect(game.data.roles.state.data.benefits.workingClass).toEqual([
+		{ type: 'resource', resource: ResourceEnum.healthcare, amount: population },
+	]);
 });
 
 test('resolves any-resource buy choices with chosen source and amount', () => {
