@@ -706,60 +706,68 @@ export default class Game {
 	resolveElections(input: z.infer<typeof ElectionsInputSchema>) {
 		const policies = Object.values(PolicyEnum);
 		for (const policy of policies) {
-			const proposal = this.data.board.policyProposals[policy];
-			if (!proposal) continue;
-
-			const choice = input[policy] ?? { preferences: {}, influence: {} };
-			const activeRoles = this.activeRoleNames;
-			const preferences = Object.fromEntries(
-				activeRoles.map(roleName => [roleName, roleName === proposal.role || !!choice.preferences[roleName]]),
-			) as Record<RoleName, boolean>;
-			const drawn = this.drawVotingCubes(5);
-			let favor = 0;
-			let against = 0;
-			const contribution = new Set<RoleName>();
-
-			for (const cube of drawn) {
-				if (this.data.players.length === 2 && cube === RoleEnum.middleClass) continue;
-				if (preferences[cube]) {
-					++favor;
-					contribution.add(cube);
-				} else {
-					++against;
-					contribution.add(cube);
-				}
-			}
-
-			for (const roleName of activeRoles) {
-				const amount = choice.influence[roleName] ?? 0;
-				if (amount <= 0) continue;
-				if (roleName === RoleEnum.state) {
-					this.data.roles.state.data.resources.personalInfluence.remove(amount);
-				} else {
-					this.data.roles[roleName].data.resources.influence.remove(amount);
-				}
-				if (preferences[roleName]) favor += amount;
-				else against += amount;
-				contribution.add(roleName);
-			}
-
-			const passed = favor >= against;
-			if (passed) {
-				this.applyPolicyChange(policy, proposal.value);
-				this.data.roles[proposal.role].data.score += 3;
-				for (const roleName of activeRoles) {
-					if (roleName !== proposal.role && preferences[roleName] && contribution.has(roleName)) {
-						this.data.roles[roleName].data.score += 1;
-					}
-				}
-			}
-
-			for (const cube of drawn) {
-				if (this.data.players.length === 2 && cube === RoleEnum.middleClass) continue;
-				if (preferences[cube] !== passed) ++this.data.board.votingCubeBag[cube];
-			}
-			delete this.data.board.policyProposals[policy];
+			this.resolveElection(policy, input[policy]);
 		}
+	}
+
+	resolveElection(
+		policy: PolicyName,
+		choice: z.infer<typeof ElectionsInputSchema>[PolicyName] = { preferences: {}, influence: {} },
+		options: { drawnCubes?: RoleNameNoState[] } = {},
+	) {
+		const proposal = this.data.board.policyProposals[policy];
+		if (!proposal) return null;
+
+		const activeRoles = this.activeRoleNames;
+		const preferences = Object.fromEntries(
+			activeRoles.map(roleName => [roleName, roleName === proposal.role || !!choice.preferences[roleName]]),
+		) as Record<RoleName, boolean>;
+		const drawn = options.drawnCubes ?? this.drawVotingCubes(5);
+		let favor = 0;
+		let against = 0;
+		const contribution = new Set<RoleName>();
+
+		for (const cube of drawn) {
+			if (this.data.players.length === 2 && cube === RoleEnum.middleClass) continue;
+			if (preferences[cube]) {
+				++favor;
+				contribution.add(cube);
+			} else {
+				++against;
+				contribution.add(cube);
+			}
+		}
+
+		for (const roleName of activeRoles) {
+			const amount = choice.influence[roleName] ?? 0;
+			if (amount <= 0) continue;
+			if (roleName === RoleEnum.state) {
+				this.data.roles.state.data.resources.personalInfluence.remove(amount);
+			} else {
+				this.data.roles[roleName].data.resources.influence.remove(amount);
+			}
+			if (preferences[roleName]) favor += amount;
+			else against += amount;
+			contribution.add(roleName);
+		}
+
+		const passed = favor >= against;
+		if (passed) {
+			this.applyPolicyChange(policy, proposal.value);
+			this.data.roles[proposal.role].data.score += 3;
+			for (const roleName of activeRoles) {
+				if (roleName !== proposal.role && preferences[roleName] && contribution.has(roleName)) {
+					this.data.roles[roleName].data.score += 1;
+				}
+			}
+		}
+
+		for (const cube of drawn) {
+			if (this.data.players.length === 2 && cube === RoleEnum.middleClass) continue;
+			if (preferences[cube] !== passed) ++this.data.board.votingCubeBag[cube];
+		}
+		delete this.data.board.policyProposals[policy];
+		return { policy, passed, favor, against, drawn };
 	}
 
 	applyPolicyChange(policy: PolicyName, value: PolicyValue) {

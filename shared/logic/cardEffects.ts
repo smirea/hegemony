@@ -38,6 +38,12 @@ export type CardEffectResolution =
 	| { type: 'choice'; optionIndex: number; cardId?: string }
 	| { type: 'card'; cardId: string }
 	| { type: 'event'; cardId: string }
+	| {
+			type: 'immediate-vote';
+			policy: PolicyName;
+			preferences?: Partial<Record<RoleName, boolean>>;
+			influence?: Partial<Record<RoleName, number>>;
+	  }
 	| { type: 'target-role'; role: PlayerClass }
 	| {
 			type: 'resource';
@@ -154,6 +160,9 @@ export function resolvePendingCardEffect(
 	}
 	if (resolution.type === 'event') {
 		return resolveEventEffect(game, roleName, effect, resolution);
+	}
+	if (resolution.type === 'immediate-vote') {
+		return resolveImmediateVoteEffect(game, effect, resolution);
 	}
 	if (resolution.type === 'storage-resource') {
 		return resolveStorageResourceEffect(game, roleName, effect, resolution);
@@ -322,8 +331,14 @@ function applyProsperityEffect(game: Game, roleName: RoleName, effect: Extract<S
 }
 
 function applyVoteEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'vote' }>) {
-	const targets = effect.target === 'bag' ? [roleName] : resolveTargetRoles(game, roleName, effect.target);
 	const amount = resolveAmount(game, roleName, effect.amount ?? 0, { target: effect.target });
+	if (effect.action === 'immediate-vote') {
+		const proposals = Object.entries(game.data.board.policyProposals)
+			.filter((entry): entry is [PolicyName, { role: RoleName; value: PolicyValue }] => !!entry[1])
+			.map(([policy]) => policy);
+		return [result(effect, proposals, amount || 1, false, 'immediate vote needs table input')];
+	}
+	const targets = effect.target === 'bag' ? [roleName] : resolveTargetRoles(game, roleName, effect.target);
 	if (effect.action === 'draw-cubes' || effect.action === 'reveal-cubes') {
 		const drawn = game.drawVotingCubes(amount);
 		game.data.board.revealedVotingCubes.push(...drawn);
@@ -366,6 +381,33 @@ function applyVoteEffect(game: Game, roleName: RoleName, effect: Extract<StateEf
 		}
 	}
 	return [result(effect, targets, amount, targets.length > 0)];
+}
+
+function resolveImmediateVoteEffect(
+	game: Game,
+	effect: StateEffect,
+	resolution: Extract<CardEffectResolution, { type: 'immediate-vote' }>,
+) {
+	if (effect.type !== 'vote' || effect.action !== 'immediate-vote') {
+		return [result(effect, [resolution.policy], 0, false, 'immediate vote not applicable')];
+	}
+	if (!game.data.board.policyProposals[resolution.policy]) {
+		return [result(effect, [resolution.policy], 0, false, 'proposed bill not found')];
+	}
+	const revealed = game.data.board.revealedVotingCubes.length
+		? game.data.board.revealedVotingCubes.splice(0)
+		: undefined;
+	const vote = game.resolveElection(
+		resolution.policy,
+		{
+			preferences: resolution.preferences ?? {},
+			influence: resolution.influence ?? {},
+		},
+		{ drawnCubes: revealed },
+	);
+	if (!vote) return [result(effect, [resolution.policy], 0, false, 'proposed bill not found')];
+	const note = `${vote.passed ? 'passed' : 'failed'} ${vote.favor}-${vote.against}`;
+	return [result(effect, [resolution.policy], vote.drawn.length, true, note)];
 }
 
 function addVotingCubesToRevealed(game: Game, roleName: RoleName, amount: number) {

@@ -932,6 +932,11 @@ type PendingEventEffect = {
 	events: Array<{ id: string; label: string }>;
 };
 
+type PendingImmediateVoteEffect = {
+	type: 'immediate-vote';
+	proposals: Array<{ policy: PolicyName; label: string; value: PolicyValue; proposer: RoleName }>;
+};
+
 type PendingStorageResourceEffect = {
 	type: 'storage-resource';
 	resources: readonly TradeableResource[];
@@ -1027,6 +1032,7 @@ const CardEffectDecision: React.FC<{
 	const choiceSource = pendingChoiceEffect(effect, game);
 	const cardSource = pendingCardEffect(effect, game, role);
 	const eventSource = pendingEventEffect(effect, game);
+	const immediateVoteSource = pendingImmediateVoteEffect(effect, game);
 	const targetRoleSource = pendingTargetRoleEffect(effect, game);
 	const resourceSource = pendingResourceEffect(effect);
 	const storageResourceSource = pendingStorageResourceEffect(effect);
@@ -1041,6 +1047,11 @@ const CardEffectDecision: React.FC<{
 	const [choiceCardId, setChoiceCardId] = React.useState(choiceSource?.cards?.[0]?.id ?? '');
 	const [cardId, setCardId] = React.useState(cardSource?.cards[0]?.id ?? '');
 	const [eventCardId, setEventCardId] = React.useState(eventSource?.events[0]?.id ?? '');
+	const [immediatePolicy, setImmediatePolicy] = React.useState<PolicyName>(
+		immediateVoteSource?.proposals[0]?.policy ?? PolicyEnum.fiscalPolicy,
+	);
+	const [immediatePreferences, setImmediatePreferences] = React.useState<Record<string, Record<string, boolean>>>({});
+	const [immediateInfluence, setImmediateInfluence] = React.useState<Record<string, Record<string, number>>>({});
 	const [targetRole, setTargetRole] = React.useState<PlayerClassRole>(
 		targetRoleSource?.roles[0] ?? RoleEnum.workingClass,
 	);
@@ -1092,6 +1103,13 @@ const CardEffectDecision: React.FC<{
 		if (!eventSource?.events.length) return;
 		if (!eventSource.events.some(event => event.id === eventCardId)) setEventCardId(eventSource.events[0].id);
 	}, [eventSource, eventCardId]);
+
+	React.useEffect(() => {
+		if (!immediateVoteSource?.proposals.length) return;
+		if (!immediateVoteSource.proposals.some(proposal => proposal.policy === immediatePolicy)) {
+			setImmediatePolicy(immediateVoteSource.proposals[0].policy);
+		}
+	}, [immediateVoteSource, immediatePolicy]);
 
 	React.useEffect(() => {
 		if (!targetRoleSource?.roles.length) return;
@@ -1156,6 +1174,7 @@ const CardEffectDecision: React.FC<{
 		!choiceSource &&
 		!cardSource &&
 		!eventSource &&
+		!immediateVoteSource &&
 		!targetRoleSource &&
 		!resourceSource &&
 		!storageResourceSource &&
@@ -1307,6 +1326,102 @@ const CardEffectDecision: React.FC<{
 						Apply
 					</button>
 				</CardDecisionRow>
+				{error ? <small>{error}</small> : null}
+			</CardDecisionRoot>
+		);
+	}
+
+	if (immediateVoteSource) {
+		const selectedProposal =
+			immediateVoteSource.proposals.find(proposal => proposal.policy === immediatePolicy) ??
+			immediateVoteSource.proposals[0];
+		const policyKey = selectedProposal?.policy ?? '';
+		const togglePreference = (roleName: RoleName) => {
+			if (!selectedProposal) return;
+			setImmediatePreferences(current => ({
+				...current,
+				[policyKey]: {
+					...current[policyKey],
+					[roleName]: !(current[policyKey]?.[roleName] ?? selectedProposal.proposer === roleName),
+				},
+			}));
+		};
+		return (
+			<CardDecisionRoot data-testid='card-effect-decision'>
+				<strong>Immediate vote</strong>
+				<CardDecisionRow data-mode='choice'>
+					<select
+						value={selectedProposal?.policy ?? ''}
+						onChange={event => setImmediatePolicy(event.target.value as PolicyName)}
+					>
+						{immediateVoteSource.proposals.map(proposal => (
+							<option key={proposal.policy} value={proposal.policy}>
+								{proposal.label}
+							</option>
+						))}
+					</select>
+					<button
+						type='button'
+						data-testid='card-effect-decision:apply'
+						disabled={!selectedProposal}
+						onClick={() => {
+							try {
+								if (!selectedProposal) return;
+								controller.resolveCardEffect(
+									playId,
+									effectIndex,
+									{
+										type: 'immediate-vote',
+										policy: selectedProposal.policy,
+										preferences: Object.fromEntries(
+											game.activeRoleNames.map(roleName => [
+												roleName,
+												immediatePreferences[policyKey]?.[roleName] ?? selectedProposal.proposer === roleName,
+											]),
+										),
+										influence: immediateInfluence[policyKey] ?? {},
+									},
+									sourceGroupId,
+								);
+								setError(null);
+							} catch (e) {
+								setError(e instanceof Error ? e.message : String(e));
+							}
+						}}
+					>
+						Apply
+					</button>
+				</CardDecisionRow>
+				{selectedProposal ? (
+					<ElectionCard>
+						<strong>
+							{selectedProposal.label} by {roleLabels[selectedProposal.proposer]}
+						</strong>
+						{game.activeRoleNames.map(roleName => (
+							<ElectionVote key={roleName}>
+								<label>
+									<input
+										type='checkbox'
+										checked={immediatePreferences[policyKey]?.[roleName] ?? selectedProposal.proposer === roleName}
+										onChange={() => togglePreference(roleName)}
+									/>
+									{roleLabels[roleName]}
+								</label>
+								<input
+									type='number'
+									min={0}
+									value={immediateInfluence[policyKey]?.[roleName] ?? 0}
+									onChange={event =>
+										setImmediateInfluence(current => ({
+											...current,
+											[policyKey]: { ...current[policyKey], [roleName]: Number(event.target.value) },
+										}))
+									}
+								/>
+							</ElectionVote>
+						))}
+					</ElectionCard>
+				) : null}
 				{error ? <small>{error}</small> : null}
 			</CardDecisionRoot>
 		);
@@ -1843,6 +1958,7 @@ function effectCanResolve(
 		!!pendingChoiceEffect(effect, game) ||
 		!!pendingCardEffect(effect, game, role) ||
 		!!pendingEventEffect(effect, game) ||
+		!!pendingImmediateVoteEffect(effect, game) ||
 		!!pendingTargetRoleEffect(effect, game) ||
 		!!pendingResourceEffect(effect) ||
 		!!pendingStorageResourceEffect(effect) ||
@@ -1949,6 +2065,27 @@ function pendingEventEffect(
 		return { id, label: card.name };
 	});
 	return events.length ? { type: 'event', events } : null;
+}
+
+function pendingImmediateVoteEffect(
+	effect: CardEffectResultPayload,
+	game: ReturnType<typeof useGameController>['game'],
+): PendingImmediateVoteEffect | null {
+	if (!effectNeedsInput(effect) || !effect.effect || typeof effect.effect !== 'object') return null;
+	const source = effect.effect as Record<string, unknown>;
+	if (source.type !== 'vote' || source.action !== 'immediate-vote') return null;
+	const proposals = Object.entries(game.data.board.policyProposals)
+		.filter((entry): entry is [PolicyName, { role: RoleName; value: PolicyValue }] => {
+			const [policy, proposal] = entry;
+			return isPolicyName(policy) && !!proposal && isRoleName(proposal.role) && isPolicyValue(proposal.value);
+		})
+		.map(([policy, proposal]) => ({
+			policy,
+			value: proposal.value,
+			proposer: proposal.role,
+			label: `${policyLabels[policy]} -> ${'ABC'[proposal.value]}`,
+		}));
+	return proposals.length ? { type: 'immediate-vote', proposals } : null;
 }
 
 function isExportReplacementOption(option: string) {

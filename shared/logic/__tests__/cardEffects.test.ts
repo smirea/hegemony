@@ -446,6 +446,85 @@ test('reveals and returns voting cubes for card effects', () => {
 	expect(game.data.board.revealedVotingCubes).toEqual([]);
 });
 
+test('resolves immediate votes from pending proposals', () => {
+	const game = setupGame();
+	game.data.board.policies.fiscalPolicy = 0;
+	game.data.board.policyProposals.fiscalPolicy = { role: RoleEnum.workingClass, value: 1 };
+	game.data.board.votingCubeBag = {
+		workingClass: 5,
+		middleClass: 0,
+		capitalist: 0,
+	};
+	const score = game.data.roles.workingClass.data.score;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.workingClass,
+		testCard([{ type: 'vote', action: 'immediate-vote', amount: 1 }]),
+	);
+
+	expect(pending).toMatchObject({
+		applied: false,
+		note: 'immediate vote needs table input',
+		targets: [PolicyEnum.fiscalPolicy],
+	});
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.workingClass, pending.effect, {
+		type: 'immediate-vote',
+		policy: PolicyEnum.fiscalPolicy,
+	});
+
+	expect(resolved).toMatchObject({
+		applied: true,
+		targets: [PolicyEnum.fiscalPolicy],
+		amount: 5,
+		note: 'passed 5-0',
+	});
+	expect(game.data.board.policies.fiscalPolicy).toBe(1);
+	expect(game.data.board.policyProposals.fiscalPolicy).toBeUndefined();
+	expect(game.data.roles.workingClass.data.score).toBe(score + 3);
+	expect(game.data.board.votingCubeBag.workingClass).toBe(0);
+});
+
+test('uses revealed cubes for immediate votes when available', () => {
+	const game = setupGame();
+	game.data.board.policies.taxation = 1;
+	game.data.board.policyProposals.taxation = { role: RoleEnum.capitalist, value: 2 };
+	game.data.board.votingCubeBag = {
+		workingClass: 0,
+		middleClass: 0,
+		capitalist: 0,
+	};
+	game.data.board.revealedVotingCubes = [
+		RoleEnum.capitalist,
+		RoleEnum.capitalist,
+		RoleEnum.workingClass,
+		RoleEnum.workingClass,
+		RoleEnum.workingClass,
+	];
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.capitalist,
+		testCard([{ type: 'vote', action: 'immediate-vote', amount: 1 }]),
+	);
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.capitalist, pending.effect, {
+		type: 'immediate-vote',
+		policy: PolicyEnum.taxation,
+	});
+
+	expect(resolved).toMatchObject({
+		applied: true,
+		targets: [PolicyEnum.taxation],
+		amount: 5,
+		note: 'failed 2-3',
+	});
+	expect(game.data.board.policies.taxation).toBe(1);
+	expect(game.data.board.policyProposals.taxation).toBeUndefined();
+	expect(game.data.board.revealedVotingCubes).toEqual([]);
+	expect(game.data.board.votingCubeBag.capitalist).toBe(2);
+	expect(game.data.board.votingCubeBag.workingClass).toBe(0);
+});
+
 test('removes and replaces revealed voting cubes', () => {
 	const game = setupGame();
 	game.data.board.revealedVotingCubes = [RoleEnum.middleClass, RoleEnum.capitalist];
