@@ -3079,8 +3079,55 @@ const CapitalistActions: React.FC<{ safe: (fn: () => void) => void }> = ({ safe 
 	const { game, performTurnAction } = useGameController();
 	const deals = game.data.board.businessDealCards;
 	const [dealId, setDealId] = React.useState(deals[0] ?? '');
+	const selectedDeal = dealId ? game.data.board.decks.businessDealDeck.getOriginalCard(dealId, { safe: true }) : null;
+	const [dealSplit, setDealSplit] = React.useState({
+		storageFood: 0,
+		storageLuxury: 0,
+		freeTradeZoneFood: 0,
+		freeTradeZoneLuxury: 0,
+	});
 	const [storage, setStorage] = React.useState<TradeableResource>(ResourceEnum.food);
 	const [bonusCompany, setBonusCompany] = React.useState(game.data.roles.capitalist.data.companies[0]?.id ?? '');
+	const dealStorageGoods = dealSplit.storageFood + dealSplit.storageLuxury;
+	const dealTariff =
+		selectedDeal && dealStorageGoods
+			? game.data.board.policies.foreignTrade === 0
+				? selectedDeal.tariffs[0]
+				: game.data.board.policies.foreignTrade === 1
+					? selectedDeal.tariffs[1]
+					: 0
+			: 0;
+	const selectedDealFood = selectedDeal?.goods.food ?? 0;
+	const selectedDealLuxury = selectedDeal?.goods.luxury ?? 0;
+	const dealFoodTotal = dealSplit.storageFood + dealSplit.freeTradeZoneFood;
+	const dealLuxuryTotal = dealSplit.storageLuxury + dealSplit.freeTradeZoneLuxury;
+	const canMakeDeal =
+		!!selectedDeal &&
+		dealFoodTotal <= selectedDealFood &&
+		dealLuxuryTotal <= selectedDealLuxury &&
+		dealFoodTotal + dealLuxuryTotal > 0;
+
+	React.useEffect(() => {
+		if (!deals.includes(dealId)) setDealId(deals[0] ?? '');
+	}, [dealId, deals]);
+
+	React.useEffect(() => {
+		if (!selectedDeal) {
+			setDealSplit({ storageFood: 0, storageLuxury: 0, freeTradeZoneFood: 0, freeTradeZoneLuxury: 0 });
+			return;
+		}
+		setDealSplit({
+			storageFood: selectedDeal.goods.food ?? 0,
+			storageLuxury: selectedDeal.goods.luxury ?? 0,
+			freeTradeZoneFood: 0,
+			freeTradeZoneLuxury: 0,
+		});
+	}, [dealId, selectedDealFood, selectedDealLuxury]);
+
+	const setDealAmount = (key: keyof typeof dealSplit, max: number, raw: number) => {
+		setDealSplit(current => ({ ...current, [key]: Math.min(Math.max(0, Math.floor(raw || 0)), max) }));
+	};
+
 	return (
 		<ActionSection>
 			<SectionTitle>Capital</SectionTitle>
@@ -3094,16 +3141,18 @@ const CapitalistActions: React.FC<{ safe: (fn: () => void) => void }> = ({ safe 
 				</select>
 				<button
 					type='button'
-					disabled={!dealId}
+					disabled={!canMakeDeal}
 					onClick={() => {
-						const card = game.data.board.decks.businessDealDeck.getOriginalCard(dealId);
 						safe(() =>
 							performTurnAction(
 								'capitalist:makeBusinessDeal',
 								{
 									id: dealId,
-									storage: { food: card.goods.food ?? 0, luxury: card.goods.luxury ?? 0 },
-									freeTradeZone: {},
+									storage: { food: dealSplit.storageFood, luxury: dealSplit.storageLuxury },
+									freeTradeZone: {
+										food: dealSplit.freeTradeZoneFood,
+										luxury: dealSplit.freeTradeZoneLuxury,
+									},
 								},
 								'Business deal',
 							),
@@ -3113,6 +3162,51 @@ const CapitalistActions: React.FC<{ safe: (fn: () => void) => void }> = ({ safe 
 					Deal
 				</button>
 			</FormRow>
+			{selectedDeal ? (
+				<DealSplitGrid>
+					<small>
+						Cost {selectedDeal.cost} + tariff {dealTariff}
+					</small>
+					<DealSplitRow>
+						<span>Food {selectedDealFood}</span>
+						<input
+							type='number'
+							min={0}
+							max={selectedDealFood}
+							value={dealSplit.storageFood}
+							onChange={event => setDealAmount('storageFood', selectedDealFood, Number(event.target.value))}
+						/>
+						<input
+							type='number'
+							min={0}
+							max={selectedDealFood}
+							value={dealSplit.freeTradeZoneFood}
+							onChange={event => setDealAmount('freeTradeZoneFood', selectedDealFood, Number(event.target.value))}
+						/>
+					</DealSplitRow>
+					<DealSplitRow>
+						<span>Luxury {selectedDealLuxury}</span>
+						<input
+							type='number'
+							min={0}
+							max={selectedDealLuxury}
+							value={dealSplit.storageLuxury}
+							onChange={event => setDealAmount('storageLuxury', selectedDealLuxury, Number(event.target.value))}
+						/>
+						<input
+							type='number'
+							min={0}
+							max={selectedDealLuxury}
+							value={dealSplit.freeTradeZoneLuxury}
+							onChange={event => setDealAmount('freeTradeZoneLuxury', selectedDealLuxury, Number(event.target.value))}
+						/>
+					</DealSplitRow>
+					<DealSplitLegend>
+						<span>Storage</span>
+						<span>FTZ</span>
+					</DealSplitLegend>
+				</DealSplitGrid>
+			) : null}
 			<ButtonRow>
 				<button type='button' onClick={() => safe(() => performTurnAction('capitalist:lobby'))}>
 					Lobby
@@ -4706,6 +4800,48 @@ const DealCard = styled.div`
 	small {
 		font-size: 0.48rem;
 		color: ${colors.textMuted};
+	}
+`;
+
+const DealSplitGrid = styled.div`
+	display: grid;
+	gap: 0.22rem;
+	margin-top: 0.25rem;
+	padding: 0.28rem;
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.05);
+
+	small {
+		color: ${colors.textMuted};
+		font-size: 0.5rem;
+		font-weight: 800;
+	}
+`;
+
+const DealSplitRow = styled.div`
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 4rem 4rem;
+	gap: 0.22rem;
+	align-items: center;
+
+	span {
+		color: ${colors.text};
+		font-size: 0.56rem;
+		font-weight: 800;
+	}
+`;
+
+const DealSplitLegend = styled.div`
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 4rem 4rem;
+	gap: 0.22rem;
+	color: ${colors.textMuted};
+	font-size: 0.48rem;
+	font-weight: 800;
+	text-align: center;
+
+	span:first-of-type {
+		grid-column: 2;
 	}
 `;
 
