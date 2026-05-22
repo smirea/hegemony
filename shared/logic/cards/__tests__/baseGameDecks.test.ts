@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest';
 import Game from 'shared/logic/Game';
 import { PolicyEnum, RoleEnum, type PolicyString, type PolicyValue } from 'shared/logic/types';
 import baseGameDecks from '../baseGameDecks';
+import type { StateEffect } from '../../../../fixtures/assets/decks-sorted/types';
 
 describe('base game decks', () => {
 	test('uses the base game fixture card counts', () => {
@@ -66,6 +67,27 @@ describe('base game decks', () => {
 				expect(card.stateEffectsCoverage).toBe('complete');
 				expect(card.stateEffects.length).toBeGreaterThan(0);
 			}
+		}
+	});
+
+	test('keeps OR action cards as one explicit choice with effect branches', () => {
+		const cards = [
+			...baseGameDecks.actionCardsByRole.middleClass.filter(card => card.name === 'INVESTMENT OPPORTUNITIES'),
+			...baseGameDecks.actionCardsByRole.capitalist.filter(card =>
+				['INVESTMENT OPPORTUNITIES', 'TECHNOLOGICAL PROGRESS'].includes(card.name),
+			),
+		];
+
+		expect(cards).toHaveLength(7);
+		for (const card of cards) {
+			const stateEffects = card.stateEffects as StateEffect[];
+			const [choice] = stateEffects;
+			expect(choice).toMatchObject({ type: 'choice' });
+			if (choice.type !== 'choice') throw new Error(`${card.id} did not start with a choice`);
+			expect(choice.options).toHaveLength(2);
+			expect(choice.branches).toHaveLength(2);
+			expect(choice.branches?.every(branch => branch.length > 1)).toBe(true);
+			expect(stateEffects.filter(effect => effect.type === 'choice')).toHaveLength(1);
 		}
 	});
 

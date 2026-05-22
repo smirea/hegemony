@@ -526,6 +526,7 @@ function resolveChoiceEffect(
 }
 
 function choiceStateEffects(effect: Extract<StateEffect, { type: 'choice' }>, optionIndex: number) {
+	if (effect.branches?.length) return effect.branches[optionIndex] ?? [];
 	const stateEffects = effect.stateEffects ?? [];
 	if (effect.options.length === stateEffects.length)
 		return stateEffects[optionIndex] ? [stateEffects[optionIndex]] : [];

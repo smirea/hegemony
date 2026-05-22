@@ -245,6 +245,33 @@ test('resolves single-option choice bundles', () => {
 	expect(game.data.roles.workingClass.data.resources.money.value).toBe(money + 5);
 });
 
+test('resolves multi-effect choice branches', () => {
+	const game = setupGame();
+	const money = game.data.roles.workingClass.data.resources.money.value;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.workingClass,
+		testCard([
+			{
+				type: 'choice',
+				options: ['Take money', 'Gain points'],
+				branches: [
+					[{ type: 'money', action: 'gain', amount: 5, target: 'self' }],
+					[
+						{ type: 'victory-points', action: 'gain', amount: 3, target: 'self' },
+						{ type: 'money', action: 'gain', amount: 2, target: 'self' },
+					],
+				],
+			},
+		]),
+	);
+	resolvePendingCardEffect(game, RoleEnum.workingClass, pending.effect, { type: 'choice', optionIndex: 1 });
+
+	expect(game.data.roles.workingClass.data.score).toBe(3);
+	expect(game.data.roles.workingClass.data.resources.money.value).toBe(money + 2);
+});
+
 test('leaves ambiguous single-option choices unresolved', () => {
 	const game = setupGame();
 	const food = game.data.roles.middleClass.data.resources.food.value;

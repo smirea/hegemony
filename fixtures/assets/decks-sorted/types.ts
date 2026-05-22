@@ -257,6 +257,7 @@ export type StateEffect =
 			type: 'choice';
 			options: string[];
 			stateEffects?: StateEffect[];
+			branches?: StateEffect[][];
 	  };
 
 export interface ParsedActionCard extends DeckCardImage {
