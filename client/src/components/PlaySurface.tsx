@@ -938,6 +938,7 @@ type PendingPolicyEffect = {
 	value?: PolicyValue | string;
 	placement?: string;
 	chosenBy?: PlayerClassRole;
+	immediateVoteAllowed?: boolean;
 };
 
 type PendingChoiceEffect = {
@@ -1142,6 +1143,12 @@ const CardEffectDecision: React.FC<{
 	);
 	const [immediatePreferences, setImmediatePreferences] = React.useState<Record<string, Record<string, boolean>>>({});
 	const [immediateInfluence, setImmediateInfluence] = React.useState<Record<string, Record<string, number>>>({});
+	const [policyImmediateVote, setPolicyImmediateVote] = React.useState(false);
+	const [policyPreferences, setPolicyPreferences] = React.useState<Record<string, boolean>>({});
+	const [policyInfluence, setPolicyInfluence] = React.useState<Record<string, number>>({});
+	const policyCanImmediateVote = policySource?.action === 'propose' && policySource.immediateVoteAllowed !== false;
+	const policyImmediateVoteInfluence = policySource ? votingInfluenceAvailable(game, role) : 0;
+	const usePolicyImmediateVote = policyCanImmediateVote && policyImmediateVote && policyImmediateVoteInfluence > 0;
 	const [targetRole, setTargetRole] = React.useState<PlayerClassRole>(
 		targetRoleSource?.roles[0] ?? RoleEnum.workingClass,
 	);
@@ -2433,6 +2440,20 @@ const CardEffectDecision: React.FC<{
 		);
 	}
 
+	const togglePolicyPreference = (roleName: RoleName) => {
+		setPolicyPreferences(current => ({
+			...current,
+			[roleName]: !(current[roleName] ?? roleName === role),
+		}));
+	};
+	const policyImmediateVoteSpend = () =>
+		Object.fromEntries(
+			game.activeRoleNames.map(roleName => [
+				roleName,
+				Math.min(Math.max(0, policyInfluence[roleName] ?? 0), votingInfluenceAvailable(game, roleName)),
+			]),
+		);
+
 	return (
 		<CardDecisionRoot data-testid='card-effect-decision'>
 			<strong>Resolve policy effect</strong>
@@ -2479,6 +2500,16 @@ const CardEffectDecision: React.FC<{
 									type: 'policy',
 									policy: policyChoice.policy,
 									value: selectedValue,
+									immediateVote: usePolicyImmediateVote,
+									preferences: usePolicyImmediateVote
+										? Object.fromEntries(
+												game.activeRoleNames.map(roleName => [
+													roleName,
+													policyPreferences[roleName] ?? roleName === role,
+												]),
+											)
+										: undefined,
+									influence: usePolicyImmediateVote ? policyImmediateVoteSpend() : undefined,
 								},
 								sourceGroupId,
 							);
@@ -2491,6 +2522,51 @@ const CardEffectDecision: React.FC<{
 					Apply
 				</button>
 			</CardDecisionRow>
+			{policyCanImmediateVote ? (
+				<ButtonRow>
+					<label>
+						<input
+							type='checkbox'
+							checked={usePolicyImmediateVote}
+							disabled={policyImmediateVoteInfluence <= 0}
+							onChange={event => setPolicyImmediateVote(event.target.checked)}
+						/>
+						Immediate Vote {policyImmediateVoteInfluence}
+					</label>
+				</ButtonRow>
+			) : null}
+			{usePolicyImmediateVote && policyChoice && selectedValue != null ? (
+				<ElectionCard>
+					<strong>
+						{policyLabels[policyChoice.policy]} {'->'} {'ABC'[selectedValue]}
+					</strong>
+					{game.activeRoleNames.map(roleName => {
+						const maxInfluence = votingInfluenceAvailable(game, roleName);
+						const amount = Math.min(Math.max(0, policyInfluence[roleName] ?? 0), maxInfluence);
+						return (
+							<ElectionVote key={roleName}>
+								<label>
+									<input
+										type='checkbox'
+										checked={policyPreferences[roleName] ?? roleName === role}
+										onChange={() => togglePolicyPreference(roleName)}
+									/>
+									{roleLabels[roleName]}
+								</label>
+								<input
+									type='number'
+									min={0}
+									max={maxInfluence}
+									value={amount}
+									onChange={event =>
+										setPolicyInfluence(current => ({ ...current, [roleName]: Number(event.target.value) }))
+									}
+								/>
+							</ElectionVote>
+						);
+					})}
+				</ElectionCard>
+			) : null}
 			{error ? <small>{error}</small> : policyOptions.length ? null : <small>No legal policy move.</small>}
 		</CardDecisionRoot>
 	);
@@ -2611,6 +2687,7 @@ function pendingPolicyEffect(effect: CardEffectResultPayload): PendingPolicyEffe
 		value: isPolicyValue(source.value) || typeof source.value === 'string' ? source.value : undefined,
 		placement: typeof source.placement === 'string' ? source.placement : undefined,
 		chosenBy: isPlayerClassRole(source.chosenBy) ? source.chosenBy : undefined,
+		immediateVoteAllowed: typeof source.immediateVoteAllowed === 'boolean' ? source.immediateVoteAllowed : undefined,
 	};
 }
 

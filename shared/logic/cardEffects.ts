@@ -36,7 +36,14 @@ export interface AppliedCardEffect {
 }
 
 export type CardEffectResolution =
-	| { type: 'policy'; policy: PolicyName; value: PolicyValue }
+	| {
+			type: 'policy';
+			policy: PolicyName;
+			value: PolicyValue;
+			immediateVote?: boolean;
+			preferences?: Partial<Record<RoleName, boolean>>;
+			influence?: Partial<Record<RoleName, number>>;
+	  }
 	| { type: 'choice'; optionIndex: number; cardId?: string }
 	| { type: 'card'; cardId: string; storage?: BusinessDealGoods; freeTradeZone?: BusinessDealGoods }
 	| { type: 'cost'; cost: number }
@@ -735,10 +742,41 @@ function resolvePolicyEffect(
 		if (game.data.board.policyProposals[resolution.policy]) {
 			return [result(effect, [resolution.policy], resolution.value, false, 'policy already proposed')];
 		}
+		if (resolution.immediateVote && effect.immediateVoteAllowed === false) {
+			return [result(effect, [resolution.policy], resolution.value, false, 'immediate vote not allowed')];
+		}
+		if (resolution.immediateVote && policyImmediateVoteInfluence(game, roleName) < 1) {
+			return [result(effect, [resolution.policy], resolution.value, false, 'immediate vote influence unavailable')];
+		}
 		game.data.board.policyProposals[resolution.policy] = { role: roleName, value: resolution.value };
+		if (resolution.immediateVote) {
+			removePolicyImmediateVoteInfluence(game, roleName);
+			const vote = game.resolveElection(resolution.policy, {
+				preferences: resolution.preferences ?? {},
+				influence: resolution.influence ?? {},
+			});
+			const note = vote
+				? `immediate vote ${vote.passed ? 'passed' : 'failed'} ${vote.favor}-${vote.against}`
+				: undefined;
+			return [result(effect, [resolution.policy], resolution.value, true, note)];
+		}
 		return [result(effect, [resolution.policy], resolution.value, true)];
 	}
 	return [result(effect, [resolution.policy], resolution.value, false, 'policy action not supported')];
+}
+
+function policyImmediateVoteInfluence(game: Game, roleName: RoleName) {
+	return roleName === RoleEnum.state
+		? game.data.roles.state.data.resources.personalInfluence.value
+		: game.data.roles[roleName].data.resources.influence.value;
+}
+
+function removePolicyImmediateVoteInfluence(game: Game, roleName: RoleName) {
+	if (roleName === RoleEnum.state) {
+		game.data.roles.state.data.resources.personalInfluence.remove(1);
+	} else {
+		game.data.roles[roleName].data.resources.influence.remove(1);
+	}
 }
 
 function isPolicyMoveAllowed(

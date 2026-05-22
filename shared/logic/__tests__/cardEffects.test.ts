@@ -201,6 +201,64 @@ test('resolves pending policy choices', () => {
 	});
 });
 
+test('resolves card policy proposals with immediate votes', () => {
+	const game = setupGame();
+	game.data.board.policies.immigration = 0;
+	game.data.roles.workingClass.data.resources.influence.add(1);
+	const influence = game.data.roles.workingClass.data.resources.influence.value;
+	const score = game.data.roles.workingClass.data.score;
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.workingClass,
+		testCard([{ type: 'policy', action: 'propose', policy: PolicyEnum.immigration }]),
+	);
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.workingClass, pending.effect, {
+		type: 'policy',
+		policy: PolicyEnum.immigration,
+		value: 1,
+		immediateVote: true,
+		preferences: {
+			workingClass: true,
+			middleClass: true,
+			capitalist: true,
+			state: true,
+		},
+	});
+
+	expect(resolved).toMatchObject({
+		applied: true,
+		targets: [PolicyEnum.immigration],
+		amount: 1,
+		note: expect.stringContaining('immediate vote passed'),
+	});
+	expect(game.data.board.policyProposals.immigration).toBeUndefined();
+	expect(game.data.board.policies.immigration).toBe(1);
+	expect(game.data.roles.workingClass.data.resources.influence.value).toBe(influence - 1);
+	expect(game.data.roles.workingClass.data.score).toBe(score + 3);
+});
+
+test('rejects card policy immediate votes when the card disallows them', () => {
+	const game = setupGame();
+	game.data.board.policies.immigration = 0;
+	game.data.roles.workingClass.data.resources.influence.add(1);
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.workingClass,
+		testCard([{ type: 'policy', action: 'propose', policy: PolicyEnum.immigration, immediateVoteAllowed: false }]),
+	);
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.workingClass, pending.effect, {
+		type: 'policy',
+		policy: PolicyEnum.immigration,
+		value: 1,
+		immediateVote: true,
+	});
+
+	expect(resolved).toMatchObject({ applied: false, note: 'immediate vote not allowed' });
+	expect(game.data.board.policyProposals.immigration).toBeUndefined();
+});
+
 test('resolves selected choice branches', () => {
 	const game = setupGame();
 	const money = game.data.roles.workingClass.data.resources.money.value;
