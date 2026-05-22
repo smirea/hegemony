@@ -21,7 +21,7 @@ import {
 } from 'shared/logic/types';
 import { actionCardsByRole, type ActionCard } from 'shared/logic/cards/actionCards';
 
-import { assetUrl } from 'client/utils/api';
+import { assetUrl, type GameRoom } from 'client/utils/api';
 import colors, { colorsRGBA } from 'client/utils/colors';
 import { DEBUG_ID, type PlayerView, useLocalStorage } from 'client/utils/storage';
 import { type PhaseEvent, useGameController } from 'client/utils/useGame';
@@ -73,8 +73,9 @@ const PlaySurface: React.FC = () => {
 	const { game } = controller;
 	const { phaseEvents, phaseReviewOpen, dismissPhaseReview, showPhaseReview } = controller;
 	const [roomId, setRoomId] = useLocalStorage('room-id', 'local-table');
+	const [playerId] = useLocalStorage('player-id', DEBUG_ID ? `debug-${DEBUG_ID}` : 'browser-player');
 	const [playerName, setPlayerName] = useLocalStorage('player-name', DEBUG_ID ? `Tester ${DEBUG_ID}` : 'Player');
-	const [selectedView, setSelectedView] = useLocalStorage('selected-role', RoleEnum.workingClass as PlayerView);
+	const [selectedView, setSelectedView] = useLocalStorage('selected-role', 'table' as PlayerView);
 	const [testingMode, setTestingMode] = useLocalStorage('testing-mode', false);
 	const [hoveredCard, setHoveredCard] = React.useState<ActionCard | null>(null);
 	const [altZoom, setAltZoom] = React.useState(false);
@@ -94,6 +95,16 @@ const PlaySurface: React.FC = () => {
 		effectiveView === 'table'
 			? (game.data.currentRoleName ?? game.activeRoleNames[0] ?? RoleEnum.workingClass)
 			: effectiveView;
+	const selectedRoomRole = effectiveView === 'table' || testingMode ? null : effectiveView;
+
+	React.useEffect(() => {
+		controller.connectRoom({
+			roomId: (roomId ?? 'local-table').trim() || 'local-table',
+			playerId: playerId ?? 'browser-player',
+			playerName: (playerName ?? 'Player').trim() || 'Player',
+			selectedRole: selectedRoomRole,
+		});
+	}, [controller.connectRoom, playerId, playerName, roomId, selectedRoomRole]);
 
 	useHotkeys(
 		't',
@@ -182,6 +193,8 @@ const PlaySurface: React.FC = () => {
 				<SideColumn>
 					<LobbyPanel
 						roomId={roomId ?? 'local-table'}
+						room={controller.room}
+						playerId={playerId ?? 'browser-player'}
 						playerName={playerName ?? 'Player'}
 						selectedView={effectiveView}
 						testingMode={!!testingMode}
@@ -499,6 +512,8 @@ const PhaseBanner: React.FC<{ phase: string; round: number; turn: number }> = ({
 
 const LobbyPanel: React.FC<{
 	roomId: string;
+	room: GameRoom | null;
+	playerId: string;
 	playerName: string;
 	selectedView: PlayerView;
 	testingMode: boolean;
@@ -508,6 +523,8 @@ const LobbyPanel: React.FC<{
 	onTestingModeChange: (value: boolean) => void;
 }> = ({
 	roomId,
+	room,
+	playerId,
 	playerName,
 	selectedView,
 	testingMode,
@@ -517,6 +534,9 @@ const LobbyPanel: React.FC<{
 	onTestingModeChange,
 }) => {
 	const { game } = useGameController();
+	const playersByRole = new Map(
+		(room?.players ?? []).filter(player => player.role).map(player => [player.role, player]),
+	);
 	return (
 		<LobbyRoot>
 			<LobbyFields>
@@ -532,10 +552,14 @@ const LobbyPanel: React.FC<{
 						key={role}
 						type='button'
 						data-active={selectedView === role}
+						data-claimed={playersByRole.has(role)}
 						onClick={() => onSelectedViewChange(role)}
 					>
 						<RoleIcon role={role} size={1} />
-						{roleLabels[role]}
+						<span>{roleLabels[role]}</span>
+						<RoleClaim data-self={playersByRole.get(role)?.id === playerId}>
+							{playersByRole.get(role)?.name ?? 'Open'}
+						</RoleClaim>
 					</button>
 				))}
 			</RolePicker>
@@ -544,7 +568,10 @@ const LobbyPanel: React.FC<{
 					<input type='checkbox' checked={testingMode} onChange={event => onTestingModeChange(event.target.checked)} />
 					Testing mode
 				</label>
-				<span>{DEBUG_ID ? `Scoped to ${DEBUG_ID}` : 'Shared browser profile'}</span>
+				<span>
+					{room ? `${room.players.length} in room · r${room.revision}` : 'Joining room'}
+					{DEBUG_ID ? ` · ${DEBUG_ID}` : ''}
+				</span>
 			</LobbyFooter>
 		</LobbyRoot>
 	);
@@ -2007,14 +2034,42 @@ const RolePicker = styled.div`
 	button {
 		display: flex;
 		align-items: center;
-		justify-content: center;
+		justify-content: flex-start;
 		gap: 0.25rem;
 		min-width: 0;
+		min-height: 1.95rem;
+		padding-inline: 0.42rem;
+	}
+
+	button > span {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
 	button[data-active='true'] {
 		background: rgba(255, 255, 255, 0.2);
 		border-color: rgba(255, 255, 255, 0.38);
+	}
+
+	button[data-claimed='true'] {
+		border-color: rgba(255, 255, 255, 0.28);
+	}
+`;
+
+const RoleClaim = styled.small`
+	margin-left: auto;
+	max-width: 5.6rem;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: ${colors.textMuted};
+	font-size: 0.48rem;
+	font-weight: 800;
+
+	&[data-self='true'] {
+		color: ${colors.text};
 	}
 `;
 

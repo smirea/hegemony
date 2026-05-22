@@ -1,3 +1,6 @@
+import type { SerializedGameSnapshot } from 'shared/logic/gameSnapshot';
+import type { RoleName } from 'shared/logic/types';
+
 export interface LoggedAction {
 	id: number;
 	at: string;
@@ -12,6 +15,28 @@ export interface ActionSession {
 	createdAt: string;
 	playerCount: number;
 	actions: LoggedAction[];
+}
+
+export interface RoomPlayer {
+	id: string;
+	name: string;
+	role: RoleName | null;
+	joinedAt: string;
+	updatedAt: string;
+}
+
+export interface GameRoom {
+	id: string;
+	createdAt: string;
+	updatedAt: string;
+	playerCount: number;
+	sessionId: string;
+	session: ActionSession | null;
+	players: RoomPlayer[];
+	revision: number;
+	updatedBy: string | null;
+	gameSnapshot: SerializedGameSnapshot | null;
+	phaseEvents: unknown[];
 }
 
 const apiBase = '/api';
@@ -51,6 +76,47 @@ export async function logSessionAction(
 export async function getSessionActions(sessionId: string) {
 	const data = await apiJson<{ actions: LoggedAction[] }>(`/sessions/${sessionId}/actions`);
 	return data.actions;
+}
+
+export async function joinRoom(input: {
+	roomId: string;
+	playerId: string;
+	playerName: string;
+	role: RoleName | null;
+	playerCount: number;
+}) {
+	const data = await apiJson<{ room: GameRoom }>(`/rooms/${encodeURIComponent(input.roomId)}/join`, {
+		method: 'POST',
+		body: JSON.stringify({
+			playerId: input.playerId,
+			playerName: input.playerName,
+			role: input.role,
+			playerCount: input.playerCount,
+		}),
+	});
+	return data.room;
+}
+
+export async function getRoom(roomId: string) {
+	const data = await apiJson<{ room: GameRoom }>(`/rooms/${encodeURIComponent(roomId)}`);
+	return data.room;
+}
+
+export async function updateRoomState(input: {
+	roomId: string;
+	playerId: string;
+	gameSnapshot: SerializedGameSnapshot;
+	phaseEvents: unknown[];
+}) {
+	const data = await apiJson<{ room: GameRoom }>(`/rooms/${encodeURIComponent(input.roomId)}/state`, {
+		method: 'PUT',
+		body: JSON.stringify({
+			playerId: input.playerId,
+			gameSnapshot: input.gameSnapshot,
+			phaseEvents: input.phaseEvents,
+		}),
+	});
+	return data.room;
 }
 
 export function assetUrl(path: string | null | undefined) {

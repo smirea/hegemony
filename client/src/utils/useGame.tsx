@@ -1,6 +1,7 @@
 import React, { useContext, useEffect, useMemo, useState } from 'react';
 import { subscribe } from 'valtio/vanilla';
 import Game from 'shared/logic/Game';
+import { createGameFromSnapshot, serializeGame } from 'shared/logic/gameSnapshot';
 import {
 	GamePhaseEnum,
 	PolicyEnum,
@@ -15,7 +16,15 @@ import { actionCardsByRole, type ActionCard } from 'shared/logic/cards/actionCar
 import businessDealCards from 'shared/logic/cards/businessDealCards';
 import foreignMarketCards from 'shared/logic/cards/foreignMarketCards';
 
-import { createActionSession, logSessionAction, type LoggedAction } from './api';
+import {
+	createActionSession,
+	getRoom,
+	joinRoom,
+	logSessionAction,
+	updateRoomState,
+	type GameRoom,
+	type LoggedAction,
+} from './api';
 
 type TurnActionInput<T extends ActionEventName> = T extends keyof PlayerInput ? PlayerInput[T] : never;
 
@@ -24,6 +33,13 @@ interface ManualAdjustment {
 	resource?: Resource;
 	score?: number;
 	amount: number;
+}
+
+interface RoomConnectionInput {
+	roomId: string;
+	playerId: string;
+	playerName: string;
+	selectedRole: RoleName | null;
 }
 
 export interface PhaseEventChip {
@@ -48,12 +64,14 @@ interface GameController {
 	game: Game;
 	playerCount: number;
 	sessionId: string | null;
+	room: GameRoom | null;
 	actionLog: LoggedAction[];
 	apiError: string | null;
 	version: number;
 	phaseEvents: PhaseEvent[];
 	phaseReviewOpen: boolean;
 	resetGame: (playerCount: number) => void;
+	connectRoom: (input: RoomConnectionInput) => void;
 	showPhaseReview: () => void;
 	dismissPhaseReview: () => void;
 	performTurnAction: <T extends ActionEventName>(
@@ -113,6 +131,7 @@ function useGameControllerValue(): GameController {
 	const [game, setGame] = useState(() => createGame(3));
 	const [version, setVersion] = useState(0);
 	const [sessionId, setSessionId] = useState<string | null>(null);
+	const [room, setRoom] = useState<GameRoom | null>(null);
 	const [actionLog, setActionLog] = useState<LoggedAction[]>([]);
 	const [apiError, setApiError] = useState<string | null>(null);
 	const [phaseEvents, setPhaseEvents] = useState<PhaseEvent[]>([]);
@@ -121,8 +140,19 @@ function useGameControllerValue(): GameController {
 	const phaseEventId = React.useRef(0);
 	const pendingLogs = React.useRef<LoggedAction[]>([]);
 	const logQueue = React.useRef(Promise.resolve());
+	const gameRef = React.useRef(game);
+	const phaseEventsRef = React.useRef<PhaseEvent[]>([]);
+	const roomRef = React.useRef<{ roomId: string; playerId: string } | null>(null);
+	const roomRevisionRef = React.useRef(0);
 
-	useEffect(() => subscribe(game.data, () => setVersion(v => v + 1)), [game]);
+	useEffect(() => {
+		gameRef.current = game;
+		return subscribe(game.data, () => setVersion(v => v + 1));
+	}, [game]);
+
+	useEffect(() => {
+		phaseEventsRef.current = phaseEvents;
+	}, [phaseEvents]);
 
 	const sendLog = React.useCallback((targetSessionId: string, optimistic: LoggedAction) => {
 		const action = {
@@ -143,8 +173,49 @@ function useGameControllerValue(): GameController {
 			});
 	}, []);
 
+	const applyRoom = React.useCallback((nextRoom: GameRoom) => {
+		setRoom(nextRoom);
+		setSessionId(nextRoom.sessionId);
+		setActionLog(nextRoom.session?.actions ?? []);
+		if (Array.isArray(nextRoom.phaseEvents)) {
+			const nextPhaseEvents = nextRoom.phaseEvents as PhaseEvent[];
+			phaseEventsRef.current = nextPhaseEvents;
+			setPhaseEvents(nextPhaseEvents);
+		}
+		const isNewRevision = nextRoom.revision > roomRevisionRef.current;
+		if (isNewRevision) roomRevisionRef.current = nextRoom.revision;
+		const target = roomRef.current;
+		if (isNewRevision && nextRoom.gameSnapshot && nextRoom.updatedBy !== target?.playerId) {
+			const nextGame = createGameFromSnapshot(nextRoom.gameSnapshot);
+			gameRef.current = nextGame;
+			setPlayerCount(nextRoom.playerCount);
+			setGame(nextGame);
+			setVersion(v => v + 1);
+		}
+		setApiError(null);
+	}, []);
+
+	const publishRoomState = React.useCallback(
+		(targetGame = gameRef.current, targetPhaseEvents = phaseEventsRef.current) => {
+			const target = roomRef.current;
+			if (!target) return;
+			updateRoomState({
+				roomId: target.roomId,
+				playerId: target.playerId,
+				gameSnapshot: serializeGame(targetGame),
+				phaseEvents: targetPhaseEvents,
+			})
+				.then(applyRoom)
+				.catch(error => {
+					setApiError(error instanceof Error ? error.message : String(error));
+				});
+		},
+		[applyRoom],
+	);
+
 	useEffect(() => {
 		let cancelled = false;
+		if (roomRef.current) return;
 		createActionSession(playerCount)
 			.then(session => {
 				if (cancelled) return;
@@ -161,7 +232,45 @@ function useGameControllerValue(): GameController {
 		return () => {
 			cancelled = true;
 		};
-	}, [playerCount, game, sendLog]);
+	}, [playerCount, sendLog]);
+
+	const connectRoom = React.useCallback(
+		(input: RoomConnectionInput) => {
+			roomRef.current = {
+				roomId: input.roomId,
+				playerId: input.playerId,
+			};
+			joinRoom({
+				roomId: input.roomId,
+				playerId: input.playerId,
+				playerName: input.playerName,
+				role: input.selectedRole,
+				playerCount,
+			})
+				.then(nextRoom => {
+					applyRoom(nextRoom);
+					if (!nextRoom.gameSnapshot) publishRoomState();
+				})
+				.catch(error => {
+					setApiError(error instanceof Error ? error.message : String(error));
+				});
+		},
+		[applyRoom, playerCount, publishRoomState],
+	);
+
+	useEffect(() => {
+		if (!room) return;
+		const interval = window.setInterval(() => {
+			const target = roomRef.current;
+			if (!target) return;
+			getRoom(target.roomId)
+				.then(applyRoom)
+				.catch(error => {
+					setApiError(error instanceof Error ? error.message : String(error));
+				});
+		}, 1200);
+		return () => window.clearInterval(interval);
+	}, [applyRoom, room?.id]);
 
 	const appendLog = React.useCallback(
 		(action: Omit<LoggedAction, 'id' | 'at'>) => {
@@ -183,22 +292,31 @@ function useGameControllerValue(): GameController {
 	const appendPhaseEvents = React.useCallback((events: PhaseEventDraft[]) => {
 		if (!events.length) return;
 		const next = events.map(event => ({ ...event, id: ++phaseEventId.current }));
-		setPhaseEvents(current => [...current, ...next].slice(-72));
+		const nextEvents = [...phaseEventsRef.current, ...next].slice(-72);
+		phaseEventsRef.current = nextEvents;
+		setPhaseEvents(nextEvents);
 		setPhaseReviewOpen(true);
 	}, []);
 
-	const resetGame = React.useCallback((nextPlayerCount: number) => {
-		setPlayerCount(nextPlayerCount);
-		setGame(createGame(nextPlayerCount));
-		setActionLog([]);
-		setPhaseEvents([]);
-		setPhaseReviewOpen(false);
-		optimisticLogId.current = 0;
-		phaseEventId.current = 0;
-		pendingLogs.current = [];
-		logQueue.current = Promise.resolve();
-		setApiError(null);
-	}, []);
+	const resetGame = React.useCallback(
+		(nextPlayerCount: number) => {
+			const nextGame = createGame(nextPlayerCount);
+			setPlayerCount(nextPlayerCount);
+			gameRef.current = nextGame;
+			setGame(nextGame);
+			setActionLog([]);
+			phaseEventsRef.current = [];
+			setPhaseEvents([]);
+			setPhaseReviewOpen(false);
+			optimisticLogId.current = 0;
+			phaseEventId.current = 0;
+			pendingLogs.current = [];
+			logQueue.current = Promise.resolve();
+			setApiError(null);
+			publishRoomState(nextGame, []);
+		},
+		[publishRoomState],
+	);
 
 	const showPhaseReview = React.useCallback(() => setPhaseReviewOpen(true), []);
 	const dismissPhaseReview = React.useCallback(() => setPhaseReviewOpen(false), []);
@@ -239,6 +357,7 @@ function useGameControllerValue(): GameController {
 			]);
 			appendLog({ type: 'game:end', label: 'Game end' });
 			setVersion(v => v + 1);
+			publishRoomState();
 			return;
 		}
 		const beforePreparation = collectGameSnapshot(game);
@@ -250,7 +369,8 @@ function useGameControllerValue(): GameController {
 		appendPhaseEvents([...scoringEvents, ...createPreparationEvents(game, beforePreparation)]);
 		appendLog({ type: 'game:roundStart', label: `Round ${game.data.round} start` });
 		setVersion(v => v + 1);
-	}, [appendLog, appendPhaseEvents, game]);
+		publishRoomState();
+	}, [appendLog, appendPhaseEvents, game, publishRoomState]);
 
 	const runProduction = React.useCallback(() => {
 		const beforeProduction = collectGameSnapshot(game);
@@ -276,7 +396,8 @@ function useGameControllerValue(): GameController {
 		if (Object.keys(game.data.board.policyProposals).length === 0) runScoring();
 		else game.refillVotingBag();
 		setVersion(v => v + 1);
-	}, [appendLog, appendPhaseEvents, game, runScoring]);
+		publishRoomState();
+	}, [appendLog, appendPhaseEvents, game, publishRoomState, runScoring]);
 
 	const finishCurrentRole = React.useCallback(() => {
 		const currentRoleName = game.data.currentRoleName;
@@ -298,7 +419,8 @@ function useGameControllerValue(): GameController {
 			startNextTurn();
 		}
 		setVersion(v => v + 1);
-	}, [appendLog, game, runProduction, startNextTurn]);
+		publishRoomState();
+	}, [appendLog, game, publishRoomState, runProduction, startNextTurn]);
 
 	const performTurnAction = React.useCallback(
 		<T extends ActionEventName>(type: T, input?: TurnActionInput<T>, label = actionLabel(type), payload?: unknown) => {
@@ -315,8 +437,9 @@ function useGameControllerValue(): GameController {
 			game.data.roles[currentRoleName].data.usedActions.push(kind);
 			appendLog({ type, role: currentRoleName, label, payload: { input: payload ?? input, discardedCard } });
 			setVersion(v => v + 1);
+			publishRoomState();
 		},
-		[appendLog, game],
+		[appendLog, game, publishRoomState],
 	);
 
 	const playCard = React.useCallback(
@@ -344,8 +467,9 @@ function useGameControllerValue(): GameController {
 				},
 			});
 			setVersion(v => v + 1);
+			publishRoomState();
 		},
-		[appendLog, game],
+		[appendLog, game, publishRoomState],
 	);
 
 	const manualAdjust = React.useCallback(
@@ -367,8 +491,9 @@ function useGameControllerValue(): GameController {
 				payload: adjustment,
 			});
 			setVersion(v => v + 1);
+			publishRoomState();
 		},
-		[appendLog, game],
+		[appendLog, game, publishRoomState],
 	);
 
 	const resolveElections = React.useCallback(
@@ -526,23 +651,26 @@ function useGameControllerValue(): GameController {
 			}
 			setApiError(null);
 			setVersion(v => v + 1);
+			publishRoomState();
 		} catch (error) {
 			setApiError(error instanceof Error ? error.message : String(error));
 			setVersion(v => v + 1);
 		}
-	}, [appendLog, appendPhaseEvents, game]);
+	}, [appendLog, appendPhaseEvents, game, publishRoomState]);
 
 	return useMemo(
 		() => ({
 			game,
 			playerCount,
 			sessionId,
+			room,
 			actionLog,
 			apiError,
 			version,
 			phaseEvents,
 			phaseReviewOpen,
 			resetGame,
+			connectRoom,
 			showPhaseReview,
 			dismissPhaseReview,
 			performTurnAction,
@@ -558,6 +686,7 @@ function useGameControllerValue(): GameController {
 			actionLog,
 			apiError,
 			autoPlayFullGame,
+			connectRoom,
 			dismissPhaseReview,
 			finishCurrentRole,
 			game,
@@ -571,6 +700,7 @@ function useGameControllerValue(): GameController {
 			resolveElections,
 			runProduction,
 			runScoring,
+			room,
 			sessionId,
 			showPhaseReview,
 			version,
