@@ -51,6 +51,42 @@ describe('createProposeBill', () => {
 		await nextAndTick('workingClass:proposeBill');
 		expect(game.data.board.policyProposals.education).toEqual(wc1);
 	});
+	test('run:immediateVote', async () => {
+		wc.data.resources.influence.add(1);
+		game.data.board.votingCubeBag = {
+			workingClass: 5,
+			middleClass: 0,
+			capitalist: 0,
+		};
+		addInput('workingClass:proposeBill', {
+			policy: 'education',
+			value: 1,
+			immediateVote: true,
+		});
+		await nextAndTick('workingClass:proposeBill');
+		expect(game.data.board.policies.education).toEqual(1);
+		expect(game.data.board.policyProposals.education).toBeUndefined();
+		expect(wc.data.resources.influence.value).toEqual(0);
+		expect(wc.data.score).toEqual(3);
+	});
+	test('validateInput:hasImmediateVoteInfluence', async () => {
+		addInput('workingClass:proposeBill', {
+			policy: 'education',
+			value: 1,
+			immediateVote: true,
+		});
+		await expect(nextAndTick('workingClass:proposeBill')).rejects.toThrow(/hasImmediateVoteInfluence/);
+	});
+	test('validateInput:hasVotingInfluence', async () => {
+		wc.data.resources.influence.add(1);
+		addInput('workingClass:proposeBill', {
+			policy: 'education',
+			value: 1,
+			immediateVote: true,
+			influence: { middleClass: 1 },
+		});
+		await expect(nextAndTick('workingClass:proposeBill')).rejects.toThrow(/hasVotingInfluence/);
+	});
 });
 
 describe('createPayLoan', () => {

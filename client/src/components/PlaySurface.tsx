@@ -2184,6 +2184,12 @@ function rolePopulation(game: ReturnType<typeof useGameController>['game'], role
 	return typeof roleData.getPopulation === 'function' ? roleData.getPopulation() : 1;
 }
 
+function votingInfluenceAvailable(game: ReturnType<typeof useGameController>['game'], role: RoleName) {
+	return role === RoleEnum.state
+		? game.data.roles.state.data.resources.personalInfluence.value
+		: game.data.roles[role].data.resources.influence.value;
+}
+
 function pendingStorageResourceEffect(effect: CardEffectResultPayload): PendingStorageResourceEffect | null {
 	if (!effectNeedsInput(effect) || !effect.effect || typeof effect.effect !== 'object') return null;
 	const source = effect.effect as Record<string, unknown>;
@@ -2589,6 +2595,11 @@ const PoliticalActions: React.FC<{ role: RoleName; safe: (fn: () => void) => voi
 	const current = game.data.board.policies[policy];
 	const values = ([current - 1, current + 1] as PolicyValue[]).filter(value => value >= 0 && value <= 2);
 	const [value, setValue] = React.useState<PolicyValue>((values[0] ?? current) as PolicyValue);
+	const [immediateVote, setImmediateVote] = React.useState(false);
+	const [votes, setVotes] = React.useState<Record<string, boolean>>({});
+	const [influence, setInfluence] = React.useState<Record<string, number>>({});
+	const immediateVoteInfluence = votingInfluenceAvailable(game, role);
+	const useImmediateVote = immediateVote && immediateVoteInfluence > 0;
 
 	React.useEffect(() => {
 		const nextValues = (
@@ -2596,6 +2607,20 @@ const PoliticalActions: React.FC<{ role: RoleName; safe: (fn: () => void) => voi
 		).filter(item => item >= 0 && item <= 2);
 		setValue((nextValues[0] ?? game.data.board.policies[policy]) as PolicyValue);
 	}, [game.data.board.policies, policy]);
+
+	const toggleVote = (roleName: RoleName) => {
+		setVotes(current => ({
+			...current,
+			[roleName]: !(current[roleName] ?? roleName === role),
+		}));
+	};
+	const immediateVoteSpend = () =>
+		Object.fromEntries(
+			game.activeRoleNames.map(roleName => [
+				roleName,
+				Math.min(Math.max(0, influence[roleName] ?? 0), votingInfluenceAvailable(game, roleName)),
+			]),
+		);
 
 	return (
 		<ActionSection>
@@ -2618,7 +2643,23 @@ const PoliticalActions: React.FC<{ role: RoleName; safe: (fn: () => void) => voi
 				<button
 					type='button'
 					onClick={() =>
-						safe(() => performTurnAction(`${role}:proposeBill` as any, { policy, value } as any, 'Propose bill'))
+						safe(() =>
+							performTurnAction(
+								`${role}:proposeBill` as any,
+								{
+									policy,
+									value,
+									immediateVote: useImmediateVote,
+									preferences: useImmediateVote
+										? Object.fromEntries(
+												game.activeRoleNames.map(roleName => [roleName, votes[roleName] ?? roleName === role]),
+											)
+										: undefined,
+									influence: useImmediateVote ? immediateVoteSpend() : undefined,
+								} as any,
+								useImmediateVote ? 'Propose + immediate vote' : 'Propose bill',
+							),
+						)
 					}
 				>
 					Propose
@@ -2630,7 +2671,46 @@ const PoliticalActions: React.FC<{ role: RoleName; safe: (fn: () => void) => voi
 						+3 Cubes
 					</button>
 				) : null}
+				<label>
+					<input
+						type='checkbox'
+						checked={useImmediateVote}
+						disabled={immediateVoteInfluence <= 0}
+						onChange={event => setImmediateVote(event.target.checked)}
+					/>
+					Immediate Vote {immediateVoteInfluence}
+				</label>
 			</ButtonRow>
+			{useImmediateVote ? (
+				<ElectionCard>
+					<strong>
+						{policyLabels[policy]} {'->'} {'ABC'[value]}
+					</strong>
+					{game.activeRoleNames.map(roleName => {
+						const maxInfluence = votingInfluenceAvailable(game, roleName);
+						const amount = Math.min(Math.max(0, influence[roleName] ?? 0), maxInfluence);
+						return (
+							<ElectionVote key={roleName}>
+								<label>
+									<input
+										type='checkbox'
+										checked={votes[roleName] ?? roleName === role}
+										onChange={() => toggleVote(roleName)}
+									/>
+									{roleLabels[roleName]}
+								</label>
+								<input
+									type='number'
+									min={0}
+									max={maxInfluence}
+									value={amount}
+									onChange={event => setInfluence(current => ({ ...current, [roleName]: Number(event.target.value) }))}
+								/>
+							</ElectionVote>
+						);
+					})}
+				</ElectionCard>
+			) : null}
 		</ActionSection>
 	);
 };
@@ -3598,12 +3678,12 @@ const MainColumn = styled.main`
 
 const SideColumn = styled.aside`
 	display: grid;
-	grid-auto-rows: minmax(0, auto);
-	grid-template-rows: auto auto minmax(0, 1fr) auto auto auto;
-	align-content: stretch;
+	grid-auto-rows: auto;
+	align-content: start;
 	gap: 0.5rem;
 	min-height: 0;
-	overflow: hidden;
+	overflow-y: auto;
+	padding-right: 0.1rem;
 `;
 
 const Panel = styled.section`
@@ -3900,7 +3980,8 @@ const MarketItem = styled.div`
 
 const CurrentPanel = styled(Panel)`
 	display: grid;
-	grid-template-rows: auto auto minmax(0, 1fr) auto;
+	grid-template-rows: auto auto auto auto;
+	overflow-y: auto;
 `;
 
 const CardEffectResult = styled.div`
@@ -4682,8 +4763,7 @@ const ActionSections = styled.div`
 	flex-direction: column;
 	gap: 0.4rem;
 	min-height: 0;
-	overflow: auto;
-	padding-right: 0.15rem;
+	overflow: visible;
 `;
 
 const ActionSection = styled.div`
@@ -4707,6 +4787,20 @@ const ButtonRow = styled.div`
 
 	button {
 		flex: 1 1 auto;
+	}
+
+	label {
+		display: flex;
+		align-items: center;
+		gap: 0.25rem;
+		min-height: 2rem;
+		padding: 0.25rem 0.38rem;
+		border: 1px solid rgba(255, 255, 255, 0.12);
+		border-radius: 4px;
+		background: rgba(255, 255, 255, 0.06);
+		color: ${colors.textMuted};
+		font-size: 0.56rem;
+		font-weight: 800;
 	}
 `;
 

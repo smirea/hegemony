@@ -13,6 +13,8 @@ import {
 	PolicyValueSchema,
 	ResourceEnumSchema,
 	RoleEnum,
+	RoleNameSchema,
+	type RoleName,
 	type TradeableResource,
 	TradeableResourceAndInfluenceSchema,
 	TradeableResourceSchema,
@@ -33,6 +35,9 @@ export function createProposeBill(role: WorkingClassRole | MiddleClassRole | Cap
 			playerInputSchema: z.object({
 				policy: PolicyEnumSchema,
 				value: PolicyValueSchema,
+				immediateVote: z.boolean().optional(),
+				preferences: z.record(RoleNameSchema, z.boolean()).optional(),
+				influence: z.record(RoleNameSchema, z.number().int().min(0)).optional(),
 			}),
 			condition: () => [
 				[
@@ -40,20 +45,49 @@ export function createProposeBill(role: WorkingClassRole | MiddleClassRole | Cap
 					Object.values(role.game.data.board.policyProposals).filter(p => p && p.role === role.id).length < 3,
 				],
 			],
-			validateInput: ({ policy, value }) => [
+			validateInput: ({ policy, value, immediateVote, influence }) => [
 				['notProposed', !role.game.data.board.policyProposals[policy]],
 				['isDifferent', role.game.data.board.policies[policy] !== value],
 				['isAdjacent', Math.abs(role.game.data.board.policies[policy] - value) === 1],
+				['hasImmediateVoteInfluence', !immediateVote || immediateVoteInfluence(role).value >= 1],
+				[
+					'hasVotingInfluence',
+					!influence ||
+						Object.entries(influence).every(
+							([roleName, amount]) => amount <= electionInfluenceAvailable(role, roleName as RoleName),
+						),
+				],
 			],
-			run: ({ policy, value }) => {
-				// todo: handle immediate vote
+			run: ({ policy, value, immediateVote, preferences, influence }) => {
 				role.game.data.board.policyProposals[policy] = {
 					role: role.id,
 					value,
 				};
+				if (immediateVote) {
+					immediateVoteInfluence(role).remove(1);
+					role.game.resolveElection(policy, {
+						preferences: preferences ?? {},
+						influence: influence ?? {},
+					});
+				}
 			},
 		}),
 	};
+}
+
+function immediateVoteInfluence(role: WorkingClassRole | MiddleClassRole | CapitalistRole | StateRole) {
+	return role.id === RoleEnum.state
+		? role.game.data.roles.state.data.resources.personalInfluence
+		: role.data.resources.influence;
+}
+
+function electionInfluenceAvailable(
+	role: WorkingClassRole | MiddleClassRole | CapitalistRole | StateRole,
+	roleName: RoleName,
+) {
+	return roleName === RoleEnum.state
+		? role.game.data.roles.state.data.resources.personalInfluence.value
+		: role.game.data.roles[roleName].data.resources.influence.value;
 }
 
 /** hidden action to account for skipping the free action */
