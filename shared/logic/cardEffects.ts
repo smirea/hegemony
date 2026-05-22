@@ -35,7 +35,8 @@ export interface AppliedCardEffect {
 
 export type CardEffectResolution =
 	| { type: 'policy'; policy: PolicyName; value: PolicyValue }
-	| { type: 'choice'; optionIndex: number }
+	| { type: 'choice'; optionIndex: number; cardId?: string }
+	| { type: 'card'; cardId: string }
 	| { type: 'target-role'; role: PlayerClass }
 	| {
 			type: 'resource';
@@ -58,11 +59,12 @@ type WorkerAssignmentResolution =
 
 interface EffectRuntime {
 	lastCost: number;
+	awaitingChoice: boolean;
 }
 
 export function applyCardEffects(game: Game, roleName: RoleName, card: ActionCard): AppliedCardEffect[] {
 	const results: AppliedCardEffect[] = [];
-	const runtime: EffectRuntime = { lastCost: 0 };
+	const runtime: EffectRuntime = { lastCost: 0, awaitingChoice: false };
 	for (const effect of card.stateEffects) results.push(...applyStateEffect(game, roleName, effect, runtime));
 	return results;
 }
@@ -145,6 +147,9 @@ export function resolvePendingCardEffect(
 	if (resolution.type === 'resource') {
 		return resolveResourceEffect(game, roleName, effect, resolution);
 	}
+	if (resolution.type === 'card') {
+		return resolveCardSelectionEffect(game, roleName, effect, resolution);
+	}
 	if (resolution.type === 'storage-resource') {
 		return resolveStorageResourceEffect(game, roleName, effect, resolution);
 	}
@@ -173,7 +178,10 @@ function applyStateEffect(
 		return [result(effect, [], 0, false, 'condition not met')];
 	}
 
-	if (effect.type === 'choice') return [result(effect, [], 0, false, 'choice needs table input')];
+	if (effect.type === 'choice') {
+		runtime.awaitingChoice = true;
+		return [result(effect, [], 0, false, 'choice needs table input')];
+	}
 	if (effect.type === 'money') return applyMoneyEffect(game, roleName, effect, runtime);
 	if (effect.type === 'resource') return applyResourceEffect(game, roleName, effect, runtime);
 	if (effect.type === 'victory-points') return applyScoreEffect(game, roleName, effect);
@@ -184,7 +192,7 @@ function applyStateEffect(
 		return applyLegitimacyEffect(game, roleName, effect);
 	}
 	if (effect.type === 'capital') return applyCapitalEffect(game, roleName, effect);
-	if (effect.type === 'card') return applyCardDrawEffect(game, roleName, effect);
+	if (effect.type === 'card') return applyCardEffect(game, roleName, effect, runtime);
 	if (effect.type === 'storage') return applyStorageEffect(game, roleName, effect);
 	if (effect.type === 'worker') return applyWorkerEffect(game, roleName, effect);
 	if (effect.type === 'company') return applyCompanyEffect(game, roleName, effect);
@@ -427,8 +435,22 @@ function resolveChoiceEffect(
 	if (!option) return [result(effect, [], resolution.optionIndex, false, 'choice option not found')];
 	if (isAmbiguousSingleOptionChoice(effect))
 		return [result(effect, [], resolution.optionIndex, false, 'choice needs more detail')];
+	if (isExportCardChoice(effect)) {
+		if (!isExportCardReplacementChoice(option)) {
+			const discarded = game.data.board.revealedCards.foreignMarket.splice(0);
+			return [result(effect, discarded, discarded.length, true, option)];
+		}
+		const revealed = game.data.board.revealedCards.foreignMarket;
+		const cardId = resolution.cardId ?? revealed[0];
+		if (!cardId || !revealed.includes(cardId)) {
+			return [result(effect, [], resolution.optionIndex, false, 'revealed export card not found')];
+		}
+		game.data.board.foreignMarketCard = cardId as typeof game.data.board.foreignMarketCard;
+		game.data.board.revealedCards.foreignMarket = [];
+		return [result(effect, [cardId], 1, true, option)];
+	}
 	const stateEffects = choiceStateEffects(effect, resolution.optionIndex);
-	const runtime: EffectRuntime = { lastCost: 0 };
+	const runtime: EffectRuntime = { lastCost: 0, awaitingChoice: false };
 	return [
 		result(effect, [], resolution.optionIndex, true, option),
 		...stateEffects.flatMap(stateEffect => applyStateEffect(game, roleName, stateEffect, runtime)),
@@ -454,6 +476,18 @@ function effectFamily(effect: StateEffect) {
 	return `${effect.type}:${'action' in effect ? effect.action : ''}`;
 }
 
+function isExportCardReplacementChoice(option: string) {
+	const normalized = option.toLowerCase();
+	return normalized.includes('replace') && normalized.includes('export card');
+}
+
+function isExportCardChoice(effect: Extract<StateEffect, { type: 'choice' }>) {
+	return effect.options.some(option => {
+		const normalized = option.toLowerCase();
+		return normalized.includes('export card') && normalized.includes('replace');
+	});
+}
+
 function resolveTargetRoleEffect(
 	game: Game,
 	roleName: RoleName,
@@ -464,7 +498,7 @@ function resolveTargetRoleEffect(
 		return [result(effect, [resolution.role], 0, false, 'target class not active')];
 	}
 
-	const runtime: EffectRuntime = { lastCost: 0 };
+	const runtime: EffectRuntime = { lastCost: 0, awaitingChoice: false };
 	if (effect.type === 'state:legitimacy-increment' || effect.type === 'state:legitimacy-decrement') {
 		if (effect.className !== 'chosen')
 			return [result(effect, [resolution.role], 0, false, 'target class not applicable')];
@@ -528,7 +562,7 @@ function resolveResourceEffect(
 	if (effect.target === 'any' && resolution.target) {
 		resolvedEffect.target = resolution.target as Extract<StateEffect, { type: 'resource' }>['target'];
 	}
-	return applyResourceEffect(game, roleName, resolvedEffect, { lastCost: 0 });
+	return applyResourceEffect(game, roleName, resolvedEffect, { lastCost: 0, awaitingChoice: false });
 }
 
 function resolveStorageResourceEffect(
@@ -783,7 +817,90 @@ function applyCapitalEffect(game: Game, roleName: RoleName, effect: Extract<Stat
 	return [result(effect, [], amount, false, 'capital effect not applicable')];
 }
 
-function applyCardDrawEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'card' }>) {
+function resolveCardSelectionEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: StateEffect,
+	resolution: Extract<CardEffectResolution, { type: 'card' }>,
+) {
+	if (effect.type !== 'card') return [result(effect, [resolution.cardId], 0, false, 'card choice not applicable')];
+	if (effect.action === 'search') return resolveCompanyCardSearchEffect(game, roleName, effect, resolution.cardId);
+	if (effect.action === 'play' && effect.deck === 'business-deal-cards') {
+		return resolveBusinessDealCardEffect(game, roleName, effect, resolution.cardId);
+	}
+	if (effect.action === 'discard' && effect.deck === 'event-cards') {
+		return resolveEventCardDiscardEffect(game, effect, resolution.cardId);
+	}
+	return [result(effect, [resolution.cardId], 0, false, 'card choice not applicable')];
+}
+
+function resolveCompanyCardSearchEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: Extract<StateEffect, { type: 'card' }>,
+	cardId: string,
+) {
+	const owner = companyDeckOwner(roleName, effect.deck);
+	if (!owner) return [result(effect, [cardId], 0, false, 'company deck not found')];
+	const data = game.data.roles[owner].data;
+	const card = data.companyDeck.getOriginalCard(cardId, { safe: true });
+	if (!card) return [result(effect, [cardId], 0, false, 'company card not found')];
+	try {
+		data.companyDeck.drawById(cardId);
+	} catch (error) {
+		return [result(effect, [cardId], 0, false, errorMessage(error))];
+	}
+	data.companyMarket.push(cardId);
+	return [result(effect, [cardId], 1, true)];
+}
+
+function resolveBusinessDealCardEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: Extract<StateEffect, { type: 'card' }>,
+	cardId: string,
+) {
+	if (roleName !== RoleEnum.capitalist) return [result(effect, [cardId], 0, false, 'only capitalist can make deals')];
+	if (!game.data.board.businessDealCards.includes(cardId)) {
+		return [result(effect, [cardId], 0, false, 'business deal not available')];
+	}
+	const card = game.data.board.decks.businessDealDeck.getOriginalCard(cardId);
+	const capitalist = game.data.roles.capitalist.data;
+	capitalist.resources.money.remove(card.cost);
+	if (card.goods.food) capitalist.resources.food.add(card.goods.food);
+	if (card.goods.luxury) capitalist.resources.luxury.add(card.goods.luxury);
+	if (card.goods.food || card.goods.luxury) {
+		const tariff =
+			game.data.board.policies.foreignTrade === 0
+				? card.tariffs[0]
+				: game.data.board.policies.foreignTrade === 1
+					? card.tariffs[1]
+					: 0;
+		capitalist.resources.money.remove(tariff);
+		game.data.roles.state.data.resources.money.add(tariff);
+	}
+	game.data.board.businessDealCards = game.data.board.businessDealCards.filter(id => id !== cardId);
+	return [result(effect, [cardId], 1, true)];
+}
+
+function resolveEventCardDiscardEffect(game: Game, effect: Extract<StateEffect, { type: 'card' }>, cardId: string) {
+	const state = game.data.roles.state.data;
+	if (!state.eventCards.includes(cardId)) return [result(effect, [cardId], 0, false, 'event card not on board')];
+	state.eventCards = state.eventCards.filter(id => id !== cardId);
+	state.eventDiscard.push(cardId);
+	return [result(effect, [cardId], 1, true)];
+}
+
+function applyCardEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: Extract<StateEffect, { type: 'card' }>,
+	runtime: EffectRuntime,
+) {
+	if (effect.action === 'reveal') return revealCardEffect(game, roleName, effect);
+	if (effect.action === 'discard') return discardCardEffect(game, roleName, effect, runtime);
+	if (effect.action === 'search') return searchCardEffect(game, roleName, effect);
+	if (effect.action === 'play') return playCardEffect(game, roleName, effect);
 	if (effect.action !== 'draw') return [result(effect, [], 0, false, 'card effect needs table input')];
 	const targets = effect.target === 'market' ? [roleName] : resolveTargetRoles(game, roleName, effect.target);
 	const amount = resolveAmount(game, roleName, effect.amount ?? 1, { target: effect.target });
@@ -796,6 +913,86 @@ function applyCardDrawEffect(game: Game, roleName: RoleName, effect: Extract<Sta
 		}
 	}
 	return [result(effect, targets, amount, targets.length > 0)];
+}
+
+function revealCardEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'card' }>) {
+	const amount = resolveAmount(game, roleName, effect.amount ?? 1, { target: effect.target });
+	if (effect.deck === 'export-cards') {
+		const revealed = drawDeckCards(game.data.board.decks.foreignMarketDeck, amount).map(card => card.id);
+		game.data.board.revealedCards.foreignMarket.push(...revealed);
+		return [result(effect, revealed, revealed.length, true)];
+	}
+	if (effect.deck === 'event-cards') {
+		const state = game.data.roles.state.data;
+		const revealed = drawDeckCards(state.eventDeck, amount).map(card => card.id);
+		game.data.board.revealedCards.event.push(...revealed);
+		return [result(effect, revealed, revealed.length, true)];
+	}
+	return [result(effect, [], amount, false, 'card effect needs table input')];
+}
+
+function discardCardEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: Extract<StateEffect, { type: 'card' }>,
+	runtime: EffectRuntime,
+) {
+	const amount = resolveAmount(game, roleName, effect.amount ?? 1, { target: effect.target });
+	if (effect.deck === 'export-cards') {
+		if (runtime.awaitingChoice) return [result(effect, [], 0, true, 'resolved by export choice')];
+		const discarded = game.data.board.revealedCards.foreignMarket.splice(0, amount);
+		return [result(effect, discarded, discarded.length, true)];
+	}
+	if (effect.deck === 'event-cards') {
+		const state = game.data.roles.state.data;
+		if (!state.eventCards.length) return [result(effect, [], 0, true)];
+		if (state.eventCards.length <= amount) {
+			const discarded = state.eventCards.splice(0, amount);
+			state.eventDiscard.push(...discarded);
+			return [result(effect, discarded, discarded.length, true)];
+		}
+		return [result(effect, state.eventCards, amount, false, 'card discard needs table input')];
+	}
+	return [result(effect, [], amount, false, 'card effect needs table input')];
+}
+
+function searchCardEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'card' }>) {
+	const owner = companyDeckOwner(roleName, effect.deck);
+	if (!owner) return [result(effect, [], 0, false, 'card search needs table input')];
+	const cards = game.data.roles[owner].data.companyDeck.ids;
+	return [
+		result(
+			effect,
+			cards,
+			Math.min(cards.length, resolveAmount(game, roleName, effect.amount ?? 1)),
+			false,
+			'card search needs table input',
+		),
+	];
+}
+
+function playCardEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'card' }>) {
+	const amount = resolveAmount(game, roleName, effect.amount ?? 1, { target: effect.target });
+	if (effect.deck === 'business-deal-cards') {
+		return [result(effect, game.data.board.businessDealCards, amount, false, 'card play needs table input')];
+	}
+	return [result(effect, [], amount, false, 'card effect needs table input')];
+}
+
+function drawDeckCards<Cards extends ReadonlyArray<{ id: string }>>(
+	deck: { size: number; draw: () => Cards[number] },
+	amount: number,
+) {
+	const cards: Cards[number][] = [];
+	for (let i = 0; i < amount && deck.size > 0; ++i) cards.push(deck.draw());
+	return cards;
+}
+
+function companyDeckOwner(roleName: RoleName, deck?: string) {
+	if (deck?.includes('middle-class-company')) return RoleEnum.middleClass;
+	if (deck?.includes('capitalist-class-company') || deck?.includes('capitalist-company')) return RoleEnum.capitalist;
+	if (roleName === RoleEnum.middleClass || roleName === RoleEnum.capitalist) return roleName;
+	return null;
 }
 
 function applyStorageEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'storage' }>) {

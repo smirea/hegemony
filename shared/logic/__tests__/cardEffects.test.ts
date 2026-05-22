@@ -855,6 +855,119 @@ test('draws company cards into market targets', () => {
 	expect(game.data.roles.capitalist.data.companyDeck.size).toBe(deck - 2);
 });
 
+test('reveals export cards and resolves the replacement choice', () => {
+	const game = setupGame();
+	const current = game.data.board.foreignMarketCard;
+
+	const effects = applyCardEffects(
+		game,
+		RoleEnum.capitalist,
+		testCard([
+			{ type: 'card', action: 'reveal', amount: 2, deck: 'export-cards' },
+			{
+				type: 'choice',
+				options: ['Replace the current Export card with one revealed card', 'Keep the current Export card'],
+			},
+			{ type: 'card', action: 'discard', amount: 2, deck: 'export-cards' },
+		]),
+	);
+
+	expect(effects[0]).toMatchObject({ applied: true, amount: 2 });
+	expect(effects[1]).toMatchObject({ applied: false, note: 'choice needs table input' });
+	expect(effects[2]).toMatchObject({ applied: true, note: 'resolved by export choice' });
+	const [selected] = game.data.board.revealedCards.foreignMarket;
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.capitalist, effects[1].effect, {
+		type: 'choice',
+		optionIndex: 0,
+		cardId: selected,
+	});
+
+	expect(resolved).toMatchObject({ applied: true, targets: [selected] });
+	expect(game.data.board.foreignMarketCard).toBe(selected);
+	expect(game.data.board.foreignMarketCard).not.toBe(current);
+	expect(game.data.board.revealedCards.foreignMarket).toEqual([]);
+});
+
+test('searches company decks into the market before a build selection', () => {
+	const game = setupGame();
+	const cardId = game.data.roles.capitalist.data.companyDeck.ids[0];
+	const market = game.data.roles.capitalist.data.companyMarket.length;
+	const deck = game.data.roles.capitalist.data.companyDeck.size;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.capitalist,
+		testCard([{ type: 'card', action: 'search', amount: 1, deck: 'capitalist-class-company-cards' }]),
+	);
+
+	expect(pending).toMatchObject({ applied: false, note: 'card search needs table input' });
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.capitalist, pending.effect, {
+		type: 'card',
+		cardId,
+	});
+
+	expect(resolved).toMatchObject({ applied: true, targets: [cardId] });
+	expect(game.data.roles.capitalist.data.companyMarket).toHaveLength(market + 1);
+	expect(game.data.roles.capitalist.data.companyMarket).toContain(cardId);
+	expect(game.data.roles.capitalist.data.companyDeck.size).toBe(deck - 1);
+});
+
+test('resolves business deal card play effects', () => {
+	const game = setupGame();
+	const cardId = game.data.board.businessDealCards[0];
+	const card = game.data.board.decks.businessDealDeck.getOriginalCard(cardId);
+	const money = game.data.roles.capitalist.data.resources.money.value;
+	const food = game.data.roles.capitalist.data.resources.food.value;
+	const luxury = game.data.roles.capitalist.data.resources.luxury.value;
+	const tariff = card.tariffs[game.data.board.policies.foreignTrade === 0 ? 0 : 1];
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.capitalist,
+		testCard([{ type: 'card', action: 'play', amount: 1, deck: 'business-deal-cards' }]),
+	);
+
+	expect(pending).toMatchObject({ applied: false, note: 'card play needs table input' });
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.capitalist, pending.effect, {
+		type: 'card',
+		cardId,
+	});
+
+	expect(resolved).toMatchObject({ applied: true, targets: [cardId] });
+	expect(game.data.board.businessDealCards).not.toContain(cardId);
+	expect(game.data.roles.capitalist.data.resources.food.value).toBe(food + (card.goods.food ?? 0));
+	expect(game.data.roles.capitalist.data.resources.luxury.value).toBe(luxury + (card.goods.luxury ?? 0));
+	expect(game.data.roles.capitalist.data.resources.money.value).toBe(money - card.cost - tariff);
+});
+
+test('reveals event cards and resolves event discards by card', () => {
+	const game = setupGame();
+	const [eventId] = game.data.roles.state.data.eventCards;
+
+	const effects = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([
+			{ type: 'card', action: 'reveal', amount: 2, deck: 'event-cards' },
+			{ type: 'card', action: 'discard', amount: 1, deck: 'event-cards' },
+		]),
+	);
+
+	expect(effects[0]).toMatchObject({ applied: true, amount: 2 });
+	expect(game.data.board.revealedCards.event).toHaveLength(2);
+	expect(effects[1]).toMatchObject({ applied: false, note: 'card discard needs table input' });
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
+		type: 'card',
+		cardId: eventId,
+	});
+
+	expect(resolved).toMatchObject({ applied: true, targets: [eventId] });
+	expect(game.data.roles.state.data.eventCards).not.toContain(eventId);
+	expect(game.data.roles.state.data.eventDiscard).toContain(eventId);
+});
+
 test('evaluates non-policy card requirements', () => {
 	const game = setupGame();
 	game.data.board.policyProposals.taxation = { role: RoleEnum.workingClass, value: 1 };

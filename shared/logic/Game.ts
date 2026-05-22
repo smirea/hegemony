@@ -78,6 +78,10 @@ export interface GameState {
 	board: {
 		votingCubeBag: Record<RoleNameNoState, number>;
 		revealedVotingCubes: RoleNameNoState[];
+		revealedCards: {
+			foreignMarket: ForeignMarketCard['id'][];
+			event: string[];
+		};
 		policies: Record<PolicyName, PolicyValue>;
 		policyProposals: Partial<Record<PolicyName, { role: RoleName; value: PolicyValue }>>;
 		availableInfluence: number;
@@ -150,6 +154,10 @@ export default class Game {
 					[RoleEnum.capitalist]: 0,
 				},
 				revealedVotingCubes: [],
+				revealedCards: {
+					foreignMarket: [],
+					event: [],
+				},
 				policies: {
 					[PolicyEnum.fiscalPolicy]: 2,
 					[PolicyEnum.laborMarket]: 1,

@@ -25,6 +25,10 @@ export default class Deck<Cards extends ReadonlyArray<{ id: string }>> {
 		return this.order.length;
 	}
 
+	get ids() {
+		return [...this.order];
+	}
+
 	getOriginalCard<Safe extends boolean = false>(
 		id: Cards[number]['id'],
 		{ safe }: { safe?: Safe } = {},

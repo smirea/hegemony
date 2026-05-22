@@ -438,6 +438,9 @@ const ExportPanel: React.FC = () => {
 	const card = game.foreignMarketCard;
 	const image = assetUrl(card.frontImage);
 	const rows = exportAnalytics(game);
+	const revealed = game.data.board.revealedCards.foreignMarket.map(id =>
+		game.data.board.decks.foreignMarketDeck.getOriginalCard(id),
+	);
 	return (
 		<Panel>
 			<PanelHeader>
@@ -462,6 +465,16 @@ const ExportPanel: React.FC = () => {
 					</ExportRow>
 				))}
 			</ExportRows>
+			{revealed.length ? (
+				<RevealedCardStrip>
+					{revealed.map(card => (
+						<RevealedCard key={card.id}>
+							<span>Revealed</span>
+							<b>{card.name}</b>
+						</RevealedCard>
+					))}
+				</RevealedCardStrip>
+			) : null}
 		</Panel>
 	);
 };
@@ -901,11 +914,17 @@ type PendingChoiceEffect = {
 	type: 'choice';
 	options: string[];
 	stateEffects: Array<{ type?: string; action?: string }>;
+	cards?: Array<{ id: string; label: string }>;
 };
 
 type PendingTargetRoleEffect = {
 	type: 'target-role';
 	roles: PlayerClassRole[];
+};
+
+type PendingCardEffect = {
+	type: 'card';
+	cards: Array<{ id: string; label: string }>;
 };
 
 type PendingStorageResourceEffect = {
@@ -1000,7 +1019,8 @@ const CardEffectDecision: React.FC<{
 	const controller = useGameController();
 	const { game } = controller;
 	const policySource = pendingPolicyEffect(effect);
-	const choiceSource = pendingChoiceEffect(effect);
+	const choiceSource = pendingChoiceEffect(effect, game);
+	const cardSource = pendingCardEffect(effect, game, role);
 	const targetRoleSource = pendingTargetRoleEffect(effect, game);
 	const resourceSource = pendingResourceEffect(effect);
 	const storageResourceSource = pendingStorageResourceEffect(effect);
@@ -1012,6 +1032,8 @@ const CardEffectDecision: React.FC<{
 	const [policy, setPolicy] = React.useState<PolicyName>(policyOptions[0]?.policy ?? PolicyEnum.fiscalPolicy);
 	const [value, setValue] = React.useState<PolicyValue>(policyOptions[0]?.values[0] ?? 0);
 	const [optionIndex, setOptionIndex] = React.useState(0);
+	const [choiceCardId, setChoiceCardId] = React.useState(choiceSource?.cards?.[0]?.id ?? '');
+	const [cardId, setCardId] = React.useState(cardSource?.cards[0]?.id ?? '');
 	const [targetRole, setTargetRole] = React.useState<PlayerClassRole>(
 		targetRoleSource?.roles[0] ?? RoleEnum.workingClass,
 	);
@@ -1048,6 +1070,16 @@ const CardEffectDecision: React.FC<{
 		if (!choiceSource || choiceSource.options[optionIndex]) return;
 		setOptionIndex(0);
 	}, [choiceSource, optionIndex]);
+
+	React.useEffect(() => {
+		if (!choiceSource?.cards?.length) return;
+		if (!choiceSource.cards.some(card => card.id === choiceCardId)) setChoiceCardId(choiceSource.cards[0].id);
+	}, [choiceSource, choiceCardId]);
+
+	React.useEffect(() => {
+		if (!cardSource?.cards.length) return;
+		if (!cardSource.cards.some(card => card.id === cardId)) setCardId(cardSource.cards[0].id);
+	}, [cardSource, cardId]);
 
 	React.useEffect(() => {
 		if (!targetRoleSource?.roles.length) return;
@@ -1110,6 +1142,7 @@ const CardEffectDecision: React.FC<{
 	if (
 		!policySource &&
 		!choiceSource &&
+		!cardSource &&
 		!targetRoleSource &&
 		!resourceSource &&
 		!storageResourceSource &&
@@ -1126,6 +1159,9 @@ const CardEffectDecision: React.FC<{
 	}
 
 	if (choiceSource) {
+		const selectedOption = choiceSource.options[optionIndex] ?? '';
+		const needsChoiceCard = !!choiceSource.cards?.length && isExportReplacementOption(selectedOption);
+		const selectedChoiceCard = choiceSource.cards?.find(card => card.id === choiceCardId) ?? choiceSource.cards?.[0];
 		return (
 			<CardDecisionRoot data-testid='card-effect-decision'>
 				<strong>Resolve choice effect</strong>
@@ -1137,17 +1173,72 @@ const CardEffectDecision: React.FC<{
 							</option>
 						))}
 					</select>
+					{needsChoiceCard ? (
+						<select value={selectedChoiceCard?.id ?? ''} onChange={event => setChoiceCardId(event.target.value)}>
+							{choiceSource.cards?.map(card => (
+								<option key={card.id} value={card.id}>
+									{card.label}
+								</option>
+							))}
+						</select>
+					) : null}
 					<button
 						type='button'
 						data-testid='card-effect-decision:apply'
+						disabled={needsChoiceCard && !selectedChoiceCard}
 						onClick={() => {
 							try {
+								if (needsChoiceCard && !selectedChoiceCard) return;
 								controller.resolveCardEffect(
 									playId,
 									effectIndex,
 									{
 										type: 'choice',
 										optionIndex,
+										cardId: needsChoiceCard ? selectedChoiceCard?.id : undefined,
+									},
+									sourceGroupId,
+								);
+								setError(null);
+							} catch (e) {
+								setError(e instanceof Error ? e.message : String(e));
+							}
+						}}
+					>
+						Apply
+					</button>
+				</CardDecisionRow>
+				{error ? <small>{error}</small> : null}
+			</CardDecisionRoot>
+		);
+	}
+
+	if (cardSource) {
+		const selectedCard = cardSource.cards.find(card => card.id === cardId) ?? cardSource.cards[0];
+		return (
+			<CardDecisionRoot data-testid='card-effect-decision'>
+				<strong>Resolve card</strong>
+				<CardDecisionRow>
+					<select value={selectedCard?.id ?? ''} onChange={event => setCardId(event.target.value)}>
+						{cardSource.cards.map(card => (
+							<option key={card.id} value={card.id}>
+								{card.label}
+							</option>
+						))}
+					</select>
+					<button
+						type='button'
+						data-testid='card-effect-decision:apply'
+						disabled={!selectedCard}
+						onClick={() => {
+							try {
+								if (!selectedCard) return;
+								controller.resolveCardEffect(
+									playId,
+									effectIndex,
+									{
+										type: 'card',
+										cardId: selectedCard.id,
 									},
 									sourceGroupId,
 								);
@@ -1693,7 +1784,8 @@ function effectCanResolve(
 ) {
 	return (
 		!!pendingPolicyEffect(effect) ||
-		!!pendingChoiceEffect(effect) ||
+		!!pendingChoiceEffect(effect, game) ||
+		!!pendingCardEffect(effect, game, role) ||
 		!!pendingTargetRoleEffect(effect, game) ||
 		!!pendingResourceEffect(effect) ||
 		!!pendingStorageResourceEffect(effect) ||
@@ -1717,7 +1809,10 @@ function pendingPolicyEffect(effect: CardEffectResultPayload): PendingPolicyEffe
 	};
 }
 
-function pendingChoiceEffect(effect: CardEffectResultPayload): PendingChoiceEffect | null {
+function pendingChoiceEffect(
+	effect: CardEffectResultPayload,
+	game: ReturnType<typeof useGameController>['game'],
+): PendingChoiceEffect | null {
 	if (!effectNeedsInput(effect) || !effect.effect || typeof effect.effect !== 'object') return null;
 	const source = effect.effect as Record<string, unknown>;
 	if (source.type !== 'choice' || !Array.isArray(source.options)) return null;
@@ -1729,7 +1824,63 @@ function pendingChoiceEffect(effect: CardEffectResultPayload): PendingChoiceEffe
 			}))
 		: [];
 	if (!options.length || isAmbiguousSingleOptionChoice(options, stateEffects)) return null;
-	return { type: 'choice', options, stateEffects };
+	const cards = options.some(isExportReplacementOption)
+		? game.data.board.revealedCards.foreignMarket.map(id => {
+				const card = game.data.board.decks.foreignMarketDeck.getOriginalCard(id);
+				return { id, label: card.name };
+			})
+		: undefined;
+	return { type: 'choice', options, stateEffects, cards };
+}
+
+function pendingCardEffect(
+	effect: CardEffectResultPayload,
+	game: ReturnType<typeof useGameController>['game'],
+	role: RoleName,
+): PendingCardEffect | null {
+	if (!effectNeedsInput(effect) || !effect.effect || typeof effect.effect !== 'object') return null;
+	const source = effect.effect as Record<string, unknown>;
+	if (source.type !== 'card') return null;
+	if (source.action === 'search') {
+		const owner = cardEffectCompanyOwner(role, source.deck);
+		if (!owner) return null;
+		const cards = game.data.roles[owner].data.companyDeck.ids.map(id => {
+			const def = game.getCompanyDefinition(id);
+			return { id, label: `${def.name} ${def.cost}` };
+		});
+		return cards.length ? { type: 'card', cards } : null;
+	}
+	if (source.action === 'play' && source.deck === 'business-deal-cards') {
+		const cards = game.data.board.businessDealCards.map(id => {
+			const card = game.data.board.decks.businessDealDeck.getOriginalCard(id);
+			return {
+				id,
+				label: `${card.name} ${card.cost} / F${card.goods.food ?? 0} L${card.goods.luxury ?? 0}`,
+			};
+		});
+		return cards.length ? { type: 'card', cards } : null;
+	}
+	if (source.action === 'discard' && source.deck === 'event-cards') {
+		const cards = game.data.roles.state.data.eventCards.map(id => {
+			const card = game.data.roles.state.data.eventDeck.getOriginalCard(id);
+			return { id, label: card.name };
+		});
+		return cards.length ? { type: 'card', cards } : null;
+	}
+	return null;
+}
+
+function cardEffectCompanyOwner(role: RoleName, deck: unknown) {
+	if (typeof deck === 'string' && deck.includes('middle-class-company')) return RoleEnum.middleClass;
+	if (typeof deck === 'string' && (deck.includes('capitalist-class-company') || deck.includes('capitalist-company'))) {
+		return RoleEnum.capitalist;
+	}
+	return role === RoleEnum.middleClass || role === RoleEnum.capitalist ? role : null;
+}
+
+function isExportReplacementOption(option: string) {
+	const normalized = option.toLowerCase();
+	return normalized.includes('replace') && normalized.includes('export card');
 }
 
 function pendingTargetRoleEffect(
@@ -4164,6 +4315,30 @@ const ExportRow = styled.div`
 
 	&[data-positive='true'] small {
 		color: #7ee787;
+	}
+`;
+
+const RevealedCardStrip = styled.div`
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 0.22rem;
+	margin-top: 0.28rem;
+`;
+
+const RevealedCard = styled.div`
+	padding: 0.2rem;
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.08);
+
+	span,
+	b {
+		display: block;
+		font-size: 0.5rem;
+		line-height: 1.15;
+	}
+
+	span {
+		color: ${colors.textMuted};
 	}
 `;
 

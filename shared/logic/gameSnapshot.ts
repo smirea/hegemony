@@ -52,6 +52,10 @@ export interface SerializedGameSnapshot {
 	board: {
 		votingCubeBag: Record<RoleNameNoState, number>;
 		revealedVotingCubes: RoleNameNoState[];
+		revealedCards: {
+			foreignMarket: string[];
+			event: string[];
+		};
 		policies: Record<PolicyName, PolicyValue>;
 		policyProposals: Partial<Record<PolicyName, { role: RoleName; value: PolicyValue }>>;
 		availableInfluence: number;
@@ -133,6 +137,7 @@ export function serializeGame(game: Game): SerializedGameSnapshot {
 		board: {
 			votingCubeBag: clonePlain(data.board.votingCubeBag),
 			revealedVotingCubes: clonePlain(data.board.revealedVotingCubes),
+			revealedCards: clonePlain(data.board.revealedCards),
 			policies: clonePlain(data.board.policies),
 			policyProposals: clonePlain(data.board.policyProposals),
 			availableInfluence: data.board.availableInfluence,
@@ -176,6 +181,7 @@ export function hydrateGame(game: Game, snapshot: SerializedGameSnapshot) {
 	data.laborMarketForIncomeTax = snapshot.laborMarketForIncomeTax;
 	data.board.votingCubeBag = clonePlain(snapshot.board.votingCubeBag);
 	data.board.revealedVotingCubes = clonePlain(snapshot.board.revealedVotingCubes ?? []);
+	data.board.revealedCards = clonePlain(snapshot.board.revealedCards ?? { foreignMarket: [], event: [] });
 	data.board.policies = clonePlain(snapshot.board.policies);
 	data.board.policyProposals = clonePlain(snapshot.board.policyProposals);
 	data.board.availableInfluence = snapshot.board.availableInfluence;
