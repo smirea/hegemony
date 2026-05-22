@@ -92,6 +92,9 @@ const PlaySurface: React.FC = () => {
 					<span>Current</span>
 					<b>{game.data.currentRoleName ? roleLabels[game.data.currentRoleName] : 'System'}</b>
 				</HeaderMetric>
+				<PrimaryButton type='button' data-testid='solo-run' onClick={controller.autoPlayFullGame}>
+					Solo Run
+				</PrimaryButton>
 				<PlayerCount>
 					{[2, 3, 4].map(count => (
 						<button
@@ -135,7 +138,7 @@ const Scoreboard: React.FC = () => {
 		<ScoreRoot>
 			{game.activeRoleNames.map(role => (
 				<ScoreCard key={role} role={role} data-active={game.data.currentRoleName === role}>
-					<RoleIcon role={role} size={2.25} />
+					<RoleIcon role={role} size={1.8} />
 					<div>
 						<strong>{roleLabels[role]}</strong>
 						<span>{roleScore(game, role)} VP</span>
@@ -264,9 +267,10 @@ const WorkerSlot: React.FC<{ slotType: CompanyWorkerType; worker: CompanyWorker 
 	optional,
 }) => {
 	const type = worker?.type ?? slotType;
+	const emptyLabel = slotType === WorkerTypeEnum.unskilled ? '+' : slotType.slice(0, 1).toUpperCase();
 	return (
 		<WorkerDot type={type} data-filled={!!worker} data-optional={optional} data-committed={!!worker?.committed}>
-			{worker ? (worker.role === RoleEnum.workingClass ? 'W' : 'M') : slotType === WorkerTypeEnum.unskilled ? '*' : ' '}
+			{worker ? (worker.role === RoleEnum.workingClass ? 'W' : 'M') : emptyLabel}
 		</WorkerDot>
 	);
 };
@@ -280,7 +284,7 @@ const PoliciesPanel: React.FC = () => {
 				{Object.entries(game.data.board.policies).map(([policy, value], index) => {
 					const proposal = game.data.board.policyProposals[policy as PolicyName];
 					return (
-						<React.Fragment key={policy}>
+						<PolicyTrack key={policy}>
 							<PolicyNameCell policy={policy as PolicyName}>
 								<span>{index + 1}</span>
 								{policyLabels[policy as PolicyName]}
@@ -291,7 +295,7 @@ const PoliciesPanel: React.FC = () => {
 									{proposal?.value === section ? <RoleIcon role={proposal.role} size={1.05} /> : null}
 								</PolicyCell>
 							))}
-						</React.Fragment>
+						</PolicyTrack>
 					);
 				})}
 			</PolicyGrid>
@@ -406,7 +410,7 @@ const CurrentPlayerPanel: React.FC = () => {
 
 	if (!role) {
 		return (
-			<Panel>
+			<CurrentPanel>
 				<PanelTitle>System Phase</PanelTitle>
 				<PanelSubtitle>{game.data.phase}</PanelSubtitle>
 				{game.data.phase === GamePhaseEnum.production ? (
@@ -414,12 +418,12 @@ const CurrentPlayerPanel: React.FC = () => {
 						Run Production
 					</PrimaryButton>
 				) : null}
-			</Panel>
+			</CurrentPanel>
 		);
 	}
 
 	return (
-		<Panel>
+		<CurrentPanel>
 			<PanelHeader>
 				<div className='row' data-align='center' data-spacing='.5'>
 					<RoleIcon role={role} size={2.4} />
@@ -440,7 +444,7 @@ const CurrentPlayerPanel: React.FC = () => {
 			<CardHand role={role} onPlay={cardId => safe(() => controller.playCard(cardId))} />
 			<ActionControls role={role} safe={safe} />
 			{error ? <ErrorText>{error}</ErrorText> : null}
-		</Panel>
+		</CurrentPanel>
 	);
 };
 
@@ -1159,7 +1163,7 @@ const ElectionsPanel: React.FC = () => {
 	};
 
 	return (
-		<Panel>
+		<ElectionPanel>
 			<PanelTitle>Elections</PanelTitle>
 			<PanelSubtitle>Draws 5 cubes per proposal, then applies influence.</PanelSubtitle>
 			{proposals.map(([policy, proposal]) => (
@@ -1211,7 +1215,7 @@ const ElectionsPanel: React.FC = () => {
 			>
 				Resolve Elections
 			</PrimaryButton>
-		</Panel>
+		</ElectionPanel>
 	);
 };
 
@@ -1258,7 +1262,7 @@ const ManualAdjustmentPanel: React.FC = () => {
 const ActionLogPanel: React.FC = () => {
 	const { actionLog, sessionId, apiError } = useGameController();
 	return (
-		<Panel>
+		<LogPanel>
 			<PanelHeader>
 				<div>
 					<PanelTitle>Action Log</PanelTitle>
@@ -1273,8 +1277,8 @@ const ActionLogPanel: React.FC = () => {
 				{actionLog
 					.toReversed()
 					.slice(0, 18)
-					.map(action => (
-						<LogItem key={`${action.id}:${action.at}`}>
+					.map((action, index) => (
+						<LogItem key={`${action.id}:${action.at}:${index}`}>
 							<span>{action.id}</span>
 							<div>
 								<strong>{action.label}</strong>
@@ -1283,13 +1287,18 @@ const ActionLogPanel: React.FC = () => {
 						</LogItem>
 					))}
 			</LogList>
-		</Panel>
+		</LogPanel>
 	);
 };
 
 const Root = styled.div`
-	min-height: 100vh;
-	padding: 1rem;
+	width: 100vw;
+	height: 100vh;
+	display: grid;
+	grid-template-rows: 2.8rem minmax(0, 1fr);
+	gap: 0.55rem;
+	overflow: hidden;
+	padding: 0.55rem;
 	color: ${colors.text};
 	background:
 		linear-gradient(rgba(${colorsRGBA.bodyBackground}, 0.92), rgba(${colorsRGBA.bodyBackground}, 0.96)),
@@ -1301,8 +1310,8 @@ const Root = styled.div`
 		border-radius: 4px;
 		background: rgba(0, 0, 0, 0.22);
 		color: ${colors.text};
-		padding: 0.42rem 0.45rem;
-		font-size: 0.72rem;
+		padding: 0.34rem 0.38rem;
+		font-size: 0.68rem;
 	}
 
 	button {
@@ -1310,8 +1319,8 @@ const Root = styled.div`
 		border-radius: 4px;
 		background: rgba(255, 255, 255, 0.08);
 		color: ${colors.text};
-		padding: 0.42rem 0.5rem;
-		font-size: 0.72rem;
+		padding: 0.34rem 0.45rem;
+		font-size: 0.68rem;
 		font-weight: 700;
 		cursor: pointer;
 		transition:
@@ -1332,10 +1341,10 @@ const Root = styled.div`
 
 const TopBar = styled.header`
 	display: grid;
-	grid-template-columns: auto 1fr auto auto auto;
+	grid-template-columns: auto minmax(0, 1fr) auto auto auto auto;
 	align-items: center;
-	gap: 1rem;
-	margin-bottom: 1rem;
+	gap: 0.55rem;
+	min-width: 0;
 `;
 
 const BrandBlock = styled.div`
@@ -1345,29 +1354,30 @@ const BrandBlock = styled.div`
 
 const Title = styled.h1`
 	margin: 0;
-	font-size: 1.6rem;
+	font-size: 1.35rem;
 	line-height: 1;
 	letter-spacing: 0;
 `;
 
 const Subtitle = styled.span`
 	color: ${colors.textMuted};
-	font-size: 0.78rem;
+	font-size: 0.68rem;
 `;
 
 const PhaseStrip = styled.div`
 	display: flex;
 	align-items: center;
-	gap: 0.35rem;
+	gap: 0.25rem;
 	min-width: 0;
+	overflow: hidden;
 `;
 
 const PhasePill = styled.span`
 	flex: 0 0 auto;
-	padding: 0.42rem 0.6rem;
+	padding: 0.32rem 0.42rem;
 	border: 1px solid rgba(255, 255, 255, 0.14);
 	border-radius: 4px;
-	font-size: 0.72rem;
+	font-size: 0.62rem;
 	text-transform: uppercase;
 	color: ${colors.textMuted};
 
@@ -1382,16 +1392,16 @@ const HeaderMetric = styled.div`
 	display: flex;
 	flex-direction: column;
 	gap: 0.12rem;
-	min-width: 5rem;
+	min-width: 4.25rem;
 
 	span {
 		color: ${colors.textMuted};
-		font-size: 0.7rem;
+		font-size: 0.58rem;
 		text-transform: uppercase;
 	}
 
 	b {
-		font-size: 0.9rem;
+		font-size: 0.78rem;
 	}
 `;
 
@@ -1403,7 +1413,7 @@ const PlayerCount = styled.div`
 
 	button {
 		border: 0;
-		padding: 0.55rem 0.7rem;
+		padding: 0.38rem 0.5rem;
 		background: transparent;
 		color: ${colors.textMuted};
 		cursor: pointer;
@@ -1417,69 +1427,91 @@ const PlayerCount = styled.div`
 
 const Layout = styled.div`
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) 27rem;
-	gap: 1rem;
-	align-items: start;
+	grid-template-columns: minmax(0, 1fr) 23rem;
+	gap: 0.55rem;
+	min-height: 0;
+	height: 100%;
 `;
 
 const MainColumn = styled.main`
-	display: flex;
-	flex-direction: column;
-	gap: 1rem;
+	display: grid;
+	grid-template-rows: 3.25rem minmax(0, 1fr) 11.6rem;
+	gap: 0.5rem;
 	min-width: 0;
+	min-height: 0;
 `;
 
 const SideColumn = styled.aside`
-	display: flex;
-	flex-direction: column;
-	gap: 1rem;
-	max-height: calc(100vh - 5rem);
-	overflow: auto;
-	padding-right: 0.2rem;
+	display: grid;
+	grid-auto-rows: minmax(0, auto);
+	grid-template-rows: minmax(0, 1fr);
+	align-content: stretch;
+	gap: 0.5rem;
+	min-height: 0;
+	overflow: hidden;
 `;
 
 const Panel = styled.section`
+	min-height: 0;
+	overflow: hidden;
 	background: rgba(${colorsRGBA.board}, 0.9);
 	border: 1px solid rgba(255, 255, 255, 0.12);
 	border-radius: 6px;
-	padding: 0.85rem;
+	padding: 0.55rem;
 	box-shadow: 0 10px 35px rgba(0, 0, 0, 0.16);
+`;
+
+const CurrentPanel = styled(Panel)`
+	display: grid;
+	grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+`;
+
+const ElectionPanel = styled(Panel)`
+	max-height: 9.5rem;
+	overflow: auto;
+`;
+
+const LogPanel = styled(Panel)`
+	display: grid;
+	grid-template-rows: auto minmax(0, 1fr);
+	max-height: 8.5rem;
 `;
 
 const PanelHeader = styled.div`
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 1rem;
-	margin-bottom: 0.75rem;
+	gap: 0.55rem;
+	margin-bottom: 0.45rem;
 `;
 
 const PanelTitle = styled.h2`
 	margin: 0;
-	font-size: 0.95rem;
+	font-size: 0.78rem;
 	line-height: 1.1;
 	letter-spacing: 0;
 `;
 
 const PanelSubtitle = styled.div`
 	color: ${colors.textMuted};
-	font-size: 0.74rem;
-	margin-top: 0.18rem;
+	font-size: 0.62rem;
+	margin-top: 0.12rem;
 `;
 
 const ScoreRoot = styled.div`
 	display: grid;
 	grid-template-columns: repeat(4, minmax(0, 1fr));
-	gap: 0.65rem;
+	gap: 0.45rem;
+	min-height: 0;
 `;
 
 const ScoreCard = styled.div<{ role: RoleName }>`
 	display: grid;
 	grid-template-columns: auto minmax(0, 1fr) auto;
 	align-items: center;
-	gap: 0.65rem;
-	min-height: 4.2rem;
-	padding: 0.7rem;
+	gap: 0.45rem;
+	min-height: 0;
+	padding: 0.45rem;
 	border-radius: 6px;
 	background: rgba(0, 0, 0, 0.22);
 	box-shadow: inset 0 0 0 2px ${p => colors.role[p.role]};
@@ -1488,7 +1520,6 @@ const ScoreCard = styled.div<{ role: RoleName }>`
 		background 180ms ease;
 
 	&[data-active='true'] {
-		transform: translateY(-2px);
 		background: rgba(255, 255, 255, 0.1);
 	}
 
@@ -1501,6 +1532,7 @@ const ScoreCard = styled.div<{ role: RoleName }>`
 
 	strong {
 		line-height: 1.08;
+		font-size: 0.78rem;
 	}
 
 	span {
@@ -1509,7 +1541,7 @@ const ScoreCard = styled.div<{ role: RoleName }>`
 
 	span {
 		color: ${colors.textMuted};
-		font-size: 0.8rem;
+		font-size: 0.68rem;
 	}
 `;
 
@@ -1521,29 +1553,34 @@ const ResourceInline = styled.div`
 `;
 
 const BoardRoot = styled.section`
+	min-height: 0;
+	display: grid;
+	grid-template-rows: auto repeat(3, minmax(0, 1fr));
+	gap: 0.35rem;
+	overflow: hidden;
 	background: rgba(${colorsRGBA.board}, 0.82);
 	border: 1px solid rgba(255, 255, 255, 0.12);
 	border-radius: 6px;
-	padding: 1rem;
+	padding: 0.5rem;
 `;
 
 const BoardHeader = styled.div`
 	display: flex;
 	align-items: start;
 	justify-content: space-between;
-	gap: 1rem;
-	margin-bottom: 0.9rem;
+	gap: 0.65rem;
+	min-width: 0;
 `;
 
 const Legend = styled.div`
 	display: flex;
-	gap: 0.35rem;
+	gap: 0.25rem;
 	flex-wrap: wrap;
 
 	span {
-		padding: 0.3rem 0.45rem;
+		padding: 0.22rem 0.34rem;
 		border-radius: 4px;
-		font-size: 0.7rem;
+		font-size: 0.58rem;
 		background: rgba(255, 255, 255, 0.08);
 	}
 
@@ -1559,26 +1596,30 @@ const Legend = styled.div`
 `;
 
 const Sector = styled.div<{ role: CompanyOwnerRole }>`
-	padding: 0.75rem;
+	min-height: 0;
+	display: grid;
+	grid-template-rows: auto minmax(0, 1fr);
+	gap: 0.25rem;
+	padding: 0.35rem;
 	border: 1px solid rgba(255, 255, 255, 0.1);
-	border-left: 4px solid ${p => colors.role[p.role]};
+	border-left: 3px solid ${p => colors.role[p.role]};
 	border-radius: 5px;
 	background: rgba(0, 0, 0, 0.12);
-
-	& + & {
-		margin-top: 0.75rem;
-	}
 `;
 
 const SectorHeader = styled.div`
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	margin-bottom: 0.65rem;
+	min-width: 0;
+
+	strong {
+		font-size: 0.72rem;
+	}
 
 	span {
 		color: ${colors.textMuted};
-		font-size: 0.78rem;
+		font-size: 0.62rem;
 	}
 `;
 
@@ -1588,11 +1629,13 @@ const CompanyGrid = styled.div<{ role: CompanyOwnerRole }>`
 		${p => (p.role === RoleEnum.capitalist ? 6 : p.role === RoleEnum.middleClass ? 4 : 3)},
 		minmax(0, 1fr)
 	);
-	gap: 0.55rem;
+	grid-template-rows: repeat(${p => (p.role === RoleEnum.state ? 3 : 2)}, minmax(0, 1fr));
+	gap: 0.3rem;
+	min-height: 0;
 `;
 
 const CompanyTileRoot = styled.article<{ industry: Industry }>`
-	min-height: 9.2rem;
+	min-height: 0;
 	display: flex;
 	flex-direction: column;
 	border-radius: 5px;
@@ -1605,7 +1648,7 @@ const CompanyTileRoot = styled.article<{ industry: Industry }>`
 		box-shadow 160ms ease;
 
 	&:hover {
-		transform: translateY(-2px);
+		transform: translateY(-1px);
 		filter: brightness(1.06);
 	}
 
@@ -1639,21 +1682,23 @@ const CompanyTop = styled.div`
 	align-items: start;
 	justify-content: space-between;
 	gap: 0.45rem;
-	min-height: 2.4rem;
-	padding: 0.45rem 0.5rem;
+	min-height: 1.35rem;
+	padding: 0.22rem 0.3rem;
 	background: rgba(0, 0, 0, 0.42);
 
 	strong {
-		font-size: 0.72rem;
+		font-size: 0.55rem;
 		line-height: 1.12;
 		letter-spacing: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 
 	span {
 		display: flex;
 		align-items: center;
 		gap: 0.16rem;
-		font-size: 0.72rem;
+		font-size: 0.56rem;
 		flex: 0 0 auto;
 	}
 `;
@@ -1663,19 +1708,20 @@ const CompanyMiddle = styled.div`
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 0.4rem;
-	padding: 0.55rem;
+	gap: 0.22rem;
+	padding: 0.28rem;
+	min-height: 0;
 `;
 
 const ProductionBadge = styled.div<{ industry: Industry }>`
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	gap: 0.28rem;
-	min-width: 2.55rem;
-	height: 2.2rem;
+	gap: 0.16rem;
+	min-width: 1.75rem;
+	height: 1.45rem;
 	border-radius: 4px;
-	font-size: 1.15rem;
+	font-size: 0.82rem;
 	font-weight: 800;
 	background: rgba(0, 0, 0, 0.34);
 `;
@@ -1684,14 +1730,14 @@ const WorkerSlots = styled.div`
 	display: flex;
 	align-items: center;
 	justify-content: flex-end;
-	gap: 0.22rem;
+	gap: 0.14rem;
 	flex-wrap: wrap;
 	min-width: 0;
 `;
 
 const WorkerDot = styled.span<{ type: CompanyWorkerType }>`
-	width: 1.48rem;
-	height: 1.48rem;
+	width: 1.05rem;
+	height: 1.05rem;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -1699,7 +1745,7 @@ const WorkerDot = styled.span<{ type: CompanyWorkerType }>`
 	border: 1px dashed rgba(255, 255, 255, 0.62);
 	background: rgba(0, 0, 0, 0.2);
 	color: ${colors.text};
-	font-size: 0.62rem;
+	font-size: 0.5rem;
 	font-weight: 800;
 	transition: transform 160ms ease;
 
@@ -1721,18 +1767,18 @@ const WorkerDot = styled.span<{ type: CompanyWorkerType }>`
 
 const AutoWorker = styled.span`
 	border-radius: 999px;
-	padding: 0.36rem 0.48rem;
+	padding: 0.22rem 0.34rem;
 	background: rgba(255, 255, 255, 0.18);
-	font-size: 0.72rem;
+	font-size: 0.58rem;
 	font-weight: 800;
 `;
 
 const CompanyBottom = styled.div`
 	display: flex;
 	align-items: center;
-	gap: 0.35rem;
-	min-height: 1.8rem;
-	padding: 0.35rem 0.45rem;
+	gap: 0.2rem;
+	min-height: 1.1rem;
+	padding: 0.18rem 0.26rem;
 	background: rgba(0, 0, 0, 0.26);
 `;
 
@@ -1744,9 +1790,9 @@ const WageStrip = styled.div`
 
 	span {
 		text-align: center;
-		font-size: 0.64rem;
+		font-size: 0.48rem;
 		border-radius: 3px;
-		padding: 0.18rem 0.12rem;
+		padding: 0.08rem 0.06rem;
 		background: rgba(255, 255, 255, 0.1);
 		color: ${colors.textMuted};
 	}
@@ -1764,9 +1810,9 @@ const WageStrip = styled.div`
 
 const SmallFlag = styled.span`
 	flex: 0 0 auto;
-	padding: 0.18rem 0.3rem;
+	padding: 0.1rem 0.18rem;
 	border-radius: 3px;
-	font-size: 0.58rem;
+	font-size: 0.46rem;
 	font-weight: 800;
 	background: rgba(255, 255, 255, 0.16);
 
@@ -1776,7 +1822,7 @@ const SmallFlag = styled.span`
 `;
 
 const EmptyCompanySlot = styled.div<{ role: CompanyOwnerRole }>`
-	min-height: 9.2rem;
+	min-height: 0;
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -1790,28 +1836,40 @@ const EmptyCompanySlot = styled.div<{ role: CompanyOwnerRole }>`
 const BottomGrid = styled.div`
 	display: grid;
 	grid-template-columns: 1.05fr 1fr 1.2fr;
-	gap: 1rem;
-	align-items: start;
+	gap: 0.5rem;
+	align-items: stretch;
+	min-height: 0;
 `;
 
 const PolicyGrid = styled.div`
 	display: grid;
-	grid-template-columns: minmax(7rem, 1fr) repeat(3, 2.6rem);
-	gap: 0.25rem;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 0.16rem;
+	margin-top: 0.32rem;
+`;
+
+const PolicyTrack = styled.div`
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) repeat(3, 1.25rem);
+	gap: 0.12rem;
 `;
 
 const PolicyNameCell = styled.div<{ policy: PolicyName }>`
 	display: flex;
 	align-items: center;
-	gap: 0.42rem;
-	padding: 0.34rem 0.45rem;
+	gap: 0.18rem;
+	padding: 0.13rem 0.18rem;
 	border-radius: 4px;
 	background: rgba(255, 255, 255, 0.08);
-	font-size: 0.78rem;
+	font-size: 0.5rem;
+	line-height: 1;
+	overflow: hidden;
+	text-overflow: ellipsis;
 
 	span {
-		width: 1.35rem;
-		height: 1.35rem;
+		width: 0.9rem;
+		height: 0.9rem;
+		flex: 0 0 auto;
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
@@ -1822,7 +1880,7 @@ const PolicyNameCell = styled.div<{ policy: PolicyName }>`
 `;
 
 const PolicyCell = styled.div`
-	min-height: 1.95rem;
+	min-height: 1.08rem;
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -1831,6 +1889,7 @@ const PolicyCell = styled.div`
 	background: rgba(255, 255, 255, 0.06);
 	color: ${colors.textMuted};
 	font-weight: 700;
+	font-size: 0.58rem;
 
 	&[data-active='true'] {
 		background: rgba(255, 255, 255, 0.22);
@@ -1839,7 +1898,7 @@ const PolicyCell = styled.div`
 `;
 
 const CardThumb = styled.img`
-	width: 3.3rem;
+	width: 1.85rem;
 	aspect-ratio: 0.7;
 	object-fit: cover;
 	border-radius: 4px;
@@ -1848,25 +1907,26 @@ const CardThumb = styled.img`
 const ExportRows = styled.div`
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 0.35rem;
+	gap: 0.22rem;
+	margin-top: 0.28rem;
 `;
 
 const ExportRow = styled.div`
 	display: grid;
-	grid-template-columns: auto 1fr auto;
+	grid-template-columns: auto 1fr auto auto;
 	align-items: center;
-	gap: 0.35rem;
-	padding: 0.35rem;
+	gap: 0.18rem;
+	padding: 0.18rem;
 	border-radius: 4px;
 	background: rgba(255, 255, 255, 0.06);
 
 	span,
 	small {
-		font-size: 0.7rem;
+		font-size: 0.5rem;
+		white-space: nowrap;
 	}
 
 	small {
-		grid-column: 2 / span 2;
 		color: ${colors.textMuted};
 	}
 
@@ -1876,14 +1936,18 @@ const ExportRow = styled.div`
 `;
 
 const MarketSection = styled.div`
+	display: grid;
+	grid-template-columns: 5.2rem minmax(0, 1fr);
+	gap: 0.25rem;
+	align-items: start;
+
 	& + & {
-		margin-top: 0.7rem;
+		margin-top: 0.28rem;
 	}
 
 	> strong {
 		display: block;
-		margin-bottom: 0.35rem;
-		font-size: 0.78rem;
+		font-size: 0.56rem;
 		color: ${colors.textMuted};
 	}
 `;
@@ -1891,22 +1955,24 @@ const MarketSection = styled.div`
 const MarketCards = styled.div`
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 0.35rem;
+	gap: 0.25rem;
 `;
 
 const MiniCompanyRoot = styled.div<{ industry: Industry }>`
-	min-height: 3.1rem;
+	min-height: 1.45rem;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 0.35rem;
-	padding: 0.35rem;
+	gap: 0.25rem;
+	padding: 0.18rem;
 	border-radius: 4px;
 	background: ${p => colors.industry[p.industry]};
 
 	strong {
-		font-size: 0.68rem;
+		font-size: 0.5rem;
 		line-height: 1.1;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 
 	span {
@@ -1920,11 +1986,11 @@ const MiniCompanyRoot = styled.div<{ industry: Industry }>`
 const DealCards = styled.div`
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 0.35rem;
+	gap: 0.25rem;
 `;
 
 const DealCard = styled.div`
-	padding: 0.42rem;
+	padding: 0.18rem;
 	border-radius: 4px;
 	background: rgba(255, 255, 255, 0.07);
 
@@ -1935,12 +2001,12 @@ const DealCard = styled.div`
 	}
 
 	b {
-		font-size: 0.7rem;
+		font-size: 0.5rem;
 	}
 
 	span,
 	small {
-		font-size: 0.68rem;
+		font-size: 0.48rem;
 		color: ${colors.textMuted};
 	}
 `;
@@ -1948,13 +2014,13 @@ const DealCard = styled.div`
 const ResourceGrid = styled.div`
 	display: grid;
 	grid-template-columns: repeat(4, minmax(0, 1fr));
-	gap: 0.35rem;
-	margin-bottom: 0.75rem;
+	gap: 0.25rem;
+	margin-bottom: 0.45rem;
 `;
 
 const ResourceMetric = styled.div`
 	min-width: 0;
-	padding: 0.4rem;
+	padding: 0.28rem;
 	border-radius: 4px;
 	background: rgba(255, 255, 255, 0.06);
 
@@ -1967,29 +2033,31 @@ const ResourceMetric = styled.div`
 	}
 
 	span {
-		font-size: 0.64rem;
+		font-size: 0.52rem;
 		color: ${colors.textMuted};
 	}
 
 	b {
-		font-size: 0.9rem;
+		font-size: 0.76rem;
 	}
 `;
 
 const HandStrip = styled.div`
-	display: grid;
-	grid-template-columns: repeat(4, minmax(0, 1fr));
-	gap: 0.35rem;
-	margin-bottom: 0.75rem;
+	display: flex;
+	gap: 0.3rem;
+	margin-bottom: 0.45rem;
+	overflow-x: auto;
+	padding-bottom: 0.12rem;
 `;
 
 const ActionCardButton = styled.button`
+	flex: 0 0 4.6rem;
 	display: flex;
 	flex-direction: column;
 	align-items: stretch;
-	gap: 0.25rem;
-	min-height: 7rem;
-	padding: 0.35rem;
+	gap: 0.18rem;
+	min-height: 4.4rem;
+	padding: 0.25rem;
 	border: 1px solid rgba(255, 255, 255, 0.14);
 	border-radius: 5px;
 	background: rgba(255, 255, 255, 0.06);
@@ -2001,43 +2069,46 @@ const ActionCardButton = styled.button`
 		border-color 150ms ease;
 
 	&:hover {
-		transform: translateY(-2px);
+		transform: translateY(-1px);
 		border-color: rgba(255, 255, 255, 0.35);
 	}
 
 	img {
 		width: 100%;
-		aspect-ratio: 0.72;
+		height: 2.15rem;
 		object-fit: cover;
 		border-radius: 3px;
 	}
 
 	strong {
-		font-size: 0.62rem;
+		font-size: 0.52rem;
 		line-height: 1.05;
 	}
 
 	span {
 		color: ${colors.textMuted};
-		font-size: 0.58rem;
+		font-size: 0.48rem;
 	}
 `;
 
 const ActionSections = styled.div`
 	display: flex;
 	flex-direction: column;
-	gap: 0.55rem;
+	gap: 0.4rem;
+	min-height: 0;
+	overflow: auto;
+	padding-right: 0.15rem;
 `;
 
 const ActionSection = styled.div`
-	padding: 0.55rem;
+	padding: 0.38rem;
 	border-radius: 5px;
 	background: rgba(255, 255, 255, 0.045);
 `;
 
 const SectionTitle = styled.h3`
-	margin: 0 0 0.45rem;
-	font-size: 0.74rem;
+	margin: 0 0 0.3rem;
+	font-size: 0.62rem;
 	color: ${colors.textMuted};
 	text-transform: uppercase;
 	letter-spacing: 0;
@@ -2046,7 +2117,7 @@ const SectionTitle = styled.h3`
 const ButtonRow = styled.div`
 	display: flex;
 	flex-wrap: wrap;
-	gap: 0.35rem;
+	gap: 0.25rem;
 
 	button {
 		flex: 1 1 auto;
@@ -2056,10 +2127,10 @@ const ButtonRow = styled.div`
 const FormRow = styled.div`
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) minmax(0, 0.75fr) auto auto;
-	gap: 0.35rem;
+	gap: 0.25rem;
 
 	& + & {
-		margin-top: 0.35rem;
+		margin-top: 0.25rem;
 	}
 
 	input,
@@ -2072,7 +2143,7 @@ const FormRow = styled.div`
 const PrimaryButton = styled.button`
 	border: 0;
 	border-radius: 4px;
-	padding: 0.55rem 0.65rem;
+	padding: 0.38rem 0.55rem;
 	background: rgba(255, 255, 255, 0.18);
 	color: ${colors.text};
 	font-weight: 800;
@@ -2087,16 +2158,16 @@ const PrimaryButton = styled.button`
 const WorkerPicker = styled.div`
 	display: flex;
 	flex-wrap: wrap;
-	gap: 0.28rem;
-	margin-top: 0.45rem;
+	gap: 0.22rem;
+	margin-top: 0.3rem;
 
 	button {
 		border: 1px solid rgba(255, 255, 255, 0.12);
 		border-radius: 999px;
-		padding: 0.25rem 0.44rem;
+		padding: 0.18rem 0.34rem;
 		background: transparent;
 		color: ${colors.textMuted};
-		font-size: 0.66rem;
+		font-size: 0.56rem;
 		cursor: pointer;
 	}
 
@@ -2109,19 +2180,19 @@ const WorkerPicker = styled.div`
 const UnionGrid = styled.div`
 	display: grid;
 	grid-template-columns: repeat(5, minmax(0, 1fr));
-	gap: 0.28rem;
-	margin-top: 0.45rem;
+	gap: 0.22rem;
+	margin-top: 0.3rem;
 `;
 
 const UnionCell = styled.div`
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	gap: 0.2rem;
-	padding: 0.28rem;
+	gap: 0.16rem;
+	padding: 0.18rem;
 	border-radius: 4px;
 	background: rgba(255, 255, 255, 0.06);
-	font-size: 0.66rem;
+	font-size: 0.56rem;
 
 	&[data-ready='true'] {
 		background: rgba(126, 231, 135, 0.18);
@@ -2135,20 +2206,20 @@ const UnionCell = styled.div`
 const TransactionPicker = styled.div`
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 0.28rem;
-	margin-bottom: 0.4rem;
+	gap: 0.22rem;
+	margin-bottom: 0.28rem;
 
 	button {
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		gap: 0.2rem;
+		gap: 0.16rem;
 		border: 1px solid rgba(255, 255, 255, 0.12);
 		border-radius: 4px;
 		background: transparent;
 		color: ${colors.textMuted};
-		padding: 0.3rem;
-		font-size: 0.68rem;
+		padding: 0.2rem;
+		font-size: 0.56rem;
 	}
 
 	button[data-selected='true'] {
@@ -2158,32 +2229,32 @@ const TransactionPicker = styled.div`
 `;
 
 const ElectionCard = styled.div`
-	padding: 0.5rem;
+	padding: 0.35rem;
 	border-radius: 5px;
 	background: rgba(255, 255, 255, 0.055);
 
 	& + & {
-		margin-top: 0.45rem;
+		margin-top: 0.3rem;
 	}
 
 	> strong {
 		display: block;
-		margin-bottom: 0.35rem;
+		margin-bottom: 0.24rem;
 	}
 `;
 
 const ElectionVote = styled.div`
 	display: grid;
 	grid-template-columns: 1fr 4rem;
-	gap: 0.35rem;
+	gap: 0.25rem;
 	align-items: center;
-	margin-top: 0.25rem;
+	margin-top: 0.18rem;
 
 	label {
 		display: flex;
 		align-items: center;
-		gap: 0.35rem;
-		font-size: 0.75rem;
+		gap: 0.25rem;
+		font-size: 0.62rem;
 	}
 `;
 
@@ -2201,17 +2272,17 @@ const LogCount = styled.div`
 const LogList = styled.div`
 	display: flex;
 	flex-direction: column;
-	gap: 0.35rem;
-	max-height: 19rem;
+	gap: 0.25rem;
+	min-height: 0;
 	overflow: auto;
 `;
 
 const LogItem = styled.div`
 	display: grid;
-	grid-template-columns: 1.7rem minmax(0, 1fr);
-	gap: 0.45rem;
+	grid-template-columns: 1.45rem minmax(0, 1fr);
+	gap: 0.35rem;
 	align-items: start;
-	padding: 0.42rem;
+	padding: 0.28rem;
 	border-radius: 4px;
 	background: rgba(255, 255, 255, 0.05);
 	animation: logIn 180ms ease;
@@ -2220,10 +2291,10 @@ const LogItem = styled.div`
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		height: 1.45rem;
+		height: 1.2rem;
 		border-radius: 999px;
 		background: rgba(255, 255, 255, 0.1);
-		font-size: 0.68rem;
+		font-size: 0.56rem;
 	}
 
 	strong,
@@ -2251,10 +2322,10 @@ const LogItem = styled.div`
 `;
 
 const ErrorText = styled.div`
-	margin-top: 0.55rem;
-	padding: 0.5rem;
+	margin-top: 0.35rem;
+	padding: 0.35rem;
 	border-radius: 4px;
 	background: rgba(237, 28, 37, 0.18);
 	color: #ffb4b4;
-	font-size: 0.76rem;
+	font-size: 0.66rem;
 `;

@@ -33,6 +33,7 @@ interface GameController {
 	playCard: (cardId: ActionCard['id']) => void;
 	manualAdjust: (adjustment: ManualAdjustment) => void;
 	finishCurrentRole: () => void;
+	autoPlayFullGame: () => void;
 	runProduction: () => void;
 	resolveElections: (input: PlayerInput['game:electionsCarryOut']) => void;
 	runScoring: () => void;
@@ -84,16 +85,20 @@ function useGameControllerValue(): GameController {
 	const [apiError, setApiError] = useState<string | null>(null);
 	const optimisticLogId = React.useRef(0);
 	const pendingLogs = React.useRef<LoggedAction[]>([]);
+	const logQueue = React.useRef(Promise.resolve());
 
 	useEffect(() => subscribe(game.data, () => setVersion(v => v + 1)), [game]);
 
 	const sendLog = React.useCallback((targetSessionId: string, optimistic: LoggedAction) => {
-		logSessionAction(targetSessionId, {
+		const action = {
 			role: optimistic.role,
 			type: optimistic.type,
 			label: optimistic.label,
 			payload: optimistic.payload,
-		})
+		};
+		logQueue.current = logQueue.current
+			.catch(() => undefined)
+			.then(() => logSessionAction(targetSessionId, action))
 			.then(saved => {
 				setActionLog(log => log.map(entry => (entry.id === optimistic.id ? saved : entry)));
 				setApiError(null);
@@ -135,16 +140,9 @@ function useGameControllerValue(): GameController {
 				pendingLogs.current.push(optimistic);
 				return;
 			}
-			logSessionAction(sessionId, action)
-				.then(saved => {
-					setActionLog(log => log.map(entry => (entry.id === optimistic.id ? saved : entry)));
-					setApiError(null);
-				})
-				.catch(error => {
-					setApiError(error instanceof Error ? error.message : String(error));
-				});
+			sendLog(sessionId, optimistic);
 		},
-		[sessionId],
+		[sendLog, sessionId],
 	);
 
 	const resetGame = React.useCallback((nextPlayerCount: number) => {
@@ -153,6 +151,7 @@ function useGameControllerValue(): GameController {
 		setActionLog([]);
 		optimisticLogId.current = 0;
 		pendingLogs.current = [];
+		logQueue.current = Promise.resolve();
 		setApiError(null);
 	}, []);
 
@@ -301,6 +300,126 @@ function useGameControllerValue(): GameController {
 		[appendLog, game, runScoring],
 	);
 
+	const autoPlayFullGame = React.useCallback(() => {
+		try {
+			let steps = 0;
+
+			const autoScoring = () => {
+				game.data.phase = GamePhaseEnum.scoring;
+				game.scoreRound();
+				appendLog({ type: 'game:scoringStart', label: `Auto scoring round ${game.data.round}` });
+				game.cleanupRound();
+				if (game.data.round >= 5) {
+					game.finalizeGame();
+					appendLog({ type: 'game:end', label: 'Solo run complete' });
+					return;
+				}
+
+				game.setupRound();
+				game.data.turn = 1;
+				game.data.phase = GamePhaseEnum.action;
+				game.data.currentRoleName = game.activeRoleNames[0] ?? null;
+				for (const role of Object.values(game.data.roles)) role.data.usedActions = [];
+				appendLog({ type: 'game:roundStart', label: `Round ${game.data.round} start` });
+			};
+
+			const autoElections = () => {
+				const proposals = Object.entries(game.data.board.policyProposals).filter(([, proposal]) => proposal);
+				if (!proposals.length) {
+					autoScoring();
+					return;
+				}
+
+				game.refillVotingBag();
+				const input = Object.fromEntries(
+					proposals.map(([policy, proposal]) => [
+						policy,
+						{
+							preferences: Object.fromEntries(game.activeRoleNames.map(role => [role, proposal!.role === role])),
+							influence: {},
+						},
+					]),
+				) as PlayerInput['game:electionsCarryOut'];
+				game.resolveElections(input);
+				appendLog({ type: 'game:electionsCarryOut', label: 'Auto resolve elections', payload: input });
+				autoScoring();
+			};
+
+			const autoProduction = () => {
+				game.data.phase = GamePhaseEnum.production;
+				game.data.currentRoleName = null;
+				game.produceGoodsAndServices();
+				appendLog({ type: 'game:productionProduceGoods', label: 'Auto production: goods and wages' });
+				game.coverNeeds();
+				appendLog({ type: 'game:productionCoverNeeds', label: 'Auto production: needs' });
+				game.checkImf();
+				game.payTaxes();
+				appendLog({ type: 'game:productionPayTaxes', label: 'Auto production: taxes and IMF' });
+				game.data.phase = GamePhaseEnum.elections;
+				autoElections();
+			};
+
+			const autoFinishRole = (roleName: RoleName) => {
+				appendLog({ type: `${roleName}:finish`, role: roleName, label: 'Auto finish role' });
+				const activeRoles = game.activeRoleNames;
+				const index = activeRoles.indexOf(roleName);
+				if (index < activeRoles.length - 1) {
+					game.data.currentRoleName = activeRoles[index + 1];
+					return;
+				}
+
+				if (game.data.turn >= 5) {
+					autoProduction();
+					return;
+				}
+
+				for (const role of Object.values(game.data.roles)) role.data.usedActions = [];
+				game.data.phase = GamePhaseEnum.action;
+				game.data.currentRoleName = activeRoles[0] ?? null;
+				game.data.turn += 1;
+			};
+
+			while (game.data.phase !== GamePhaseEnum.finished && steps++ < 600) {
+				if (game.data.phase === GamePhaseEnum.production) {
+					autoProduction();
+					continue;
+				}
+				if (game.data.phase === GamePhaseEnum.elections || game.data.phase === GamePhaseEnum.scoring) {
+					autoElections();
+					continue;
+				}
+				if (game.data.phase !== GamePhaseEnum.action) break;
+
+				const roleName = game.data.currentRoleName ?? game.activeRoleNames[0];
+				if (!roleName) break;
+				game.data.currentRoleName = roleName;
+				const role = game.data.roles[roleName];
+
+				if (!role.data.usedActions.includes('basic')) {
+					game.runActionNow(`${roleName}:pass` as ActionEventName);
+					const discardedCard = discardActionCard(game, roleName);
+					role.data.usedActions.push('basic');
+					appendLog({ type: `${roleName}:pass`, role: roleName, label: 'Auto pass main', payload: { discardedCard } });
+				}
+				if (!role.data.usedActions.includes('free')) {
+					game.runActionNow(`${roleName}:skip` as ActionEventName);
+					role.data.usedActions.push('free');
+					appendLog({ type: `${roleName}:skip`, role: roleName, label: 'Auto skip free' });
+				}
+				autoFinishRole(roleName);
+			}
+
+			if (steps >= 600 && game.data.phase !== GamePhaseEnum.finished) {
+				throw new Error('Solo run hit the safety limit before finishing');
+			}
+			setApiError(null);
+			setVersion(v => v + 1);
+		} catch (error) {
+			setApiError(error instanceof Error ? error.message : String(error));
+			setVersion(v => v + 1);
+		}
+	}, [appendLog, game]);
+
 	return useMemo(
 		() => ({
 			game,
@@ -314,6 +433,7 @@ function useGameControllerValue(): GameController {
 			playCard,
 			manualAdjust,
 			finishCurrentRole,
+			autoPlayFullGame,
 			runProduction,
 			resolveElections,
 			runScoring,
@@ -321,6 +441,7 @@ function useGameControllerValue(): GameController {
 		[
 			actionLog,
 			apiError,
+			autoPlayFullGame,
 			finishCurrentRole,
 			game,
 			manualAdjust,
