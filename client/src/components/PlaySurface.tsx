@@ -941,6 +941,12 @@ type PendingImmediateVoteEffect = {
 	proposals: Array<{ policy: PolicyName; label: string; value: PolicyValue; proposer: RoleName }>;
 };
 
+type PendingCostEffect = {
+	type: 'cost';
+	cost: number;
+	label: string;
+};
+
 type PendingStorageResourceEffect = {
 	type: 'storage-resource';
 	resources: readonly TradeableResource[];
@@ -985,7 +991,9 @@ const CardEffectStatus: React.FC<{ role: RoleName; canResolve: boolean }> = ({ r
 	if (!source) return null;
 	const { action, effects, playId, groupId, resolvedIndexes, pendingIndexes } = source;
 	const pending = pendingIndexes.map(index => effects[index]);
-	const resolvableIndex = pendingIndexes.find(index => effectCanResolve(effects[index], game, role));
+	const resolvableIndex = pendingIndexes.find(index =>
+		effectCanResolve(effects[index], game, role, actionLog, groupId),
+	);
 	return (
 		<CardEffectResult data-pending={pending.length > 0}>
 			<div>
@@ -1037,6 +1045,7 @@ const CardEffectDecision: React.FC<{
 	const cardSource = pendingCardEffect(effect, game, role);
 	const eventSource = pendingEventEffect(effect, game);
 	const immediateVoteSource = pendingImmediateVoteEffect(effect, game);
+	const costSource = pendingCostMoneyEffect(effect, game, controller.actionLog, sourceGroupId);
 	const targetRoleSource = pendingTargetRoleEffect(effect, game);
 	const resourceSource = pendingResourceEffect(effect);
 	const storageResourceSource = pendingStorageResourceEffect(effect);
@@ -1220,6 +1229,7 @@ const CardEffectDecision: React.FC<{
 		!cardSource &&
 		!eventSource &&
 		!immediateVoteSource &&
+		!costSource &&
 		!targetRoleSource &&
 		!resourceSource &&
 		!storageResourceSource &&
@@ -1528,6 +1538,42 @@ const CardEffectDecision: React.FC<{
 						))}
 					</ElectionCard>
 				) : null}
+				{error ? <small>{error}</small> : null}
+			</CardDecisionRoot>
+		);
+	}
+
+	if (costSource) {
+		return (
+			<CardDecisionRoot data-testid='card-effect-decision'>
+				<strong>Apply company cost</strong>
+				<CardDecisionRow>
+					<span>
+						{costSource.label} {costSource.cost}
+					</span>
+					<button
+						type='button'
+						data-testid='card-effect-decision:apply'
+						onClick={() => {
+							try {
+								controller.resolveCardEffect(
+									playId,
+									effectIndex,
+									{
+										type: 'cost',
+										cost: costSource.cost,
+									},
+									sourceGroupId,
+								);
+								setError(null);
+							} catch (e) {
+								setError(e instanceof Error ? e.message : String(e));
+							}
+						}}
+					>
+						Apply
+					</button>
+				</CardDecisionRow>
 				{error ? <small>{error}</small> : null}
 			</CardDecisionRoot>
 		);
@@ -2058,6 +2104,8 @@ function effectCanResolve(
 	effect: CardEffectResultPayload,
 	game: ReturnType<typeof useGameController>['game'],
 	role: RoleName,
+	actionLog: LoggedAction[],
+	sourceGroupId: string,
 ) {
 	return (
 		!!pendingPolicyEffect(effect) ||
@@ -2065,6 +2113,7 @@ function effectCanResolve(
 		!!pendingCardEffect(effect, game, role) ||
 		!!pendingEventEffect(effect, game) ||
 		!!pendingImmediateVoteEffect(effect, game) ||
+		!!pendingCostMoneyEffect(effect, game, actionLog, sourceGroupId) ||
 		!!pendingTargetRoleEffect(effect, game) ||
 		!!pendingResourceEffect(effect) ||
 		!!pendingStorageResourceEffect(effect) ||
@@ -2203,6 +2252,44 @@ function pendingImmediateVoteEffect(
 function isExportReplacementOption(option: string) {
 	const normalized = option.toLowerCase();
 	return normalized.includes('replace') && normalized.includes('export card');
+}
+
+function pendingCostMoneyEffect(
+	effect: CardEffectResultPayload,
+	game: ReturnType<typeof useGameController>['game'],
+	actionLog: LoggedAction[],
+	sourceGroupId: string,
+): PendingCostEffect | null {
+	if (!effectNeedsInput(effect) || !effect.effect || typeof effect.effect !== 'object') return null;
+	const source = effect.effect as Record<string, unknown>;
+	if (source.type !== 'money' || !String(effect.note ?? '').includes('company cost')) return null;
+	const companyId = resolvedBuildCompanyId(actionLog, sourceGroupId);
+	if (!companyId) return null;
+	const def = game.getCompanyDefinition(companyId);
+	return { type: 'cost', cost: def.cost, label: def.name };
+}
+
+function resolvedBuildCompanyId(actionLog: LoggedAction[], sourceGroupId: string) {
+	for (const action of actionLog.toReversed()) {
+		if (!action.type.endsWith(':resolveCardEffect')) continue;
+		const payload = action.payload as { sourceGroupId?: unknown; effects?: unknown[] } | undefined;
+		if (payload?.sourceGroupId !== sourceGroupId) continue;
+		for (const effect of cardEffectResults(payload)) {
+			const source = effect.effect;
+			if (
+				effect.applied &&
+				effect.type === 'company' &&
+				effect.action === 'build' &&
+				source &&
+				typeof source === 'object' &&
+				(source as Record<string, unknown>).action === 'build' &&
+				effect.targets?.[0]
+			) {
+				return effect.targets[0];
+			}
+		}
+	}
+	return null;
 }
 
 function pendingTargetRoleEffect(

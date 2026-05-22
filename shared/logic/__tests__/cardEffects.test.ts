@@ -699,6 +699,45 @@ test('resolves company build choices from market', () => {
 	expect(game.data.roles.middleClass.data.companies.at(-1)?.id).toBe(companyId);
 });
 
+test('defers company build cost payments until the company is chosen', () => {
+	const game = setupGame();
+	const companyId = game.data.roles.middleClass.data.companyMarket[0];
+	const cost = game.getCompanyDefinition(companyId).cost;
+	const stateMoney = game.data.roles.state.data.resources.money.value;
+
+	const effects = applyCardEffects(
+		game,
+		RoleEnum.middleClass,
+		testCard([
+			{ type: 'company', action: 'build', target: 'self' },
+			{
+				type: 'money',
+				action: 'pay',
+				amount: { type: 'fraction', numerator: 1, denominator: 1, of: 'cost' },
+				source: 'state',
+				target: 'supply',
+			},
+		]),
+	);
+
+	expect(effects[0]).toMatchObject({ applied: false, note: 'company choice needs table input' });
+	expect(effects[1]).toMatchObject({ applied: false, note: 'company cost needs table input' });
+	expect(game.data.roles.state.data.resources.money.value).toBe(stateMoney);
+
+	const [built] = resolvePendingCardEffect(game, RoleEnum.middleClass, effects[0].effect, {
+		type: 'company',
+		companyId,
+	});
+	const [paid] = resolvePendingCardEffect(game, RoleEnum.middleClass, effects[1].effect, {
+		type: 'cost',
+		cost,
+	});
+
+	expect(built).toMatchObject({ applied: true, targets: [companyId] });
+	expect(paid).toMatchObject({ applied: true, targets: [RoleEnum.state], amount: cost });
+	expect(game.data.roles.state.data.resources.money.value).toBe(stateMoney - cost);
+});
+
 test('resolves company sell choices', () => {
 	const game = setupGame();
 	const company = game.data.roles.capitalist.data.companies[0];

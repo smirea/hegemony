@@ -37,6 +37,7 @@ export type CardEffectResolution =
 	| { type: 'policy'; policy: PolicyName; value: PolicyValue }
 	| { type: 'choice'; optionIndex: number; cardId?: string }
 	| { type: 'card'; cardId: string; storage?: BusinessDealGoods; freeTradeZone?: BusinessDealGoods }
+	| { type: 'cost'; cost: number }
 	| { type: 'event'; cardId: string }
 	| {
 			type: 'immediate-vote';
@@ -67,13 +68,19 @@ type WorkerAssignmentResolution =
 
 interface EffectRuntime {
 	lastCost: number;
+	awaitingCompanyBuildCost: boolean;
 	awaitingChoice: boolean;
 	awaitingEventPlacement: boolean;
 }
 
 export function applyCardEffects(game: Game, roleName: RoleName, card: ActionCard): AppliedCardEffect[] {
 	const results: AppliedCardEffect[] = [];
-	const runtime: EffectRuntime = { lastCost: 0, awaitingChoice: false, awaitingEventPlacement: false };
+	const runtime: EffectRuntime = {
+		lastCost: 0,
+		awaitingCompanyBuildCost: false,
+		awaitingChoice: false,
+		awaitingEventPlacement: false,
+	};
 	for (const effect of card.stateEffects) results.push(...applyStateEffect(game, roleName, effect, runtime));
 	return results;
 }
@@ -153,6 +160,9 @@ export function resolvePendingCardEffect(
 	if (resolution.type === 'target-role') {
 		return resolveTargetRoleEffect(game, roleName, effect, resolution);
 	}
+	if (resolution.type === 'cost') {
+		return resolveCostMoneyEffect(game, roleName, effect, resolution);
+	}
 	if (resolution.type === 'resource') {
 		return resolveResourceEffect(game, roleName, effect, resolution);
 	}
@@ -210,7 +220,7 @@ function applyStateEffect(
 	if (effect.type === 'card') return applyCardEffect(game, roleName, effect, runtime);
 	if (effect.type === 'storage') return applyStorageEffect(game, roleName, effect);
 	if (effect.type === 'worker') return applyWorkerEffect(game, roleName, effect);
-	if (effect.type === 'company') return applyCompanyEffect(game, roleName, effect);
+	if (effect.type === 'company') return applyCompanyEffect(game, roleName, effect, runtime);
 	if (effect.type === 'event') return applyEventEffect(game, roleName, effect, runtime);
 	return [result(effect, [], 0, false, 'effect needs table input')];
 }
@@ -225,6 +235,10 @@ function applyMoneyEffect(
 	const targetRoles = targets.length ? targets : isExternalTarget(effect.target) ? [roleName] : [];
 	const sources = resolveSourceRoles(game, roleName, effect.source);
 	const amount = resolveAmount(game, roleName, effect.amount, { target: effect.target, cost: runtime.lastCost });
+
+	if (runtime.awaitingCompanyBuildCost && amountUsesCost(effect.amount)) {
+		return [result(effect, targets.length ? targets : sources, amount, false, 'company cost needs table input')];
+	}
 
 	if (effect.action === 'provide' || effect.action === 'pay' || effect.action === 'tax') {
 		if (!targets.length && !isExternalTarget(effect.target)) {
@@ -499,7 +513,12 @@ function resolveChoiceEffect(
 		return [result(effect, [cardId], 1, true, option)];
 	}
 	const stateEffects = choiceStateEffects(effect, resolution.optionIndex);
-	const runtime: EffectRuntime = { lastCost: 0, awaitingChoice: false, awaitingEventPlacement: false };
+	const runtime: EffectRuntime = {
+		lastCost: 0,
+		awaitingCompanyBuildCost: false,
+		awaitingChoice: false,
+		awaitingEventPlacement: false,
+	};
 	return [
 		result(effect, [], resolution.optionIndex, true, option),
 		...stateEffects.flatMap(stateEffect => applyStateEffect(game, roleName, stateEffect, runtime)),
@@ -547,7 +566,12 @@ function resolveTargetRoleEffect(
 		return [result(effect, [resolution.role], 0, false, 'target class not active')];
 	}
 
-	const runtime: EffectRuntime = { lastCost: 0, awaitingChoice: false, awaitingEventPlacement: false };
+	const runtime: EffectRuntime = {
+		lastCost: 0,
+		awaitingCompanyBuildCost: false,
+		awaitingChoice: false,
+		awaitingEventPlacement: false,
+	};
 	if (effect.type === 'state:legitimacy-increment' || effect.type === 'state:legitimacy-decrement') {
 		if (effect.className !== 'chosen')
 			return [result(effect, [resolution.role], 0, false, 'target class not applicable')];
@@ -613,6 +637,24 @@ function resolveResourceEffect(
 	}
 	return applyResourceEffect(game, roleName, resolvedEffect, {
 		lastCost: 0,
+		awaitingCompanyBuildCost: false,
+		awaitingChoice: false,
+		awaitingEventPlacement: false,
+	});
+}
+
+function resolveCostMoneyEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: StateEffect,
+	resolution: Extract<CardEffectResolution, { type: 'cost' }>,
+) {
+	if (effect.type !== 'money' || !amountUsesCost(effect.amount)) {
+		return [result(effect, [], resolution.cost, false, 'cost payment not applicable')];
+	}
+	return applyMoneyEffect(game, roleName, effect, {
+		lastCost: Math.max(0, Math.floor(resolution.cost || 0)),
+		awaitingCompanyBuildCost: false,
 		awaitingChoice: false,
 		awaitingEventPlacement: false,
 	});
@@ -1102,7 +1144,12 @@ function resolveEventPerformEffect(
 	const card = state.eventDeck.getOriginalCard(cardId);
 	state.eventCards = state.eventCards.filter(id => id !== cardId);
 	state.eventDiscard.push(cardId);
-	const runtime: EffectRuntime = { lastCost: 0, awaitingChoice: false, awaitingEventPlacement: false };
+	const runtime: EffectRuntime = {
+		lastCost: 0,
+		awaitingCompanyBuildCost: false,
+		awaitingChoice: false,
+		awaitingEventPlacement: false,
+	};
 	return [
 		result(effect, [cardId], 1, true),
 		...(card.stateEffects ?? []).flatMap(stateEffect => applyStateEffect(game, roleName, stateEffect, runtime)),
@@ -1173,7 +1220,12 @@ function applyWorkerEffect(game: Game, roleName: RoleName, effect: Extract<State
 	return [result(effect, targets, amount, targets.length > 0)];
 }
 
-function applyCompanyEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'company' }>) {
+function applyCompanyEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: Extract<StateEffect, { type: 'company' }>,
+	runtime: EffectRuntime,
+) {
 	if (
 		effect.action === 'produce' ||
 		effect.action === 'adjust-wages' ||
@@ -1183,6 +1235,7 @@ function applyCompanyEffect(game: Game, roleName: RoleName, effect: Extract<Stat
 		effect.action === 'sell' ||
 		effect.action === 'transfer'
 	) {
+		if (effect.action === 'build') runtime.awaitingCompanyBuildCost = true;
 		return [
 			result(effect, companyEffectTargets(game, roleName, effect.target), 0, false, 'company choice needs table input'),
 		];
@@ -1316,6 +1369,10 @@ function resolveChosenAmountTarget(amount: StateEffectAmount, role: PlayerClass)
 	if (!amount || typeof amount !== 'object') return amount;
 	if (amount.type === 'per' && amount.target === 'chosen') return { ...amount, target: role };
 	return amount;
+}
+
+function amountUsesCost(amount: StateEffectAmount) {
+	return typeof amount === 'object' && amount.type === 'fraction' && amount.of === 'cost';
 }
 
 function amountValue(
