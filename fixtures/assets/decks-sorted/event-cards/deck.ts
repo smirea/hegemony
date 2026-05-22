@@ -1920,6 +1920,7 @@ const eventCards = [
 				action: 'add-cubes',
 				amount: 4,
 				target: 'any',
+				split: true,
 			},
 		],
 		task: 'Spend 30 money and provide 4 voting cubes to the classes in any combination.',

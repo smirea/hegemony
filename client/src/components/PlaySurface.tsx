@@ -1003,6 +1003,12 @@ type PendingResourceSourceSplitEffect = {
 	max: number;
 };
 
+type PendingVoteTargetSplitEffect = {
+	type: 'vote-target-split';
+	targets: Array<{ id: PlayerClassRole; label: string; available: number }>;
+	total: number;
+};
+
 type PendingCompanyEffect = {
 	type: 'company';
 	companies: Array<{ id: string; label: string }>;
@@ -1094,6 +1100,7 @@ const CardEffectDecision: React.FC<{
 	const resourceSource = pendingResourceEffect(effect);
 	const resourceCombinationSource = pendingResourceCombinationEffect(effect, game, role);
 	const resourceSourceSplitSource = pendingResourceSourceSplitEffect(effect, game, role);
+	const voteTargetSplitSource = pendingVoteTargetSplitEffect(effect, game);
 	const storageResourceSource = pendingStorageResourceEffect(effect);
 	const companySource = pendingCompanyEffect(effect, game, role);
 	const workerTypeSource = pendingWorkerTypeEffect(effect, game, role);
@@ -1125,6 +1132,7 @@ const CardEffectDecision: React.FC<{
 	const [resourceSourceId, setResourceSourceId] = React.useState('');
 	const [combinationAmounts, setCombinationAmounts] = React.useState<Record<string, number>>({});
 	const [sourceSplitAmounts, setSourceSplitAmounts] = React.useState<Record<string, number>>({});
+	const [voteSplitAmounts, setVoteSplitAmounts] = React.useState<Record<string, number>>({});
 	const [storageResource, setStorageResource] = React.useState<TradeableResource>(
 		storageResourceSource?.resources[0] ?? ResourceEnum.food,
 	);
@@ -1167,6 +1175,9 @@ const CardEffectDecision: React.FC<{
 	const resourceSourceSplitSignature = resourceSourceSplitSource
 		? `${resourceSourceSplitSource.resource}:${resourceSourceSplitSource.max}:${resourceSourceSplitSource.sources.map(source => `${source.id}:${source.available}`).join('|')}`
 		: '';
+	const voteTargetSplitSignature = voteTargetSplitSource
+		? `${voteTargetSplitSource.total}:${voteTargetSplitSource.targets.map(target => `${target.id}:${target.available}`).join('|')}`
+		: '';
 	const setCardDealAmount = (key: keyof typeof cardDealSplit, max: number, raw: number) => {
 		setCardDealSplit(current => ({ ...current, [key]: Math.min(Math.max(0, Math.floor(raw || 0)), max) }));
 	};
@@ -1180,6 +1191,12 @@ const CardEffectDecision: React.FC<{
 		setSourceSplitAmounts(current => ({
 			...current,
 			[source]: Math.max(0, Math.floor(raw || 0)),
+		}));
+	};
+	const setVoteSplitAmount = (target: PlayerClassRole, raw: number) => {
+		setVoteSplitAmounts(current => ({
+			...current,
+			[target]: Math.max(0, Math.floor(raw || 0)),
 		}));
 	};
 
@@ -1255,6 +1272,15 @@ const CardEffectDecision: React.FC<{
 	}, [resourceSourceSplitSignature, resourceSourceSplitSource]);
 
 	React.useEffect(() => {
+		if (!voteTargetSplitSource) return;
+		setVoteSplitAmounts(current =>
+			voteTargetSplitAmountsValid(voteTargetSplitSource, current)
+				? current
+				: defaultVoteTargetSplitAmounts(voteTargetSplitSource),
+		);
+	}, [voteTargetSplitSignature, voteTargetSplitSource]);
+
+	React.useEffect(() => {
 		if (!storageResourceSource?.resources.length) return;
 		if (!storageResourceSource.resources.includes(storageResource)) {
 			setStorageResource(storageResourceSource.resources[0]);
@@ -1318,6 +1344,7 @@ const CardEffectDecision: React.FC<{
 		!resourceSource &&
 		!resourceCombinationSource &&
 		!resourceSourceSplitSource &&
+		!voteTargetSplitSource &&
 		!storageResourceSource &&
 		!companySource &&
 		!workerTypeSource &&
@@ -1804,6 +1831,64 @@ const CardEffectDecision: React.FC<{
 									effectIndex,
 									{
 										type: 'resource-source-split',
+										amounts,
+									},
+									sourceGroupId,
+								);
+								setError(null);
+							} catch (e) {
+								setError(e instanceof Error ? e.message : String(e));
+							}
+						}}
+					>
+						Apply
+					</button>
+				</CardDecisionRow>
+				{error ? <small>{error}</small> : null}
+			</CardDecisionRoot>
+		);
+	}
+
+	if (voteTargetSplitSource) {
+		const amounts = normalizedVoteTargetSplitAmounts(voteTargetSplitSource, voteSplitAmounts);
+		const total = voteTargetSplitAmountTotal(amounts);
+		const canApply = voteTargetSplitAmountsValid(voteTargetSplitSource, amounts);
+		return (
+			<CardDecisionRoot data-testid='card-effect-decision'>
+				<strong>Resolve voting cubes</strong>
+				<DealSplitGrid>
+					<small>
+						Cubes {total}/{voteTargetSplitSource.total}
+					</small>
+					{voteTargetSplitSource.targets.map(target => (
+						<ResourceMixRow key={target.id}>
+							<span>
+								{target.label} ({target.available})
+							</span>
+							<input
+								type='number'
+								min={0}
+								max={Math.min(target.available, voteTargetSplitSource.total)}
+								value={amounts[target.id] ?? 0}
+								onChange={event => setVoteSplitAmount(target.id, Number(event.target.value))}
+							/>
+						</ResourceMixRow>
+					))}
+				</DealSplitGrid>
+				<CardDecisionRow data-mode='choice'>
+					<small>{canApply ? 'Ready' : 'Cubes must match the required total.'}</small>
+					<button
+						type='button'
+						data-testid='card-effect-decision:apply'
+						disabled={!canApply}
+						onClick={() => {
+							try {
+								if (!canApply) return;
+								controller.resolveCardEffect(
+									playId,
+									effectIndex,
+									{
+										type: 'vote-target-split',
 										amounts,
 									},
 									sourceGroupId,
@@ -2329,6 +2414,7 @@ function effectCanResolve(
 		!!pendingResourceEffect(effect) ||
 		!!pendingResourceCombinationEffect(effect, game, role) ||
 		!!pendingResourceSourceSplitEffect(effect, game, role) ||
+		!!pendingVoteTargetSplitEffect(effect, game) ||
 		!!pendingStorageResourceEffect(effect) ||
 		!!pendingCompanyEffect(effect, game, role) ||
 		!!pendingWorkerTypeEffect(effect, game, role) ||
@@ -2523,7 +2609,7 @@ function pendingTargetRoleEffect(
 		(source.type === 'money' ||
 			source.type === 'resource' ||
 			source.type === 'resource-combination' ||
-			source.type === 'vote') &&
+			(source.type === 'vote' && source.split !== true)) &&
 		source.target === 'any'
 	) {
 		return { type: 'target-role', roles };
@@ -2803,6 +2889,55 @@ function resourceSourceSplitAmountTotal(amounts: Partial<Record<RoleName, number
 function roleCanPriceResource(game: ReturnType<typeof useGameController>['game'], role: RoleName, resource: Resource) {
 	const roleData = game.data.roles[role] as unknown as { getPrice?: (resource: Resource) => number };
 	return typeof roleData.getPrice === 'function' && Number.isFinite(roleData.getPrice(resource));
+}
+
+function pendingVoteTargetSplitEffect(
+	effect: CardEffectResultPayload,
+	game: ReturnType<typeof useGameController>['game'],
+): PendingVoteTargetSplitEffect | null {
+	if (!effectNeedsInput(effect) || !effect.effect || typeof effect.effect !== 'object') return null;
+	const source = effect.effect as Record<string, unknown>;
+	if (source.type !== 'vote' || source.action !== 'add-cubes' || source.split !== true) return null;
+	const total = typeof effect.amount === 'number' ? effect.amount : 0;
+	if (total <= 0) return null;
+	const targets = game.activeRoleNames.filter(isPlayerClassRole).map(role => ({
+		id: role,
+		label: roleLabels[role],
+		available: game.data.roles[role].data.availableVotingCubes,
+	}));
+	return targets.length ? { type: 'vote-target-split', targets, total } : null;
+}
+
+function defaultVoteTargetSplitAmounts(source: PendingVoteTargetSplitEffect) {
+	const amounts: Record<string, number> = {};
+	let remaining = source.total;
+	for (const target of source.targets) {
+		const amount = Math.min(target.available, remaining);
+		amounts[target.id] = amount;
+		remaining -= amount;
+	}
+	return amounts;
+}
+
+function normalizedVoteTargetSplitAmounts(source: PendingVoteTargetSplitEffect, amounts: Record<string, number>) {
+	return Object.fromEntries(
+		source.targets.map(target => [target.id, Math.max(0, Math.floor(amounts[target.id] ?? 0))]),
+	) as Partial<Record<PlayerClassRole, number>>;
+}
+
+function voteTargetSplitAmountsValid(
+	source: PendingVoteTargetSplitEffect,
+	amounts: Record<string, number> | Partial<Record<PlayerClassRole, number>>,
+) {
+	const normalized = normalizedVoteTargetSplitAmounts(source, amounts as Record<string, number>);
+	return (
+		voteTargetSplitAmountTotal(normalized) === source.total &&
+		source.targets.every(target => (normalized[target.id] ?? 0) <= target.available)
+	);
+}
+
+function voteTargetSplitAmountTotal(amounts: Partial<Record<PlayerClassRole, number>>) {
+	return Object.values(amounts).reduce((total, amount) => total + (amount ?? 0), 0);
 }
 
 function resourceSourceOptions(

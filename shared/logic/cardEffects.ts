@@ -62,6 +62,10 @@ export type CardEffectResolution =
 			type: 'resource-source-split';
 			amounts: Partial<Record<RoleName, number>>;
 	  }
+	| {
+			type: 'vote-target-split';
+			amounts: Partial<Record<PlayerClass, number>>;
+	  }
 	| { type: 'storage-resource'; resource: Resource }
 	| { type: 'company'; companyId: string }
 	| { type: 'worker-type'; workerType: CompanyWorkerType; role?: RoleNameWorkingMiddleClass; companyId?: string }
@@ -180,6 +184,9 @@ export function resolvePendingCardEffect(
 	}
 	if (resolution.type === 'resource-source-split') {
 		return resolveResourceSourceSplitEffect(game, roleName, effect, resolution);
+	}
+	if (resolution.type === 'vote-target-split') {
+		return resolveVoteTargetSplitEffect(game, roleName, effect, resolution);
 	}
 	if (resolution.type === 'card') {
 		return resolveCardSelectionEffect(game, roleName, effect, resolution);
@@ -418,7 +425,7 @@ function resolveResourceCombinationAmount(
 function effectResultsWithReward(
 	game: Game,
 	roleName: RoleName,
-	reward: Extract<StateEffect, { type: 'resource' | 'resource-combination' | 'money' }>['reward'],
+	reward: Extract<StateEffect, { type: 'resource' | 'resource-combination' | 'money' | 'vote' }>['reward'],
 	applied: AppliedCardEffect,
 ) {
 	if (!applied.applied || !reward || applied.amount <= 0) return [applied];
@@ -502,6 +509,9 @@ function applyVoteEffect(game: Game, roleName: RoleName, effect: Extract<StateEf
 	if (effect.action !== 'add-cubes' && effect.action !== 'remove-cubes') {
 		return [result(effect, targets, amount, false, 'vote effect needs table input')];
 	}
+	if (effect.action === 'add-cubes' && effect.split && effect.target === 'any') {
+		return [result(effect, voteSplitTargets(game), amount, false, 'vote target split needs table input')];
+	}
 	if (!targets.length && effect.target === 'any')
 		return [result(effect, [], amount, false, 'target needs table input')];
 	if (effect.action === 'remove-cubes' && effect.target === 'bag' && game.data.board.revealedVotingCubes.length) {
@@ -562,6 +572,43 @@ function resolveImmediateVoteEffect(
 	if (!vote) return [result(effect, [resolution.policy], 0, false, 'proposed bill not found')];
 	const note = `${vote.passed ? 'passed' : 'failed'} ${vote.favor}-${vote.against}`;
 	return [result(effect, [resolution.policy], vote.drawn.length, true, note)];
+}
+
+function resolveVoteTargetSplitEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: StateEffect,
+	resolution: Extract<CardEffectResolution, { type: 'vote-target-split' }>,
+) {
+	if (effect.type !== 'vote' || effect.action !== 'add-cubes' || !effect.split) {
+		return [result(effect, [], 0, false, 'vote target split not applicable')];
+	}
+	const amount = resolveAmount(game, roleName, effect.amount ?? 0, { target: effect.target });
+	const targets = voteSplitTargets(game);
+	const amounts = Object.fromEntries(
+		targets.map(target => [target, Math.max(0, Math.floor(resolution.amounts[target] ?? 0))]),
+	) as Partial<Record<PlayerClass, number>>;
+	const totalAmount = targets.reduce((total, target) => total + (amounts[target] ?? 0), 0);
+	if (totalAmount !== amount) return [result(effect, targets, totalAmount, false, 'vote target split total mismatch')];
+	if (targets.some(target => (amounts[target] ?? 0) > game.data.roles[target].data.availableVotingCubes)) {
+		return [result(effect, targets, totalAmount, false, 'vote target split exceeds available')];
+	}
+
+	const results: AppliedCardEffect[] = [];
+	for (const target of targets) {
+		const targetAmount = amounts[target] ?? 0;
+		if (!targetAmount) continue;
+		game.data.roles[target].data.availableVotingCubes -= targetAmount;
+		addStateBenefit(game, target, { type: 'voting-cube', amount: targetAmount });
+		results.push(
+			...effectResultsWithReward(game, roleName, effect.reward, result(effect, [target], targetAmount, true)),
+		);
+	}
+	return results.length ? results : [result(effect, targets, totalAmount, false, 'zero amount')];
+}
+
+function voteSplitTargets(game: Game): PlayerClass[] {
+	return game.activeRoleNames.filter(isPlayerClassRole);
 }
 
 function addVotingCubesToRevealed(game: Game, roleName: RoleName, amount: number) {
@@ -1462,6 +1509,10 @@ function eventStateEffectWithReward(
 		const targetedItemReward = eventTargetedItemReward(card, stateEffect);
 		return targetedItemReward ? { ...stateEffect, reward: targetedItemReward } : stateEffect;
 	}
+	if (stateEffect.type === 'vote') {
+		const targetedVotingCubeReward = eventTargetedVotingCubeReward(card, stateEffect);
+		return targetedVotingCubeReward ? { ...stateEffect, reward: targetedVotingCubeReward } : stateEffect;
+	}
 	if (stateEffect.type !== 'resource' || !isResourceName(stateEffect.resource)) return stateEffect;
 	const targetedBoughtResourceReward = eventTargetedBoughtResourceReward(card, stateEffect);
 	if (targetedBoughtResourceReward) return { ...stateEffect, reward: targetedBoughtResourceReward };
@@ -1587,6 +1638,37 @@ function eventTargetedBoughtResourceReward(
 		type: 'targeted-per-amount',
 		rewards: Object.fromEntries(rewards),
 	} satisfies Extract<StateEffect, { type: 'resource' }>['reward'];
+}
+
+function eventTargetedVotingCubeReward(
+	card: { choices?: Array<{ label: string; reward?: string }> },
+	stateEffect: Extract<StateEffect, { type: 'vote' }>,
+) {
+	if (stateEffect.action !== 'add-cubes' || !stateEffect.split) return null;
+	const choices = card.choices ?? [];
+	if (!choices.length) return null;
+	const rewards = choices.flatMap(choice => {
+		const role = roleFromClassLabel(choice.label);
+		if (!role) return [];
+		const match = choice.reward?.match(/^Gain (\d+) (?:(.+) )?Legitimacy for every (\d+) voting cubes provided\.$/i);
+		if (!match) return [];
+		return [
+			[
+				role,
+				{
+					type: 'legitimacy-per-amount',
+					amount: Number(match[1]),
+					divisor: Number(match[3]),
+					className: match[2] ? (roleFromClassLabel(match[2]) ?? 'target') : 'target',
+				} satisfies SingleAmountEffectReward,
+			] as const,
+		];
+	});
+	if (rewards.length !== choices.length) return null;
+	return {
+		type: 'targeted-per-amount',
+		rewards: Object.fromEntries(rewards),
+	} satisfies Extract<StateEffect, { type: 'vote' }>['reward'];
 }
 
 function eventTargetedItemReward(

@@ -1406,6 +1406,77 @@ test('resolves event resource purchases split across source classes', () => {
 	expect(game.data.roles.state.data.legitimacy.middleClass).toBe(legitimacy + 1);
 });
 
+test('resolves event voting cube splits with targeted rewards', () => {
+	const game = setupGame();
+	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-1-5';
+	game.data.roles.state.data.eventDeck.drawById(eventId);
+	game.data.roles.state.data.eventCards = [eventId];
+	const money = game.data.roles.state.data.resources.money.value;
+	const workingAvailable = game.data.roles.workingClass.data.availableVotingCubes;
+	const capitalistAvailable = game.data.roles.capitalist.data.availableVotingCubes;
+	const workingLegitimacy = game.data.roles.state.data.legitimacy.workingClass;
+	const capitalistLegitimacy = game.data.roles.state.data.legitimacy.capitalist;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
+	);
+	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
+		type: 'event',
+		cardId: eventId,
+	});
+	const resolved = resolvePendingCardEffect(game, RoleEnum.state, effects[2].effect, {
+		type: 'vote-target-split',
+		amounts: {
+			workingClass: 2,
+			capitalist: 2,
+		},
+	});
+
+	expect(effects[1]).toMatchObject({ type: 'money', action: 'spend', applied: true, amount: 30 });
+	expect(effects[2]).toMatchObject({
+		type: 'vote',
+		action: 'add-cubes',
+		applied: false,
+		amount: 4,
+		note: 'vote target split needs table input',
+	});
+	expect(resolved[0]).toMatchObject({
+		type: 'vote',
+		action: 'add-cubes',
+		applied: true,
+		targets: [RoleEnum.workingClass],
+		amount: 2,
+	});
+	expect(resolved[1]).toMatchObject({
+		type: 'state:legitimacy-increment',
+		applied: true,
+		targets: [RoleEnum.workingClass],
+		amount: 1,
+	});
+	expect(resolved[2]).toMatchObject({
+		type: 'vote',
+		action: 'add-cubes',
+		applied: true,
+		targets: [RoleEnum.capitalist],
+		amount: 2,
+	});
+	expect(resolved[3]).toMatchObject({
+		type: 'state:legitimacy-increment',
+		applied: true,
+		targets: [RoleEnum.capitalist],
+		amount: 1,
+	});
+	expect(game.data.roles.state.data.resources.money.value).toBe(money - 30);
+	expect(game.data.roles.workingClass.data.availableVotingCubes).toBe(workingAvailable - 2);
+	expect(game.data.roles.capitalist.data.availableVotingCubes).toBe(capitalistAvailable - 2);
+	expect(game.data.roles.state.data.benefits.workingClass).toEqual([{ type: 'voting-cube', amount: 2 }]);
+	expect(game.data.roles.state.data.benefits.capitalist).toEqual([{ type: 'voting-cube', amount: 2 }]);
+	expect(game.data.roles.state.data.legitimacy.workingClass).toBe(workingLegitimacy + 1);
+	expect(game.data.roles.state.data.legitimacy.capitalist).toBe(capitalistLegitimacy + 1);
+});
+
 test('resolves target population fractions for event resource tasks', () => {
 	const game = setupGame();
 	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-5-1';

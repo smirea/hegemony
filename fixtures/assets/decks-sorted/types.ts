@@ -249,6 +249,8 @@ export type StateEffect =
 				| 'return-cubes';
 			target?: TargetRole | 'bag';
 			amount?: StateEffectAmount;
+			split?: boolean;
+			reward?: AmountEffectReward;
 			condition?: CardRequirement;
 	  }
 	| {
