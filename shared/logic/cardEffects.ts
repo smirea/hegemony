@@ -310,22 +310,24 @@ function applyResourceEffect(
 		if (!targets.length && !isExternalTarget(effect.target)) {
 			return [result(effect, [], amount, false, 'target needs table input')];
 		}
-		if (!amount) return [result(effect, targets, amount, false, 'zero amount')];
+		if (!amount && effect.amount !== 0) return [result(effect, targets, amount, false, 'zero amount')];
 		const benefitTargets = stateBenefitTargets(roleName, targets);
 		if (effect.action === 'provide' && benefitTargets.length) {
-			for (const target of benefitTargets) {
-				addStateBenefit(game, target, { type: 'resource', resource, amount });
+			if (amount) {
+				for (const target of benefitTargets) {
+					addStateBenefit(game, target, { type: 'resource', resource, amount });
+				}
+				for (const source of sources)
+					game.data.roles[source].data.resources[resource]?.remove(amount * benefitTargets.length);
 			}
-			for (const source of sources)
-				game.data.roles[source].data.resources[resource]?.remove(amount * benefitTargets.length);
-			return [result(effect, benefitTargets, amount, true)];
+			return resourceResultsWithReward(game, roleName, effect, result(effect, benefitTargets, amount, true));
 		}
 		for (const target of targets) game.data.roles[target].data.resources[resource]?.add(amount);
 		if ((effect.action === 'provide' || effect.source) && !isExternalTarget(effect.source)) {
 			for (const source of sources) game.data.roles[source].data.resources[resource]?.remove(amount * targets.length);
 		}
 		if (effect.action === 'buy') runtime.lastCost = resourceTradeCost(game, sources[0], resource, amount);
-		return [result(effect, targets, amount, targets.length > 0)];
+		return resourceResultsWithReward(game, roleName, effect, result(effect, targets, amount, targets.length > 0));
 	}
 
 	if (!amount && effect.amount !== 0) return [result(effect, targets, amount, false, 'zero amount')];
@@ -348,7 +350,11 @@ function applyResourceEffect(
 }
 
 function resourceAmountNeedsInput(effect: Extract<StateEffect, { type: 'resource' }>) {
-	return effect.action === 'spend' && typeof effect.amount === 'object' && effect.amount.type === 'up-to';
+	return (
+		(effect.action === 'spend' || effect.action === 'provide') &&
+		typeof effect.amount === 'object' &&
+		effect.amount.type === 'up-to'
+	);
 }
 
 function resourceResultsWithReward(
@@ -358,14 +364,27 @@ function resourceResultsWithReward(
 	applied: AppliedCardEffect,
 ) {
 	if (!applied.applied || !effect.reward || applied.amount <= 0) return [applied];
+	const rewardAmount = Math.floor(applied.amount / (effect.reward.divisor ?? 1)) * effect.reward.amount;
+	if (rewardAmount <= 0) return [applied];
 	if (effect.reward.type === 'victory-points-per-amount') {
 		const rewardEffect = {
 			type: 'victory-points',
 			action: 'gain',
-			amount: effect.reward.amount * applied.amount,
+			amount: rewardAmount,
 			target: effect.reward.target ?? 'self',
 		} satisfies Extract<StateEffect, { type: 'victory-points' }>;
 		return [applied, ...applyScoreEffect(game, roleName, rewardEffect)];
+	}
+	if (effect.reward.type === 'legitimacy-per-amount') {
+		const className =
+			effect.reward.className === 'target' ? applied.targets.find(isPlayerClassRole) : effect.reward.className;
+		if (!className) return [applied];
+		const rewardEffect = {
+			type: 'state:legitimacy-increment',
+			className,
+			value: rewardAmount,
+		} satisfies Extract<StateEffect, { type: 'state:legitimacy-increment' }>;
+		return [applied, ...applyLegitimacyEffect(game, roleName, rewardEffect)];
 	}
 	return [applied];
 }
@@ -1219,11 +1238,13 @@ function resolveEventPerformEffect(
 }
 
 function eventStateEffectWithReward(
-	card: { choices?: Array<{ reward?: string }> },
+	card: { choices?: Array<{ label: string; reward?: string }> },
 	stateEffect: StateEffect,
 ): StateEffect {
-	if (stateEffect.type !== 'resource' || stateEffect.action !== 'spend') return stateEffect;
-	if (!isResourceName(stateEffect.resource)) return stateEffect;
+	if (stateEffect.type !== 'resource' || !isResourceName(stateEffect.resource)) return stateEffect;
+	const targetedLegitimacyReward = eventTargetedLegitimacyReward(card, stateEffect);
+	if (targetedLegitimacyReward) return { ...stateEffect, reward: targetedLegitimacyReward };
+	if (stateEffect.action !== 'spend') return stateEffect;
 	const choices = card.choices ?? [];
 	if (choices.length !== 1) return stateEffect;
 	const match = choices[0].reward?.match(/^Gain (\d+) VP for every ([a-z ]+) spent\.$/i);
@@ -1239,10 +1260,54 @@ function eventStateEffectWithReward(
 	};
 }
 
+function eventTargetedLegitimacyReward(
+	card: { choices?: Array<{ label: string; reward?: string }> },
+	stateEffect: Extract<StateEffect, { type: 'resource' }>,
+) {
+	if (stateEffect.action !== 'provide' || stateEffect.target !== 'any') return null;
+	const choices = card.choices ?? [];
+	if (!choices.length) return null;
+	const rewards = choices.flatMap(choice => {
+		const role = roleFromClassLabel(choice.label);
+		if (!role) return [];
+		const match = choice.reward?.match(
+			/^Gain (\d+) (?:[A-Za-z ]+ )?Legitimacy for every (?:(\d+) )?([a-z ]+) provided(?: to the [A-Za-z ]+)?\.$/i,
+		);
+		if (!match) return [];
+		const resource = resourceFromLabel(match[3]);
+		if (resource !== stateEffect.resource) return [];
+		return [
+			{
+				role,
+				amount: Number(match[1]),
+				divisor: match[2] ? Number(match[2]) : 1,
+			},
+		];
+	});
+	if (rewards.length !== choices.length) return null;
+	const [first] = rewards;
+	if (!rewards.every(reward => reward.amount === first.amount && reward.divisor === first.divisor)) return null;
+	return {
+		type: 'legitimacy-per-amount',
+		amount: first.amount,
+		divisor: first.divisor,
+		className: 'target',
+	} satisfies Extract<StateEffect, { type: 'resource' }>['reward'];
+}
+
 function resourceFromLabel(label: string): Resource | null {
 	const normalized = label.toLowerCase().trim();
 	if (normalized === 'health' || normalized === 'healthcare') return ResourceEnum.healthcare;
+	if (normalized === 'media influence') return ResourceEnum.influence;
 	return (Object.values(ResourceEnum) as Resource[]).find(resource => resource === normalized) ?? null;
+}
+
+function roleFromClassLabel(label: string): PlayerClass | null {
+	const normalized = label.toLowerCase().trim();
+	if (normalized === 'working class') return RoleEnum.workingClass;
+	if (normalized === 'middle class') return RoleEnum.middleClass;
+	if (normalized === 'capitalist class') return RoleEnum.capitalist;
+	return null;
 }
 
 function eventChoiceEffects(card: { choices?: Array<{ label: string; stateEffects?: StateEffect[] }> }) {
@@ -1655,6 +1720,10 @@ function isRoleName(value: string): value is RoleName {
 		value === RoleEnum.capitalist ||
 		value === RoleEnum.state
 	);
+}
+
+function isPlayerClassRole(role: string): role is PlayerClass {
+	return role === RoleEnum.workingClass || role === RoleEnum.middleClass || role === RoleEnum.capitalist;
 }
 
 function isActivePlayerClass(game: Game, role: RoleName): role is PlayerClass {

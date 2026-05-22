@@ -1292,6 +1292,62 @@ test('performs selected event cards and returns nested effects', () => {
 	expect(game.data.roles.state.data.resources.healthcare.value).toBe(healthcare - 4);
 });
 
+test('resolves targeted event resource rewards from the provided amount', () => {
+	const game = setupGame();
+	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-1-1';
+	game.data.roles.state.data.eventDeck.drawById(eventId);
+	game.data.roles.state.data.eventCards = [eventId];
+	const money = game.data.roles.state.data.resources.money.value;
+	const influence = game.data.roles.state.data.resources.influence.value;
+	const legitimacy = game.data.roles.state.data.legitimacy.workingClass;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
+	);
+	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
+		type: 'event',
+		cardId: eventId,
+	});
+
+	expect(effects[0]).toMatchObject({ applied: true, targets: [eventId] });
+	expect(effects[1]).toMatchObject({ type: 'money', action: 'spend', applied: true, amount: 25 });
+	expect(effects[2]).toMatchObject({ type: 'resource', action: 'provide', applied: false });
+
+	const [targeted] = resolvePendingCardEffect(game, RoleEnum.state, effects[2].effect, {
+		type: 'target-role',
+		role: RoleEnum.workingClass,
+	});
+	expect(targeted).toMatchObject({ type: 'resource', action: 'provide', applied: false });
+
+	const resolved = resolvePendingCardEffect(game, RoleEnum.state, targeted.effect, {
+		type: 'resource',
+		resource: ResourceEnum.influence,
+		amount: 2,
+	});
+
+	expect(resolved[0]).toMatchObject({
+		type: 'resource',
+		action: 'provide',
+		applied: true,
+		targets: [RoleEnum.workingClass],
+		amount: 2,
+	});
+	expect(resolved[1]).toMatchObject({
+		type: 'state:legitimacy-increment',
+		applied: true,
+		targets: [RoleEnum.workingClass],
+		amount: 2,
+	});
+	expect(game.data.roles.state.data.resources.money.value).toBe(money - 25);
+	expect(game.data.roles.state.data.resources.influence.value).toBe(influence - 2);
+	expect(game.data.roles.state.data.legitimacy.workingClass).toBe(legitimacy + 2);
+	expect(game.data.roles.state.data.benefits.workingClass).toEqual([
+		{ type: 'resource', resource: ResourceEnum.influence, amount: 2 },
+	]);
+});
+
 test('performs selected event cards with parsed choice rewards', () => {
 	const game = setupGame();
 	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-2';

@@ -120,11 +120,19 @@ export type StateEffectAmount =
 			round?: 'up' | 'down';
 	  };
 
-export type ResourceEffectReward = {
-	type: 'victory-points-per-amount';
-	amount: number;
-	target?: TargetRole;
-};
+export type ResourceEffectReward =
+	| {
+			type: 'victory-points-per-amount';
+			amount: number;
+			divisor?: number;
+			target?: TargetRole;
+	  }
+	| {
+			type: 'legitimacy-per-amount';
+			amount: number;
+			divisor?: number;
+			className: PlayerClass | 'target';
+	  };
 
 export type StateEffect =
 	| {

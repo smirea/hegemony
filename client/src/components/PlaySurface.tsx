@@ -2129,7 +2129,8 @@ function resolvedCardEffectIndexes(
 		const sameSource =
 			sourceGroupId === groupId || (!sourceGroupId && payload?.playId === playId && groupId === playId);
 		if (!sameSource || typeof payload?.effectIndex !== 'number') continue;
-		if (cardEffectResults(action.payload).some(effect => effect.applied)) resolved.add(payload.effectIndex);
+		const effects = cardEffectResults(action.payload);
+		if (effects.some(effect => effect.applied || effectNeedsInput(effect))) resolved.add(payload.effectIndex);
 	}
 	return resolved;
 }
