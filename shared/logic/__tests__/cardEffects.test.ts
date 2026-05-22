@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 
 import Game from '../Game';
-import { applyCardEffects, isCardRequirementMet } from '../cardEffects';
+import { applyCardEffects, isCardRequirementMet, resolvePendingCardEffect } from '../cardEffects';
 import { PolicyEnum, RoleEnum } from '../types';
 
 import type { ActionCard } from '../cards/actionCards';
@@ -161,6 +161,35 @@ test('changes and proposes policy values', () => {
 	expect(game.data.board.policyProposals.healthcare).toEqual({
 		role: RoleEnum.capitalist,
 		value: 0,
+	});
+});
+
+test('resolves pending policy choices', () => {
+	const game = setupGame();
+	game.data.board.policies.immigration = 0;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.workingClass,
+		testCard([{ type: 'policy', action: 'propose', policy: PolicyEnum.immigration }]),
+	);
+
+	expect(pending).toMatchObject({
+		applied: false,
+		note: 'policy choice needs table input',
+		effect: { type: 'policy', action: 'propose', policy: PolicyEnum.immigration },
+	});
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.workingClass, pending.effect, {
+		type: 'policy',
+		policy: PolicyEnum.immigration,
+		value: 1,
+	});
+
+	expect(resolved.applied).toBe(true);
+	expect(game.data.board.policyProposals.immigration).toEqual({
+		role: RoleEnum.workingClass,
+		value: 1,
 	});
 });
 

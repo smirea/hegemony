@@ -1,7 +1,13 @@
 import React, { useContext, useEffect, useMemo, useState } from 'react';
 import { subscribe } from 'valtio/vanilla';
 import Game from 'shared/logic/Game';
-import { applyCardEffects, isCardRequirementMet } from 'shared/logic/cardEffects';
+import {
+	applyCardEffects,
+	isCardRequirementMet,
+	resolvePendingCardEffect,
+	type AppliedCardEffect,
+	type CardEffectResolution,
+} from 'shared/logic/cardEffects';
 import { createGameFromSnapshot, serializeGame } from 'shared/logic/gameSnapshot';
 import {
 	GamePhaseEnum,
@@ -82,6 +88,7 @@ interface GameController {
 		payload?: unknown,
 	) => void;
 	playCard: (cardId: ActionCard['id']) => void;
+	resolveCardEffect: (playId: string, effectIndex: number, resolution: CardEffectResolution) => void;
 	manualAdjust: (adjustment: ManualAdjustment) => void;
 	finishCurrentRole: () => void;
 	autoPlayFullGame: () => void;
@@ -123,6 +130,33 @@ function requirementsMet(game: Game, card: ActionCard) {
 	const roleName = game.data.currentRoleName;
 	if (!roleName) return false;
 	return (card.requirements ?? []).every(requirement => isCardRequirementMet(game, roleName, requirement));
+}
+
+function createPlayId() {
+	if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+	return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function cardPlayPayload(payload: unknown): { playId?: string; effects?: AppliedCardEffect[] } | null {
+	if (!payload || typeof payload !== 'object') return null;
+	const item = payload as { playId?: unknown; effects?: unknown };
+	if (!Array.isArray(item.effects)) return null;
+	return {
+		playId: typeof item.playId === 'string' ? item.playId : undefined,
+		effects: item.effects.filter(isAppliedCardEffect),
+	};
+}
+
+function isAppliedCardEffect(effect: unknown): effect is AppliedCardEffect {
+	if (!effect || typeof effect !== 'object') return false;
+	const item = effect as Partial<AppliedCardEffect>;
+	return (
+		typeof item.type === 'string' &&
+		typeof item.amount === 'number' &&
+		typeof item.applied === 'boolean' &&
+		!!item.effect &&
+		typeof item.effect === 'object'
+	);
 }
 
 function useGameControllerValue(): GameController {
@@ -455,12 +489,14 @@ function useGameControllerValue(): GameController {
 			role.data.actionHand = role.data.actionHand.filter(id => id !== cardId);
 			role.data.actionDiscard.push(cardId);
 			role.data.usedActions.push('basic');
+			const playId = createPlayId();
 			const effectResults = applyCardEffects(game, currentRoleName, card);
 			appendLog({
 				type: `${currentRoleName}:playCard`,
 				role: currentRoleName,
 				label: `Played ${card.name}`,
 				payload: {
+					playId,
 					cardId,
 					effects: effectResults,
 				},
@@ -469,6 +505,37 @@ function useGameControllerValue(): GameController {
 			publishRoomState();
 		},
 		[appendLog, game, publishRoomState],
+	);
+
+	const resolveCardEffect = React.useCallback(
+		(playId: string, effectIndex: number, resolution: CardEffectResolution) => {
+			const source = actionLog
+				.toReversed()
+				.find(action => action.type.endsWith(':playCard') && cardPlayPayload(action.payload)?.playId === playId);
+			if (!source?.role || !Object.values(RoleEnum).includes(source.role as RoleName)) {
+				throw new Error('Played card effect was not found');
+			}
+			const payload = cardPlayPayload(source.payload);
+			const pending = payload?.effects?.[effectIndex];
+			if (!pending?.effect) throw new Error('Card effect was not found');
+			if (pending.applied) throw new Error('Card effect is already automated');
+			const roleName = source.role as RoleName;
+			const effects = resolvePendingCardEffect(game, roleName, pending.effect, resolution);
+			appendLog({
+				type: `${roleName}:resolveCardEffect`,
+				role: roleName,
+				label: `Resolved ${pending.type} effect`,
+				payload: {
+					playId,
+					effectIndex,
+					resolution,
+					effects,
+				},
+			});
+			setVersion(v => v + 1);
+			publishRoomState();
+		},
+		[actionLog, appendLog, game, publishRoomState],
 	);
 
 	const manualAdjust = React.useCallback(
@@ -674,6 +741,7 @@ function useGameControllerValue(): GameController {
 			dismissPhaseReview,
 			performTurnAction,
 			playCard,
+			resolveCardEffect,
 			manualAdjust,
 			finishCurrentRole,
 			autoPlayFullGame,
@@ -692,6 +760,7 @@ function useGameControllerValue(): GameController {
 			manualAdjust,
 			performTurnAction,
 			playCard,
+			resolveCardEffect,
 			playerCount,
 			phaseEvents,
 			phaseReviewOpen,

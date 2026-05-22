@@ -835,7 +835,7 @@ const CurrentPlayerPanel: React.FC<{
 					Next
 				</PrimaryButton>
 			</PanelHeader>
-			<CardEffectStatus role={role} />
+			<CardEffectStatus role={role} canResolve={canControl} />
 			{canControl ? (
 				<ActionControls role={role} safe={safe} />
 			) : (
@@ -854,51 +854,234 @@ const CurrentPlayerPanel: React.FC<{
 	);
 };
 
-const CardEffectStatus: React.FC<{ role: RoleName }> = ({ role }) => {
+type CardEffectResultPayload = {
+	type: string;
+	action?: string;
+	targets?: string[];
+	amount: number;
+	applied: boolean;
+	effect?: unknown;
+	note?: string;
+};
+
+type PendingPolicyEffect = {
+	type: 'policy';
+	action?: string;
+	policy?: PolicyName;
+	value?: PolicyValue | string;
+	placement?: string;
+};
+
+const CardEffectStatus: React.FC<{ role: RoleName; canResolve: boolean }> = ({ role, canResolve }) => {
 	const { actionLog } = useGameController();
 	const action = actionLog
 		.toReversed()
 		.find(entry => entry.role === role && entry.type === `${role}:playCard` && cardEffectResults(entry.payload).length);
 	const effects = cardEffectResults(action?.payload);
 	if (!action || !effects.length) return null;
-	const pending = effects.filter(effect => !effect.applied);
+	const playId = cardPlayId(action.payload);
+	const resolvedIndexes = playId ? resolvedCardEffectIndexes(actionLog, playId) : new Set<number>();
+	const pendingIndexes = effects
+		.map((effect, index) => ({ effect, index }))
+		.filter(item => effectNeedsInput(item.effect) && !resolvedIndexes.has(item.index))
+		.map(item => item.index);
+	const pending = pendingIndexes.map(index => effects[index]);
+	const resolvableIndex = pendingIndexes.find(index => !!pendingPolicyEffect(effects[index]));
 	return (
 		<CardEffectResult data-pending={pending.length > 0}>
 			<div>
 				<strong>{action.label}</strong>
 				<span>
-					{effects.length - pending.length}/{effects.length} automated
+					{effects.length - pending.length}/{effects.length} handled
 				</span>
 			</div>
 			<EffectChipList>
 				{effects.slice(0, 4).map((effect, index) => (
-					<EffectChip key={`${effect.type}:${effect.action}:${index}`} data-applied={effect.applied}>
+					<EffectChip
+						key={`${effect.type}:${effect.action}:${index}`}
+						data-applied={effect.applied || resolvedIndexes.has(index)}
+					>
 						{effect.action ? `${effect.type} ${effect.action}` : effect.type}
 						{effect.amount ? ` ${effect.amount}` : ''}
 						{effect.note ? ` · ${effect.note}` : ''}
 					</EffectChip>
 				))}
 			</EffectChipList>
+			{playId && canResolve && resolvableIndex != null ? (
+				<CardEffectDecision playId={playId} effectIndex={resolvableIndex} effect={effects[resolvableIndex]} />
+			) : pending.length ? (
+				<CardDecisionRoot data-testid='card-effect-decision'>
+					<small>Manual table input still needed.</small>
+				</CardDecisionRoot>
+			) : null}
 		</CardEffectResult>
 	);
 };
 
-function cardEffectResults(payload: unknown) {
+const CardEffectDecision: React.FC<{
+	playId: string;
+	effectIndex: number;
+	effect: CardEffectResultPayload;
+}> = ({ playId, effectIndex, effect }) => {
+	const controller = useGameController();
+	const { game } = controller;
+	const source = pendingPolicyEffect(effect);
+	const choices = source ? policyChoices(game, source) : [];
+	const [policy, setPolicy] = React.useState<PolicyName>(choices[0]?.policy ?? PolicyEnum.fiscalPolicy);
+	const [value, setValue] = React.useState<PolicyValue>(choices[0]?.values[0] ?? 0);
+	const [error, setError] = React.useState<string | null>(null);
+	const choice = choices.find(item => item.policy === policy) ?? choices[0];
+	const selectedValue = choice?.values.includes(value) ? value : choice?.values[0];
+
+	React.useEffect(() => {
+		const next = choices[0];
+		if (!next) return;
+		if (!choices.some(item => item.policy === policy)) setPolicy(next.policy);
+		const active = choices.find(item => item.policy === policy) ?? next;
+		if (!active.values.includes(value)) setValue(active.values[0]);
+	}, [choices, policy, value]);
+
+	if (!source) {
+		return (
+			<CardDecisionRoot data-testid='card-effect-decision'>
+				<small>Manual table input still needed.</small>
+			</CardDecisionRoot>
+		);
+	}
+
+	return (
+		<CardDecisionRoot data-testid='card-effect-decision'>
+			<strong>Resolve policy effect</strong>
+			<CardDecisionRow>
+				<select
+					value={choice?.policy ?? ''}
+					disabled={choices.length < 2}
+					onChange={event => {
+						const nextPolicy = event.target.value as PolicyName;
+						const nextChoice = choices.find(item => item.policy === nextPolicy);
+						setPolicy(nextPolicy);
+						if (nextChoice?.values[0] != null) setValue(nextChoice.values[0]);
+					}}
+				>
+					{choices.map(item => (
+						<option key={item.policy} value={item.policy}>
+							{policyLabels[item.policy]}
+						</option>
+					))}
+				</select>
+				<select
+					value={selectedValue ?? ''}
+					disabled={!choice}
+					onChange={event => setValue(Number(event.target.value) as PolicyValue)}
+				>
+					{(choice?.values ?? []).map(item => (
+						<option key={item} value={item}>
+							{'ABC'[item]}
+						</option>
+					))}
+				</select>
+				<button
+					type='button'
+					data-testid='card-effect-decision:apply'
+					disabled={!choice || selectedValue == null}
+					onClick={() => {
+						try {
+							if (!choice || selectedValue == null) return;
+							controller.resolveCardEffect(playId, effectIndex, {
+								type: 'policy',
+								policy: choice.policy,
+								value: selectedValue,
+							});
+							setError(null);
+						} catch (e) {
+							setError(e instanceof Error ? e.message : String(e));
+						}
+					}}
+				>
+					Apply
+				</button>
+			</CardDecisionRow>
+			{error ? <small>{error}</small> : choices.length ? null : <small>No legal policy move.</small>}
+		</CardDecisionRoot>
+	);
+};
+
+function cardPlayId(payload: unknown) {
+	if (!payload || typeof payload !== 'object') return null;
+	const playId = (payload as { playId?: unknown }).playId;
+	return typeof playId === 'string' ? playId : null;
+}
+
+function cardEffectResults(payload: unknown): CardEffectResultPayload[] {
 	const effects = (payload as { effects?: unknown[] } | undefined)?.effects;
 	if (!Array.isArray(effects)) return [];
 	return effects.filter(isCardEffectResult);
 }
 
-function isCardEffectResult(effect: unknown): effect is {
-	type: string;
-	action?: string;
-	amount: number;
-	applied: boolean;
-	note?: string;
-} {
+function isCardEffectResult(effect: unknown): effect is CardEffectResultPayload {
 	if (!effect || typeof effect !== 'object') return false;
 	const item = effect as Record<string, unknown>;
 	return typeof item.type === 'string' && typeof item.amount === 'number' && typeof item.applied === 'boolean';
+}
+
+function resolvedCardEffectIndexes(actionLog: Array<{ type: string; payload?: unknown }>, playId: string) {
+	const resolved = new Set<number>();
+	for (const action of actionLog) {
+		if (!action.type.endsWith(':resolveCardEffect')) continue;
+		const payload = action.payload as { playId?: unknown; effectIndex?: unknown } | undefined;
+		if (payload?.playId !== playId || typeof payload.effectIndex !== 'number') continue;
+		if (cardEffectResults(action.payload).some(effect => effect.applied)) resolved.add(payload.effectIndex);
+	}
+	return resolved;
+}
+
+function effectNeedsInput(effect: CardEffectResultPayload) {
+	return !effect.applied && typeof effect.note === 'string' && effect.note.includes('needs table input');
+}
+
+function pendingPolicyEffect(effect: CardEffectResultPayload): PendingPolicyEffect | null {
+	if (!effectNeedsInput(effect) || !effect.effect || typeof effect.effect !== 'object') return null;
+	const source = effect.effect as Record<string, unknown>;
+	if (source.type !== 'policy') return null;
+	return {
+		type: 'policy',
+		action: typeof source.action === 'string' ? source.action : undefined,
+		policy: isPolicyName(source.policy) ? source.policy : undefined,
+		value: isPolicyValue(source.value) || typeof source.value === 'string' ? source.value : undefined,
+		placement: typeof source.placement === 'string' ? source.placement : undefined,
+	};
+}
+
+function policyChoices(game: ReturnType<typeof useGameController>['game'], effect: PendingPolicyEffect) {
+	const policies = effect.policy ? [effect.policy] : (Object.values(PolicyEnum) as PolicyName[]);
+	return policies
+		.map(policy => ({
+			policy,
+			values: policyValuesForEffect(game, effect, policy),
+		}))
+		.filter(item => item.values.length);
+}
+
+function policyValuesForEffect(
+	game: ReturnType<typeof useGameController>['game'],
+	effect: PendingPolicyEffect,
+	policy: PolicyName,
+) {
+	if (effect.action === 'propose' && game.data.board.policyProposals[policy]) return [];
+	const current = game.data.board.policies[policy];
+	const values =
+		effect.placement === 'any-section'
+			? ([0, 1, 2] as PolicyValue[])
+			: ([current - 1, current + 1].filter(item => item >= 0 && item <= 2) as PolicyValue[]);
+	return values.filter(item => item !== current);
+}
+
+function isPolicyName(value: unknown): value is PolicyName {
+	return Object.values(PolicyEnum).includes(value as PolicyName);
+}
+
+function isPolicyValue(value: unknown): value is PolicyValue {
+	return value === 0 || value === 1 || value === 2;
 }
 
 const CardHand: React.FC<{
@@ -2372,6 +2555,36 @@ const EffectChip = styled.span`
 	&[data-applied='true'] {
 		color: ${colors.text};
 		background: rgba(126, 231, 135, 0.16);
+	}
+`;
+
+const CardDecisionRoot = styled.div`
+	display: grid;
+	gap: 0.24rem;
+	padding-top: 0.28rem;
+	border-top: 1px solid rgba(255, 255, 255, 0.1);
+
+	strong {
+		font-size: 0.55rem;
+		text-transform: uppercase;
+		color: ${colors.textMuted};
+	}
+
+	small {
+		color: ${colors.textMuted};
+		font-size: 0.5rem;
+		font-weight: 700;
+	}
+`;
+
+const CardDecisionRow = styled.div`
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 3.2rem auto;
+	gap: 0.22rem;
+
+	select,
+	button {
+		min-width: 0;
 	}
 `;
 

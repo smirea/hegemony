@@ -15,8 +15,11 @@ export interface AppliedCardEffect {
 	targets: string[];
 	amount: number;
 	applied: boolean;
+	effect: StateEffect;
 	note?: string;
 }
+
+export type CardEffectResolution = { type: 'policy'; policy: PolicyName; value: PolicyValue };
 
 interface EffectRuntime {
 	lastCost: number;
@@ -84,6 +87,21 @@ export function isCardRequirementMet(game: Game, roleName: RoleName, requirement
 		default:
 			return false;
 	}
+}
+
+export function resolvePendingCardEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: StateEffect,
+	resolution: CardEffectResolution,
+): AppliedCardEffect[] {
+	if ('condition' in effect && effect.condition && !isCardRequirementMet(game, roleName, effect.condition)) {
+		return [result(effect, [], 0, false, 'condition not met')];
+	}
+	if (effect.type === 'policy' && resolution.type === 'policy') {
+		return resolvePolicyEffect(game, roleName, effect, resolution);
+	}
+	return [result(effect, [], 0, false, 'resolution not supported')];
 }
 
 function applyStateEffect(
@@ -256,6 +274,44 @@ function applyPolicyEffect(game: Game, roleName: RoleName, effect: Extract<State
 	if (effect.action === 'propose')
 		game.data.board.policyProposals[target.policy] = { role: roleName, value: target.value };
 	return [result(effect, [target.policy], target.value, effect.action === 'change' || effect.action === 'propose')];
+}
+
+function resolvePolicyEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: Extract<StateEffect, { type: 'policy' }>,
+	resolution: CardEffectResolution,
+) {
+	if (effect.policy && effect.policy !== resolution.policy) {
+		return [result(effect, [resolution.policy], resolution.value, false, 'wrong policy')];
+	}
+	if (!isPolicyMoveAllowed(game, effect, resolution.policy, resolution.value)) {
+		return [result(effect, [resolution.policy], resolution.value, false, 'illegal policy move')];
+	}
+	if (effect.action === 'change') {
+		game.data.board.policies[resolution.policy] = resolution.value;
+		return [result(effect, [resolution.policy], resolution.value, true)];
+	}
+	if (effect.action === 'propose') {
+		if (game.data.board.policyProposals[resolution.policy]) {
+			return [result(effect, [resolution.policy], resolution.value, false, 'policy already proposed')];
+		}
+		game.data.board.policyProposals[resolution.policy] = { role: roleName, value: resolution.value };
+		return [result(effect, [resolution.policy], resolution.value, true)];
+	}
+	return [result(effect, [resolution.policy], resolution.value, false, 'policy action not supported')];
+}
+
+function isPolicyMoveAllowed(
+	game: Game,
+	effect: Extract<StateEffect, { type: 'policy' }>,
+	policy: PolicyName,
+	value: PolicyValue,
+) {
+	const current = game.data.board.policies[policy];
+	if (current === value) return false;
+	if (effect.placement === 'any-section') return true;
+	return Math.abs(current - value) === 1;
 }
 
 function applyLegitimacyEffect(
@@ -491,6 +547,7 @@ function result(
 		targets,
 		amount,
 		applied,
+		effect,
 		note,
 	};
 }
