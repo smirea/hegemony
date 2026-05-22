@@ -189,7 +189,7 @@ function useGameControllerValue(): GameController {
 	const gameRef = React.useRef(game);
 	const phaseEventsRef = React.useRef<PhaseEvent[]>([]);
 	const roomRef = React.useRef<{ roomId: string; playerId: string } | null>(null);
-	const roomRevisionRef = React.useRef(0);
+	const roomRevisionRef = React.useRef<{ roomId: string | null; revision: number }>({ roomId: null, revision: 0 });
 
 	useEffect(() => {
 		gameRef.current = game;
@@ -220,6 +220,8 @@ function useGameControllerValue(): GameController {
 	}, []);
 
 	const applyRoom = React.useCallback((nextRoom: GameRoom) => {
+		const target = roomRef.current;
+		if (target && nextRoom.id !== target.roomId) return;
 		setRoom(nextRoom);
 		setSessionId(nextRoom.sessionId);
 		setActionLog(nextRoom.session?.actions ?? []);
@@ -228,9 +230,10 @@ function useGameControllerValue(): GameController {
 			phaseEventsRef.current = nextPhaseEvents;
 			setPhaseEvents(nextPhaseEvents);
 		}
-		const isNewRevision = nextRoom.revision > roomRevisionRef.current;
-		if (isNewRevision) roomRevisionRef.current = nextRoom.revision;
-		const target = roomRef.current;
+		const tracked = roomRevisionRef.current;
+		const isDifferentRoom = tracked.roomId !== nextRoom.id;
+		const isNewRevision = isDifferentRoom || nextRoom.revision > tracked.revision;
+		if (isNewRevision) roomRevisionRef.current = { roomId: nextRoom.id, revision: nextRoom.revision };
 		if (isNewRevision && nextRoom.gameSnapshot && nextRoom.updatedBy !== target?.playerId) {
 			const nextGame = createGameFromSnapshot(nextRoom.gameSnapshot);
 			gameRef.current = nextGame;
