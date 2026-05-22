@@ -1127,7 +1127,19 @@ const eventCards = [
 		name: 'Local Industries in Turmoil',
 		content:
 			'Local Industries in Turmoil\nProvide 5 money to a class for each operational company it owns.\nNo Action: Middle Class and Capitalist Class lose 1 Legitimacy.\nChoices: Middle Class (Gain 1 Middle Class Legitimacy for every 20 money provided.); Capitalist Class (Gain 2 VP for every 15 money provided.)',
-		stateEffects: [],
+		stateEffects: [
+			{
+				type: 'money',
+				action: 'provide',
+				amount: {
+					type: 'per',
+					amount: 5,
+					per: 'operational-company',
+					target: 'chosen',
+				},
+				target: 'any',
+			},
+		],
 		task: 'Provide 5 money to a class for each operational company it owns.',
 		choices: [
 			{
@@ -1734,7 +1746,19 @@ const eventCards = [
 		name: 'Demand for Pension Reform',
 		content:
 			'Demand for Pension Reform\nProvide money to a class equal to 5 times its population.\nNo Action: Working Class and Middle Class lose 1 Legitimacy.\nChoices: Working Class (Gain 2 VP for every 15 money provided.); Middle Class (Gain 1 Middle Class Legitimacy for every 20 money provided.)',
-		stateEffects: [],
+		stateEffects: [
+			{
+				type: 'money',
+				action: 'provide',
+				amount: {
+					type: 'per',
+					amount: 5,
+					per: 'population',
+					target: 'chosen',
+				},
+				target: 'any',
+			},
+		],
 		task: 'Provide money to a class equal to 5 times its population.',
 		choices: [
 			{

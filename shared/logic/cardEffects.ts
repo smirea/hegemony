@@ -255,7 +255,7 @@ function applyMoneyEffect(
 					canTakeLoans: true,
 				} as any);
 			}
-			return [result(effect, benefitTargets, amount, true)];
+			return effectResultsWithReward(game, roleName, effect.reward, result(effect, benefitTargets, amount, true));
 		}
 		for (const target of targets) game.data.roles[target].data.resources.money.add(amount);
 		for (const source of sources) {
@@ -263,7 +263,12 @@ function applyMoneyEffect(
 				canTakeLoans: true,
 			} as any);
 		}
-		return [result(effect, targets.length ? targets : sources, amount, true)];
+		return effectResultsWithReward(
+			game,
+			roleName,
+			effect.reward,
+			result(effect, targets.length ? targets : sources, amount, true),
+		);
 	}
 
 	if (!amount && effect.action !== 'take-loan') return [result(effect, targets, amount, false, 'zero amount')];
@@ -278,7 +283,12 @@ function applyMoneyEffect(
 			game.data.roles[source].data.resources.money.remove(amount * targetRoles.length, { canTakeLoans: true } as any);
 		}
 	}
-	return [result(effect, targetRoles, amount, targetRoles.length > 0)];
+	return effectResultsWithReward(
+		game,
+		roleName,
+		effect.reward,
+		result(effect, targetRoles, amount, targetRoles.length > 0),
+	);
 }
 
 function applyResourceEffect(
@@ -320,14 +330,14 @@ function applyResourceEffect(
 				for (const source of sources)
 					game.data.roles[source].data.resources[resource]?.remove(amount * benefitTargets.length);
 			}
-			return resourceResultsWithReward(game, roleName, effect, result(effect, benefitTargets, amount, true));
+			return effectResultsWithReward(game, roleName, effect.reward, result(effect, benefitTargets, amount, true));
 		}
 		for (const target of targets) game.data.roles[target].data.resources[resource]?.add(amount);
 		if ((effect.action === 'provide' || effect.source) && !isExternalTarget(effect.source)) {
 			for (const source of sources) game.data.roles[source].data.resources[resource]?.remove(amount * targets.length);
 		}
 		if (effect.action === 'buy') runtime.lastCost = resourceTradeCost(game, sources[0], resource, amount);
-		return resourceResultsWithReward(game, roleName, effect, result(effect, targets, amount, targets.length > 0));
+		return effectResultsWithReward(game, roleName, effect.reward, result(effect, targets, amount, targets.length > 0));
 	}
 
 	if (!amount && effect.amount !== 0) return [result(effect, targets, amount, false, 'zero amount')];
@@ -346,7 +356,12 @@ function applyResourceEffect(
 	if (effect.action === 'sell') {
 		for (const target of targets) game.data.roles[target].data.resources[resource]?.add(amount);
 	}
-	return resourceResultsWithReward(game, roleName, effect, result(effect, targetRoles, amount, targetRoles.length > 0));
+	return effectResultsWithReward(
+		game,
+		roleName,
+		effect.reward,
+		result(effect, targetRoles, amount, targetRoles.length > 0),
+	);
 }
 
 function resourceAmountNeedsInput(effect: Extract<StateEffect, { type: 'resource' }>) {
@@ -357,27 +372,30 @@ function resourceAmountNeedsInput(effect: Extract<StateEffect, { type: 'resource
 	);
 }
 
-function resourceResultsWithReward(
+function effectResultsWithReward(
 	game: Game,
 	roleName: RoleName,
-	effect: Extract<StateEffect, { type: 'resource' }>,
+	reward: Extract<StateEffect, { type: 'resource' | 'money' }>['reward'],
 	applied: AppliedCardEffect,
 ) {
-	if (!applied.applied || !effect.reward || applied.amount <= 0) return [applied];
-	const rewardAmount = Math.floor(applied.amount / (effect.reward.divisor ?? 1)) * effect.reward.amount;
+	if (!applied.applied || !reward || applied.amount <= 0) return [applied];
+	if (reward.type === 'targeted-per-amount') {
+		const target = applied.targets.find(isPlayerClassRole);
+		return effectResultsWithReward(game, roleName, target ? reward.rewards[target] : undefined, applied);
+	}
+	const rewardAmount = Math.floor(applied.amount / (reward.divisor ?? 1)) * reward.amount;
 	if (rewardAmount <= 0) return [applied];
-	if (effect.reward.type === 'victory-points-per-amount') {
+	if (reward.type === 'victory-points-per-amount') {
 		const rewardEffect = {
 			type: 'victory-points',
 			action: 'gain',
 			amount: rewardAmount,
-			target: effect.reward.target ?? 'self',
+			target: reward.target ?? 'self',
 		} satisfies Extract<StateEffect, { type: 'victory-points' }>;
 		return [applied, ...applyScoreEffect(game, roleName, rewardEffect)];
 	}
-	if (effect.reward.type === 'legitimacy-per-amount') {
-		const className =
-			effect.reward.className === 'target' ? applied.targets.find(isPlayerClassRole) : effect.reward.className;
+	if (reward.type === 'legitimacy-per-amount') {
+		const className = reward.className === 'target' ? applied.targets.find(isPlayerClassRole) : reward.className;
 		if (!className) return [applied];
 		const rewardEffect = {
 			type: 'state:legitimacy-increment',
@@ -1241,6 +1259,10 @@ function eventStateEffectWithReward(
 	card: { choices?: Array<{ label: string; reward?: string }> },
 	stateEffect: StateEffect,
 ): StateEffect {
+	if (stateEffect.type === 'money') {
+		const targetedMoneyReward = eventTargetedMoneyReward(card, stateEffect);
+		return targetedMoneyReward ? { ...stateEffect, reward: targetedMoneyReward } : stateEffect;
+	}
 	if (stateEffect.type !== 'resource' || !isResourceName(stateEffect.resource)) return stateEffect;
 	const targetedLegitimacyReward = eventTargetedLegitimacyReward(card, stateEffect);
 	if (targetedLegitimacyReward) return { ...stateEffect, reward: targetedLegitimacyReward };
@@ -1258,6 +1280,44 @@ function eventStateEffectWithReward(
 			amount: Number(match[1]),
 		},
 	};
+}
+
+function eventTargetedMoneyReward(
+	card: { choices?: Array<{ label: string; reward?: string }> },
+	stateEffect: Extract<StateEffect, { type: 'money' }>,
+) {
+	if (stateEffect.action !== 'provide' || stateEffect.target !== 'any') return null;
+	const choices = card.choices ?? [];
+	const rewards = choices.flatMap(choice => {
+		const role = roleFromClassLabel(choice.label);
+		const reward = choice.reward ? moneyProvidedRewardFromText(choice.reward) : null;
+		if (!role || !reward) return [];
+		return [[role, reward] as const];
+	});
+	if (rewards.length !== choices.length) return null;
+	return {
+		type: 'targeted-per-amount',
+		rewards: Object.fromEntries(rewards),
+	} satisfies Extract<StateEffect, { type: 'money' }>['reward'];
+}
+
+function moneyProvidedRewardFromText(text: string) {
+	const victoryPoints = text.match(/^Gain (\d+) VP for every (\d+) money provided\.$/i);
+	if (victoryPoints) {
+		return {
+			type: 'victory-points-per-amount',
+			amount: Number(victoryPoints[1]),
+			divisor: Number(victoryPoints[2]),
+		} satisfies Extract<StateEffect, { type: 'money' }>['reward'];
+	}
+	const legitimacy = text.match(/^Gain (\d+) (?:(.+) )?Legitimacy for every (\d+) money provided\.$/i);
+	if (!legitimacy) return null;
+	return {
+		type: 'legitimacy-per-amount',
+		amount: Number(legitimacy[1]),
+		divisor: Number(legitimacy[3]),
+		className: legitimacy[2] ? (roleFromClassLabel(legitimacy[2]) ?? 'target') : 'target',
+	} satisfies Extract<StateEffect, { type: 'money' }>['reward'];
 }
 
 function eventTargetedLegitimacyReward(

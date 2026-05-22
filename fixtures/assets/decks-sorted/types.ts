@@ -120,7 +120,7 @@ export type StateEffectAmount =
 			round?: 'up' | 'down';
 	  };
 
-export type ResourceEffectReward =
+export type SingleAmountEffectReward =
 	| {
 			type: 'victory-points-per-amount';
 			amount: number;
@@ -134,6 +134,13 @@ export type ResourceEffectReward =
 			className: PlayerClass | 'target';
 	  };
 
+export type AmountEffectReward =
+	| SingleAmountEffectReward
+	| {
+			type: 'targeted-per-amount';
+			rewards: Partial<Record<PlayerClass, SingleAmountEffectReward>>;
+	  };
+
 export type StateEffect =
 	| {
 			type: 'resource';
@@ -142,7 +149,7 @@ export type StateEffect =
 			amount: StateEffectAmount;
 			target?: TargetRole | 'foreign-market' | 'market' | 'supply';
 			source?: TargetRole | 'foreign-market' | 'bank' | 'supply';
-			reward?: ResourceEffectReward;
+			reward?: AmountEffectReward;
 			condition?: CardRequirement;
 	  }
 	| {
@@ -151,6 +158,7 @@ export type StateEffect =
 			amount: StateEffectAmount;
 			target?: TargetRole | 'supply';
 			source?: TargetRole | 'bank' | 'supply';
+			reward?: AmountEffectReward;
 			condition?: CardRequirement;
 	  }
 	| {

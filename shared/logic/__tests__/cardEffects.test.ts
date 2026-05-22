@@ -1432,6 +1432,50 @@ test('resolves operational-company fractions for event resource tasks', () => {
 	]);
 });
 
+test('resolves targeted event money rewards from the provided amount', () => {
+	const game = setupGame();
+	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-5-4';
+	game.data.roles.state.data.eventDeck.drawById(eventId);
+	game.data.roles.state.data.eventCards = [eventId];
+	const money = game.data.roles.state.data.resources.money.value;
+	const score = game.data.roles.state.data.score;
+	const amount = game.data.roles.workingClass.getPopulation() * 5;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
+	);
+	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
+		type: 'event',
+		cardId: eventId,
+	});
+	const resolved = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
+		type: 'target-role',
+		role: RoleEnum.workingClass,
+	});
+
+	expect(resolved[0]).toMatchObject({
+		type: 'money',
+		action: 'provide',
+		applied: true,
+		targets: [RoleEnum.workingClass],
+		amount,
+	});
+	expect(resolved[1]).toMatchObject({
+		type: 'victory-points',
+		action: 'gain',
+		applied: true,
+		targets: [RoleEnum.state],
+		amount: Math.floor(amount / 15) * 2,
+	});
+	expect(game.data.roles.state.data.resources.money.value).toBe(money - amount);
+	expect(game.data.roles.state.data.score).toBe(score + Math.floor(amount / 15) * 2);
+	expect(game.data.roles.state.data.benefits.workingClass).toEqual([
+		{ type: 'resource', resource: ResourceEnum.money, amount },
+	]);
+});
+
 test('performs selected event cards with parsed choice rewards', () => {
 	const game = setupGame();
 	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-2';
