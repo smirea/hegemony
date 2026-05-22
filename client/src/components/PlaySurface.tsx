@@ -884,6 +884,11 @@ type PendingTargetRoleEffect = {
 	roles: PlayerClassRole[];
 };
 
+type PendingStorageResourceEffect = {
+	type: 'storage-resource';
+	resources: readonly TradeableResource[];
+};
+
 const CardEffectStatus: React.FC<{ role: RoleName; canResolve: boolean }> = ({ role, canResolve }) => {
 	const { actionLog, game } = useGameController();
 	const action = actionLog
@@ -902,7 +907,8 @@ const CardEffectStatus: React.FC<{ role: RoleName; canResolve: boolean }> = ({ r
 		index =>
 			!!pendingPolicyEffect(effects[index]) ||
 			!!pendingChoiceEffect(effects[index]) ||
-			!!pendingTargetRoleEffect(effects[index], game),
+			!!pendingTargetRoleEffect(effects[index], game) ||
+			!!pendingStorageResourceEffect(effects[index]),
 	);
 	return (
 		<CardEffectResult data-pending={pending.length > 0}>
@@ -945,12 +951,16 @@ const CardEffectDecision: React.FC<{
 	const policySource = pendingPolicyEffect(effect);
 	const choiceSource = pendingChoiceEffect(effect);
 	const targetRoleSource = pendingTargetRoleEffect(effect, game);
+	const storageResourceSource = pendingStorageResourceEffect(effect);
 	const policyOptions = policySource ? policyChoices(game, policySource) : [];
 	const [policy, setPolicy] = React.useState<PolicyName>(policyOptions[0]?.policy ?? PolicyEnum.fiscalPolicy);
 	const [value, setValue] = React.useState<PolicyValue>(policyOptions[0]?.values[0] ?? 0);
 	const [optionIndex, setOptionIndex] = React.useState(0);
 	const [targetRole, setTargetRole] = React.useState<PlayerClassRole>(
 		targetRoleSource?.roles[0] ?? RoleEnum.workingClass,
+	);
+	const [storageResource, setStorageResource] = React.useState<TradeableResource>(
+		storageResourceSource?.resources[0] ?? ResourceEnum.food,
 	);
 	const [error, setError] = React.useState<string | null>(null);
 	const policyChoice = policyOptions.find(item => item.policy === policy) ?? policyOptions[0];
@@ -974,7 +984,14 @@ const CardEffectDecision: React.FC<{
 		if (!targetRoleSource.roles.includes(targetRole)) setTargetRole(targetRoleSource.roles[0]);
 	}, [targetRoleSource, targetRole]);
 
-	if (!policySource && !choiceSource && !targetRoleSource) {
+	React.useEffect(() => {
+		if (!storageResourceSource?.resources.length) return;
+		if (!storageResourceSource.resources.includes(storageResource)) {
+			setStorageResource(storageResourceSource.resources[0]);
+		}
+	}, [storageResourceSource, storageResource]);
+
+	if (!policySource && !choiceSource && !targetRoleSource && !storageResourceSource) {
 		return (
 			<CardDecisionRoot data-testid='card-effect-decision'>
 				<small>Manual table input still needed.</small>
@@ -1039,6 +1056,46 @@ const CardEffectDecision: React.FC<{
 								controller.resolveCardEffect(playId, effectIndex, {
 									type: 'target-role',
 									role: targetRole,
+								});
+								setError(null);
+							} catch (e) {
+								setError(e instanceof Error ? e.message : String(e));
+							}
+						}}
+					>
+						Apply
+					</button>
+				</CardDecisionRow>
+				{error ? <small>{error}</small> : null}
+			</CardDecisionRoot>
+		);
+	}
+
+	if (storageResourceSource) {
+		return (
+			<CardDecisionRoot data-testid='card-effect-decision'>
+				<strong>Build storage</strong>
+				<CardDecisionRow>
+					<select
+						value={storageResource}
+						onChange={event => setStorageResource(event.target.value as TradeableResource)}
+					>
+						{storageResourceSource.resources.map(resource => (
+							<option key={resource} value={resource}>
+								{resourceLabels[resource]}
+							</option>
+						))}
+					</select>
+					<button
+						type='button'
+						data-testid='card-effect-decision:apply'
+						disabled={!storageResourceSource.resources.includes(storageResource)}
+						onClick={() => {
+							try {
+								if (!storageResourceSource.resources.includes(storageResource)) return;
+								controller.resolveCardEffect(playId, effectIndex, {
+									type: 'storage-resource',
+									resource: storageResource,
 								});
 								setError(null);
 							} catch (e) {
@@ -1190,6 +1247,13 @@ function pendingTargetRoleEffect(
 		return { type: 'target-role', roles };
 	}
 	return null;
+}
+
+function pendingStorageResourceEffect(effect: CardEffectResultPayload): PendingStorageResourceEffect | null {
+	if (!effectNeedsInput(effect) || !effect.effect || typeof effect.effect !== 'object') return null;
+	const source = effect.effect as Record<string, unknown>;
+	if (source.type !== 'storage' || source.resource !== 'any') return null;
+	return { type: 'storage-resource', resources: tradeableResources };
 }
 
 function isPlayerClassRole(role: RoleName): role is PlayerClassRole {

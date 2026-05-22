@@ -354,6 +354,26 @@ test('resolves target class vote effects', () => {
 	expect(game.data.roles.workingClass.data.availableVotingCubes).toBe(available - 2);
 });
 
+test('resolves storage resource choices', () => {
+	const game = setupGame();
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.middleClass,
+		testCard([{ type: 'storage', action: 'build', resource: 'any', target: 'self' }]),
+	);
+
+	expect(pending).toMatchObject({ applied: false, note: 'storage choice needs table input' });
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.middleClass, pending.effect, {
+		type: 'storage-resource',
+		resource: 'food',
+	});
+
+	expect(resolved).toMatchObject({ applied: true, targets: [RoleEnum.middleClass], amount: 1 });
+	expect(game.data.roles.middleClass.data.storage.food).toBe(true);
+});
+
 test('adds voting cubes, legitimacy, storage, and drawn cards', () => {
 	const game = setupGame();
 	const capitalistHand = game.data.roles.capitalist.data.actionHand.length;

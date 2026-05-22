@@ -23,7 +23,8 @@ export interface AppliedCardEffect {
 export type CardEffectResolution =
 	| { type: 'policy'; policy: PolicyName; value: PolicyValue }
 	| { type: 'choice'; optionIndex: number }
-	| { type: 'target-role'; role: PlayerClass };
+	| { type: 'target-role'; role: PlayerClass }
+	| { type: 'storage-resource'; resource: Resource };
 
 interface EffectRuntime {
 	lastCost: number;
@@ -110,6 +111,9 @@ export function resolvePendingCardEffect(
 	}
 	if (resolution.type === 'target-role') {
 		return resolveTargetRoleEffect(game, roleName, effect, resolution);
+	}
+	if (resolution.type === 'storage-resource') {
+		return resolveStorageResourceEffect(game, roleName, effect, resolution);
 	}
 	return [result(effect, [], 0, false, 'resolution not supported')];
 }
@@ -417,6 +421,18 @@ function resolveTargetRoleEffect(
 		});
 	}
 	return [result(effect, [resolution.role], 0, false, 'target class not applicable')];
+}
+
+function resolveStorageResourceEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: StateEffect,
+	resolution: Extract<CardEffectResolution, { type: 'storage-resource' }>,
+) {
+	if (effect.type !== 'storage' || effect.resource !== 'any') {
+		return [result(effect, [resolution.resource], 0, false, 'storage resource not applicable')];
+	}
+	return applyStorageEffect(game, roleName, { ...effect, resource: resolution.resource });
 }
 
 function applyLegitimacyEffect(
