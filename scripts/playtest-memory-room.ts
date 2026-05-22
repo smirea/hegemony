@@ -133,6 +133,91 @@ async function main() {
 	});
 	await publish(game);
 
+	const targetPlayId = crypto.randomUUID();
+	const targetEffects = playCard(game, RoleEnum.state, 'state-action-healthcare-program-1');
+	await logAction(room.sessionId, {
+		type: 'state:playCard',
+		role: RoleEnum.state,
+		label: 'Played HEALTHCARE PROGRAM',
+		payload: {
+			playId: targetPlayId,
+			cardId: 'state-action-healthcare-program-1',
+			effects: targetEffects,
+		},
+	});
+	await publish(game);
+
+	await resolveFirstPendingEffect(game, room.sessionId, {
+		playId: targetPlayId,
+		role: RoleEnum.state,
+		effects: targetEffects,
+		label: 'Resolved target class effect',
+		find: effect => effect.note?.includes('target needs') || false,
+		resolution: { type: 'target-role', role: RoleEnum.workingClass },
+	});
+	await publish(game);
+
+	await resolveFirstPendingEffect(game, room.sessionId, {
+		playId: targetPlayId,
+		role: RoleEnum.state,
+		effects: targetEffects,
+		label: 'Resolved legitimacy class effect',
+		find: effect => effect.note?.includes('legitimacy choice') || false,
+		resolution: { type: 'target-role', role: RoleEnum.workingClass },
+	});
+	await publish(game);
+
+	const storagePlayId = crypto.randomUUID();
+	const storageEffects = playCard(game, RoleEnum.middleClass, 'middle-class-action-growing-business-1');
+	await logAction(room.sessionId, {
+		type: 'middleClass:playCard',
+		role: RoleEnum.middleClass,
+		label: 'Played GROWING BUSINESS',
+		payload: {
+			playId: storagePlayId,
+			cardId: 'middle-class-action-growing-business-1',
+			effects: storageEffects,
+		},
+	});
+	await publish(game);
+
+	await resolveFirstPendingEffect(game, room.sessionId, {
+		playId: storagePlayId,
+		role: RoleEnum.middleClass,
+		effects: storageEffects,
+		label: 'Resolved storage effect',
+		find: effect => effect.note?.includes('storage choice') || false,
+		resolution: { type: 'storage-resource', resource: 'food' },
+	});
+	await publish(game);
+
+	const companyPlayId = crypto.randomUUID();
+	const companyEffects = playCard(game, RoleEnum.middleClass, 'middle-class-action-public-sector-overtime-1');
+	await logAction(room.sessionId, {
+		type: 'middleClass:playCard',
+		role: RoleEnum.middleClass,
+		label: 'Played PUBLIC SECTOR OVERTIME',
+		payload: {
+			playId: companyPlayId,
+			cardId: 'middle-class-action-public-sector-overtime-1',
+			effects: companyEffects,
+		},
+	});
+	await publish(game);
+
+	await resolveFirstPendingEffect(game, room.sessionId, {
+		playId: companyPlayId,
+		role: RoleEnum.middleClass,
+		effects: companyEffects,
+		label: 'Resolved company effect',
+		find: effect => effect.note?.includes('company choice') || false,
+		resolution: { type: 'company', companyId: 's-university-hospital-1' },
+	});
+	await publish(game);
+
+	game.data.currentRoleName = RoleEnum.workingClass;
+	await publish(game);
+
 	room = await getRoom(roomId);
 	verifyRoom(room);
 	console.log(
@@ -192,6 +277,34 @@ function pendingChoiceEffect(effect: AppliedCardEffect) {
 	if (effect.applied || effect.effect.type !== 'choice') return null;
 	if (!effect.note?.includes('choice needs')) return null;
 	return effect.effect;
+}
+
+async function resolveFirstPendingEffect(
+	game: Game,
+	sessionId: string,
+	input: {
+		playId: string;
+		role: RoleName;
+		effects: AppliedCardEffect[];
+		label: string;
+		find: (effect: AppliedCardEffect) => boolean;
+		resolution: CardEffectResolution;
+	},
+) {
+	const effectIndex = input.effects.findIndex(input.find);
+	if (effectIndex === -1) throw new Error(`Expected pending effect for ${input.label}`);
+	const effects = resolvePendingCardEffect(game, input.role, input.effects[effectIndex].effect, input.resolution);
+	await logAction(sessionId, {
+		type: `${input.role}:resolveCardEffect`,
+		role: input.role,
+		label: input.label,
+		payload: {
+			playId: input.playId,
+			effectIndex,
+			resolution: input.resolution,
+			effects,
+		},
+	});
 }
 
 function choosePolicyResolution(
@@ -266,12 +379,29 @@ function verifyRoom(room: Room) {
 	if (!room.session.actions.some(action => action.label === 'Resolved choice effect')) {
 		throw new Error('Missing resolved choice effect action');
 	}
+	for (const label of [
+		'Resolved target class effect',
+		'Resolved legitimacy class effect',
+		'Resolved storage effect',
+		'Resolved company effect',
+	]) {
+		if (!room.session.actions.some(action => action.label === label)) throw new Error(`Missing ${label}`);
+	}
 	const proposal = room.gameSnapshot.board.policyProposals.immigration;
 	if (proposal?.role !== RoleEnum.workingClass || proposal.value !== 1) {
 		throw new Error('Expected Working Class immigration proposal at B');
 	}
 	if (room.gameSnapshot.roles.workingClass.data.score < 5) {
 		throw new Error('Expected Working Class to score the resolved choice reward');
+	}
+	if (room.gameSnapshot.roles.workingClass.data.resources.healthcare.value < 3) {
+		throw new Error('Expected Working Class to receive Healthcare Program resources');
+	}
+	if (room.gameSnapshot.roles.state.data.legitimacy.workingClass <= 2) {
+		throw new Error('Expected State legitimacy to increase for Working Class');
+	}
+	if (!room.gameSnapshot.roles.middleClass.data.storage.food) {
+		throw new Error('Expected Middle Class food storage from Growing Business');
 	}
 	const hydrated = createGameFromSnapshot(room.gameSnapshot);
 	if (hydrated.data.turn !== 2 || hydrated.data.currentRoleName !== RoleEnum.workingClass) {
