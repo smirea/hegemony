@@ -2060,10 +2060,18 @@ function isCardEffectResult(effect: unknown): effect is CardEffectResultPayload 
 	return typeof item.type === 'string' && typeof item.amount === 'number' && typeof item.applied === 'boolean';
 }
 
+function isCardEffectStartAction(type: string) {
+	return type.endsWith(':playCard') || type === 'state:eventAction';
+}
+
+function isCardEffectAction(type: string) {
+	return isCardEffectStartAction(type) || type.endsWith(':resolveCardEffect');
+}
+
 function latestPendingCardEffectSource(actionLog: LoggedAction[], role: RoleName) {
 	for (const action of actionLog.toReversed()) {
 		if (action.role !== role) continue;
-		if (!action.type.endsWith(':playCard') && !action.type.endsWith(':resolveCardEffect')) continue;
+		if (!isCardEffectAction(action.type)) continue;
 		const effects = cardEffectResults(action.payload);
 		const playId = cardPlayId(action.payload);
 		const groupId = cardEffectGroupId(action.payload);
@@ -3483,12 +3491,32 @@ const WorkingClassActions: React.FC<{ safe: (fn: () => void) => void }> = ({ saf
 };
 
 const StateActions: React.FC<{ safe: (fn: () => void) => void }> = ({ safe }) => {
-	const { performTurnAction } = useGameController();
+	const { game, performEventAction, performTurnAction } = useGameController();
+	const events = game.data.roles.state.data.eventCards.map(id => ({
+		id,
+		card: game.data.roles.state.data.eventDeck.getOriginalCard(id),
+	}));
+	const [eventId, setEventId] = React.useState(events[0]?.id ?? '');
 	const [target, setTarget] = React.useState(RoleEnum.workingClass);
 	const [influence, setInfluence] = React.useState(1);
+	React.useEffect(() => {
+		if (!events.some(event => event.id === eventId)) setEventId(events[0]?.id ?? '');
+	}, [eventId, events]);
 	return (
 		<ActionSection>
 			<SectionTitle>State</SectionTitle>
+			<FormRow>
+				<select value={eventId} onChange={event => setEventId(event.target.value)}>
+					{events.map(event => (
+						<option key={event.id} value={event.id}>
+							{event.card.name}
+						</option>
+					))}
+				</select>
+				<button type='button' disabled={!eventId} onClick={() => safe(() => performEventAction(eventId))}>
+					Event
+				</button>
+			</FormRow>
 			<FormRow>
 				<select value={target} onChange={event => setTarget(event.target.value as typeof RoleEnum.workingClass)}>
 					{[RoleEnum.workingClass, RoleEnum.middleClass, RoleEnum.capitalist].map(role => (

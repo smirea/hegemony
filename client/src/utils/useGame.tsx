@@ -88,6 +88,7 @@ interface GameController {
 		payload?: unknown,
 	) => void;
 	playCard: (cardId: ActionCard['id']) => void;
+	performEventAction: (cardId: string) => void;
 	resolveCardEffect: (
 		playId: string,
 		effectIndex: number,
@@ -150,6 +151,14 @@ function cardPlayPayload(payload: unknown): { playId?: string; effects?: Applied
 		playId: typeof item.playId === 'string' ? item.playId : undefined,
 		effects: item.effects.filter(isAppliedCardEffect),
 	};
+}
+
+function isCardEffectStartAction(type: string) {
+	return type.endsWith(':playCard') || type === 'state:eventAction';
+}
+
+function isCardEffectAction(type: string) {
+	return isCardEffectStartAction(type) || type.endsWith(':resolveCardEffect');
 }
 
 function cardEffectGroupId(payload: unknown) {
@@ -528,12 +537,44 @@ function useGameControllerValue(): GameController {
 		[appendLog, game, publishRoomState],
 	);
 
+	const performEventAction = React.useCallback(
+		(cardId: string) => {
+			const currentRoleName = game.data.currentRoleName;
+			if (currentRoleName !== RoleEnum.state) throw new Error('Event Action is only available on the State turn');
+			const role = game.data.roles.state;
+			if (role.data.usedActions.includes('basic')) throw new Error('state already used a main action');
+			if (!role.data.eventCards.includes(cardId)) throw new Error('Event is not on the board');
+			const card = role.data.eventDeck.getOriginalCard(cardId);
+			role.data.usedActions.push('basic');
+			const playId = createPlayId();
+			const effects = resolvePendingCardEffect(
+				game,
+				RoleEnum.state,
+				{ type: 'event', action: 'perform', amount: 1, target: 'event' },
+				{ type: 'event', cardId },
+			);
+			appendLog({
+				type: 'state:eventAction',
+				role: RoleEnum.state,
+				label: `Event: ${card.name}`,
+				payload: {
+					playId,
+					cardId,
+					effects,
+				},
+			});
+			setVersion(v => v + 1);
+			publishRoomState();
+		},
+		[appendLog, game, publishRoomState],
+	);
+
 	const resolveCardEffect = React.useCallback(
 		(playId: string, effectIndex: number, resolution: CardEffectResolution, sourceGroupId?: string) => {
 			const source = actionLog.toReversed().find(action => {
-				if (!action.type.endsWith(':playCard') && !action.type.endsWith(':resolveCardEffect')) return false;
+				if (!isCardEffectAction(action.type)) return false;
 				if (sourceGroupId) return cardEffectGroupId(action.payload) === sourceGroupId;
-				return action.type.endsWith(':playCard') && cardPlayPayload(action.payload)?.playId === playId;
+				return isCardEffectStartAction(action.type) && cardPlayPayload(action.payload)?.playId === playId;
 			});
 			if (!source?.role || !Object.values(RoleEnum).includes(source.role as RoleName)) {
 				throw new Error('Played card effect was not found');
@@ -766,6 +807,7 @@ function useGameControllerValue(): GameController {
 			dismissPhaseReview,
 			performTurnAction,
 			playCard,
+			performEventAction,
 			resolveCardEffect,
 			manualAdjust,
 			finishCurrentRole,
@@ -783,6 +825,7 @@ function useGameControllerValue(): GameController {
 			finishCurrentRole,
 			game,
 			manualAdjust,
+			performEventAction,
 			performTurnAction,
 			playCard,
 			resolveCardEffect,
