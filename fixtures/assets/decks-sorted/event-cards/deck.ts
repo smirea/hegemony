@@ -2084,17 +2084,70 @@ const eventCards = [
 			'Unfair Representation\nProvide 1 personal influence and 2 voting cubes to a class.\nNo Action: Any two classes lose 1 Legitimacy.\nChoices: Working Class (Gain 1 Working Class Legitimacy.); Middle Class (Gain 1 Middle Class Legitimacy.); Capitalist Class (Gain 1 Capitalist Class Legitimacy.)',
 		stateEffects: [
 			{
-				type: 'resource',
-				action: 'provide',
-				resource: 'influence',
-				amount: 1,
-				target: 'any',
-			},
-			{
-				type: 'vote',
-				action: 'add-cubes',
-				amount: 2,
-				target: 'any',
+				type: 'choice',
+				options: ['Working Class', 'Middle Class', 'Capitalist Class'],
+				branches: [
+					[
+						{
+							type: 'resource',
+							action: 'provide',
+							resource: 'influence',
+							amount: 1,
+							target: 'workingClass',
+						},
+						{
+							type: 'vote',
+							action: 'add-cubes',
+							amount: 2,
+							target: 'workingClass',
+						},
+						{
+							type: 'state:legitimacy-increment',
+							className: 'workingClass',
+							value: 1,
+						},
+					],
+					[
+						{
+							type: 'resource',
+							action: 'provide',
+							resource: 'influence',
+							amount: 1,
+							target: 'middleClass',
+						},
+						{
+							type: 'vote',
+							action: 'add-cubes',
+							amount: 2,
+							target: 'middleClass',
+						},
+						{
+							type: 'state:legitimacy-increment',
+							className: 'middleClass',
+							value: 1,
+						},
+					],
+					[
+						{
+							type: 'resource',
+							action: 'provide',
+							resource: 'influence',
+							amount: 1,
+							target: 'capitalist',
+						},
+						{
+							type: 'vote',
+							action: 'add-cubes',
+							amount: 2,
+							target: 'capitalist',
+						},
+						{
+							type: 'state:legitimacy-increment',
+							className: 'capitalist',
+							value: 1,
+						},
+					],
+				],
 			},
 		],
 		task: 'Provide 1 personal influence and 2 voting cubes to a class.',

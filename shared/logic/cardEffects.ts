@@ -1929,6 +1929,7 @@ function eventChoicesAreResolvedByTargetedStateEffect(card: {
 	stateEffects?: StateEffect[];
 }) {
 	return (card.stateEffects ?? []).some(stateEffect => {
+		if (stateEffect.type === 'choice') return true;
 		if (stateEffect.type === 'money' && stateEffect.targetCount) return true;
 		if (stateEffect.type !== 'resource' && stateEffect.type !== 'resource-combination') return false;
 		return !!eventTargetedFixedLegitimacyReward(card, stateEffect);

@@ -1571,6 +1571,67 @@ test('resolves event voting cube splits with targeted rewards', () => {
 	expect(game.data.roles.state.data.legitimacy.capitalist).toBe(capitalistLegitimacy + 1);
 });
 
+test('resolves bundled event class choices with resources and voting cubes', () => {
+	const game = setupGame();
+	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-3-5';
+	game.data.roles.state.data.eventDeck.drawById(eventId);
+	game.data.roles.state.data.eventCards = [eventId];
+	const influence = game.data.roles.state.data.resources.influence.value;
+	const workingAvailable = game.data.roles.workingClass.data.availableVotingCubes;
+	const legitimacy = game.data.roles.state.data.legitimacy.workingClass;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
+	);
+	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
+		type: 'event',
+		cardId: eventId,
+	});
+
+	expect(effects).toHaveLength(2);
+	expect(effects[1]).toMatchObject({
+		type: 'choice',
+		applied: false,
+		note: 'choice needs table input',
+	});
+
+	const resolved = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
+		type: 'choice',
+		optionIndex: 0,
+	});
+
+	expect(resolved[0]).toMatchObject({ type: 'choice', applied: true, amount: 0, note: 'Working Class' });
+	expect(resolved[1]).toMatchObject({
+		type: 'resource',
+		action: 'provide',
+		applied: true,
+		targets: [RoleEnum.workingClass],
+		amount: 1,
+	});
+	expect(resolved[2]).toMatchObject({
+		type: 'vote',
+		action: 'add-cubes',
+		applied: true,
+		targets: [RoleEnum.workingClass],
+		amount: 2,
+	});
+	expect(resolved[3]).toMatchObject({
+		type: 'state:legitimacy-increment',
+		applied: true,
+		targets: [RoleEnum.workingClass],
+		amount: 1,
+	});
+	expect(game.data.roles.state.data.resources.influence.value).toBe(influence - 1);
+	expect(game.data.roles.workingClass.data.availableVotingCubes).toBe(workingAvailable - 2);
+	expect(game.data.roles.state.data.benefits.workingClass).toEqual([
+		{ type: 'resource', resource: ResourceEnum.influence, amount: 1 },
+		{ type: 'voting-cube', amount: 2 },
+	]);
+	expect(game.data.roles.state.data.legitimacy.workingClass).toBe(legitimacy + 1);
+});
+
 test('resolves target population fractions for event resource tasks', () => {
 	const game = setupGame();
 	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-5-1';
