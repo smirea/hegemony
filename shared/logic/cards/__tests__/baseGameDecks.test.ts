@@ -167,6 +167,7 @@ describe('game deck setup', () => {
 		});
 		game.setupBoard();
 		const state = game.data.roles.state;
+		state.data.eventCards = [];
 		const agendaId = state.data.politicalAgendaCard!;
 		const agenda = state.data.politicalAgendaDeck.getOriginalCard(agendaId);
 		for (const policy of agenda.policies) setPolicy(game, policy);

@@ -801,7 +801,7 @@ export default class Game {
 		this.data.roles.capitalist.data.score += wealthLevel;
 
 		if (this.data.roles.state.active) {
-			this.data.roles.state.discardEvents();
+			this.applyEventPenalties();
 			const legitimacy = Object.values(this.data.roles.state.data.legitimacy).sort((a, b) => a - b);
 			this.data.roles.state.data.score += legitimacy[0] + legitimacy[1];
 			for (const roleName of Object.keys(this.data.roles.state.data.legitimacy) as RoleNameNoState[]) {
@@ -812,6 +812,35 @@ export default class Game {
 			}
 			this.scorePoliticalAgenda();
 		}
+	}
+
+	private applyEventPenalties() {
+		const state = this.data.roles.state;
+		for (const eventId of state.data.eventCards) {
+			const card = state.data.eventDeck.getOriginalCard(eventId);
+			const effects = card.noAction?.stateEffects ?? [];
+			if (effects.length) {
+				for (const effect of effects) {
+					if (effect.type !== 'state:legitimacy-increment' && effect.type !== 'state:legitimacy-decrement') continue;
+					if (effect.className === 'chosen') continue;
+					const value = typeof effect.value === 'number' ? effect.value : 1;
+					if (effect.type === 'state:legitimacy-increment') state.updateLegitimacy(effect.className, value);
+					if (effect.type === 'state:legitimacy-decrement') state.updateLegitimacy(effect.className, -value);
+				}
+			} else if (card.noAction?.text.toLowerCase().includes('any two classes lose 1 legitimacy')) {
+				for (const roleName of this.defaultAnyTwoEventPenaltyTargets()) state.updateLegitimacy(roleName, -1);
+			}
+		}
+		state.discardEvents();
+	}
+
+	private defaultAnyTwoEventPenaltyTargets(): RoleNameNoState[] {
+		return ([RoleEnum.workingClass, RoleEnum.middleClass, RoleEnum.capitalist] as RoleNameNoState[])
+			.toSorted(
+				(a, b) =>
+					this.data.roles.state.data.legitimacy[b] - this.data.roles.state.data.legitimacy[a] || a.localeCompare(b),
+			)
+			.slice(0, 2);
 	}
 
 	private scorePoliticalAgenda() {

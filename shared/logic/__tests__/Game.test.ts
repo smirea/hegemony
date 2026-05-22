@@ -254,6 +254,52 @@ describe('full game flow', () => {
 		expect((game as any).getWinners()).toEqual([RoleEnum.workingClass, RoleEnum.capitalist]);
 	});
 
+	test('applies fixed event no-action penalties before state scoring', async () => {
+		game = await initGame();
+		const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-3-1';
+		game.data.roles.state.data.eventDeck.drawById(eventId);
+		game.data.roles.state.data.eventCards = [eventId];
+		game.data.roles.state.data.legitimacy = {
+			workingClass: 5,
+			middleClass: 5,
+			capitalist: 5,
+		};
+
+		game.scoreRound();
+
+		expect(game.data.roles.state.data.eventCards).toEqual([]);
+		expect(game.data.roles.state.data.eventDiscard).toContain(eventId);
+		expect(game.data.roles.state.data.score).toBe(8);
+		expect(game.data.roles.state.data.legitimacy).toEqual({
+			workingClass: 3,
+			middleClass: 2,
+			capitalist: 2,
+		});
+	});
+
+	test('defaults any-two event no-action penalties to the highest legitimacy classes', async () => {
+		game = await initGame();
+		const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-1';
+		game.data.roles.state.data.eventDeck.drawById(eventId);
+		game.data.roles.state.data.eventCards = [eventId];
+		game.data.roles.state.data.legitimacy = {
+			workingClass: 2,
+			middleClass: 8,
+			capitalist: 6,
+		};
+
+		game.scoreRound();
+
+		expect(game.data.roles.state.data.eventCards).toEqual([]);
+		expect(game.data.roles.state.data.eventDiscard).toContain(eventId);
+		expect(game.data.roles.state.data.score).toBe(7);
+		expect(game.data.roles.state.data.legitimacy).toEqual({
+			workingClass: 1,
+			middleClass: 4,
+			capitalist: 3,
+		});
+	});
+
 	test('plays five complete rounds with basic pass and free skip actions', async () => {
 		game = await initGame([RoleEnum.capitalist, RoleEnum.workingClass], {
 			setupBoard: false,
