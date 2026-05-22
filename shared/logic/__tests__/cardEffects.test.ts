@@ -1369,6 +1369,79 @@ test('resolves event resource target splits with targeted rewards', () => {
 	]);
 });
 
+test('resolves fixed-count event money target selections with chosen rewards', () => {
+	const game = setupGame();
+	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-1-2';
+	game.data.roles.state.data.eventDeck.drawById(eventId);
+	game.data.roles.state.data.eventCards = [eventId];
+	const money = game.data.roles.state.data.resources.money.value;
+	const workingLegitimacy = game.data.roles.state.data.legitimacy.workingClass;
+	const middleLegitimacy = game.data.roles.state.data.legitimacy.middleClass;
+	const capitalistLegitimacy = game.data.roles.state.data.legitimacy.capitalist;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
+	);
+	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
+		type: 'event',
+		cardId: eventId,
+	});
+
+	expect(effects).toHaveLength(2);
+	expect(effects[1]).toMatchObject({
+		type: 'money',
+		action: 'provide',
+		applied: false,
+		amount: 25,
+		note: 'money target selection needs table input',
+	});
+
+	const resolved = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
+		type: 'money-target-selection',
+		targets: [RoleEnum.workingClass, RoleEnum.middleClass],
+	});
+
+	expect(resolved[0]).toMatchObject({
+		type: 'money',
+		action: 'provide',
+		applied: true,
+		targets: [RoleEnum.workingClass],
+		amount: 25,
+	});
+	expect(resolved[1]).toMatchObject({
+		type: 'state:legitimacy-increment',
+		applied: true,
+		targets: [RoleEnum.workingClass],
+		amount: 1,
+	});
+	expect(resolved[2]).toMatchObject({
+		type: 'money',
+		action: 'provide',
+		applied: true,
+		targets: [RoleEnum.middleClass],
+		amount: 25,
+	});
+	expect(resolved[3]).toMatchObject({
+		type: 'state:legitimacy-increment',
+		applied: true,
+		targets: [RoleEnum.middleClass],
+		amount: 1,
+	});
+	expect(game.data.roles.state.data.resources.money.value).toBe(money - 50);
+	expect(game.data.roles.state.data.benefits.workingClass).toEqual([
+		{ type: 'resource', resource: ResourceEnum.money, amount: 25 },
+	]);
+	expect(game.data.roles.state.data.benefits.middleClass).toEqual([
+		{ type: 'resource', resource: ResourceEnum.money, amount: 25 },
+	]);
+	expect(game.data.roles.state.data.benefits.capitalist).toEqual([]);
+	expect(game.data.roles.state.data.legitimacy.workingClass).toBe(workingLegitimacy + 1);
+	expect(game.data.roles.state.data.legitimacy.middleClass).toBe(middleLegitimacy + 1);
+	expect(game.data.roles.state.data.legitimacy.capitalist).toBe(capitalistLegitimacy);
+});
+
 test('resolves event resource purchases split across source classes', () => {
 	const game = setupGame();
 	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-3-1';

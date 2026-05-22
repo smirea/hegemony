@@ -1010,6 +1010,13 @@ type PendingResourceTargetSplitEffect = {
 	max: number;
 };
 
+type PendingMoneyTargetSelectionEffect = {
+	type: 'money-target-selection';
+	targets: Array<{ id: PlayerClassRole; label: string }>;
+	targetCount: number;
+	amount: number;
+};
+
 type PendingVoteTargetSplitEffect = {
 	type: 'vote-target-split';
 	targets: Array<{ id: PlayerClassRole; label: string; available: number }>;
@@ -1108,6 +1115,7 @@ const CardEffectDecision: React.FC<{
 	const resourceCombinationSource = pendingResourceCombinationEffect(effect, game, role);
 	const resourceSourceSplitSource = pendingResourceSourceSplitEffect(effect, game, role);
 	const resourceTargetSplitSource = pendingResourceTargetSplitEffect(effect, game);
+	const moneyTargetSelectionSource = pendingMoneyTargetSelectionEffect(effect, game);
 	const voteTargetSplitSource = pendingVoteTargetSplitEffect(effect, game);
 	const storageResourceSource = pendingStorageResourceEffect(effect);
 	const companySource = pendingCompanyEffect(effect, game, role);
@@ -1141,6 +1149,7 @@ const CardEffectDecision: React.FC<{
 	const [combinationAmounts, setCombinationAmounts] = React.useState<Record<string, number>>({});
 	const [sourceSplitAmounts, setSourceSplitAmounts] = React.useState<Record<string, number>>({});
 	const [targetSplitAmounts, setTargetSplitAmounts] = React.useState<Record<string, number>>({});
+	const [moneySelectionTargets, setMoneySelectionTargets] = React.useState<PlayerClassRole[]>([]);
 	const [voteSplitAmounts, setVoteSplitAmounts] = React.useState<Record<string, number>>({});
 	const [storageResource, setStorageResource] = React.useState<TradeableResource>(
 		storageResourceSource?.resources[0] ?? ResourceEnum.food,
@@ -1187,6 +1196,9 @@ const CardEffectDecision: React.FC<{
 	const resourceTargetSplitSignature = resourceTargetSplitSource
 		? `${resourceTargetSplitSource.resource}:${resourceTargetSplitSource.max}:${resourceTargetSplitSource.targets.map(target => target.id).join('|')}`
 		: '';
+	const moneyTargetSelectionSignature = moneyTargetSelectionSource
+		? `${moneyTargetSelectionSource.amount}:${moneyTargetSelectionSource.targetCount}:${moneyTargetSelectionSource.targets.map(target => target.id).join('|')}`
+		: '';
 	const voteTargetSplitSignature = voteTargetSplitSource
 		? `${voteTargetSplitSource.total}:${voteTargetSplitSource.targets.map(target => `${target.id}:${target.available}`).join('|')}`
 		: '';
@@ -1216,6 +1228,14 @@ const CardEffectDecision: React.FC<{
 			...current,
 			[target]: Math.max(0, Math.floor(raw || 0)),
 		}));
+	};
+	const toggleMoneySelectionTarget = (target: PlayerClassRole) => {
+		if (!moneyTargetSelectionSource) return;
+		setMoneySelectionTargets(current => {
+			if (current.includes(target)) return current.filter(item => item !== target);
+			if (current.length >= moneyTargetSelectionSource.targetCount) return [...current.slice(1), target];
+			return [...current, target];
+		});
 	};
 
 	React.useEffect(() => {
@@ -1300,6 +1320,15 @@ const CardEffectDecision: React.FC<{
 	}, [resourceTargetSplitSignature, resourceTargetSplitSource]);
 
 	React.useEffect(() => {
+		if (!moneyTargetSelectionSource) return;
+		setMoneySelectionTargets(current =>
+			moneyTargetSelectionValid(moneyTargetSelectionSource, current)
+				? current
+				: defaultMoneySelectionTargets(moneyTargetSelectionSource),
+		);
+	}, [moneyTargetSelectionSignature, moneyTargetSelectionSource]);
+
+	React.useEffect(() => {
 		if (!voteTargetSplitSource) return;
 		setVoteSplitAmounts(current =>
 			voteTargetSplitAmountsValid(voteTargetSplitSource, current)
@@ -1373,6 +1402,7 @@ const CardEffectDecision: React.FC<{
 		!resourceCombinationSource &&
 		!resourceSourceSplitSource &&
 		!resourceTargetSplitSource &&
+		!moneyTargetSelectionSource &&
 		!voteTargetSplitSource &&
 		!storageResourceSource &&
 		!companySource &&
@@ -1918,6 +1948,62 @@ const CardEffectDecision: React.FC<{
 										type: 'resource-target-split',
 										resource: resourceTargetSplitSource.resource,
 										amounts,
+									},
+									sourceGroupId,
+								);
+								setError(null);
+							} catch (e) {
+								setError(e instanceof Error ? e.message : String(e));
+							}
+						}}
+					>
+						Apply
+					</button>
+				</CardDecisionRow>
+				{error ? <small>{error}</small> : null}
+			</CardDecisionRoot>
+		);
+	}
+
+	if (moneyTargetSelectionSource) {
+		const selectedTargets = normalizedMoneySelectionTargets(moneyTargetSelectionSource, moneySelectionTargets);
+		const canApply = moneyTargetSelectionValid(moneyTargetSelectionSource, selectedTargets);
+		return (
+			<CardDecisionRoot data-testid='card-effect-decision'>
+				<strong>Resolve money targets</strong>
+				<DealSplitGrid>
+					<small>
+						{selectedTargets.length}/{moneyTargetSelectionSource.targetCount} classes -{' '}
+						{moneyTargetSelectionSource.amount} money each
+					</small>
+					{moneyTargetSelectionSource.targets.map(target => (
+						<ResourceMixRow key={target.id}>
+							<label>
+								<input
+									type='checkbox'
+									checked={selectedTargets.includes(target.id)}
+									onChange={() => toggleMoneySelectionTarget(target.id)}
+								/>
+								{target.label}
+							</label>
+						</ResourceMixRow>
+					))}
+				</DealSplitGrid>
+				<CardDecisionRow data-mode='choice'>
+					<small>{canApply ? 'Ready' : 'Choose the required number of classes.'}</small>
+					<button
+						type='button'
+						data-testid='card-effect-decision:apply'
+						disabled={!canApply}
+						onClick={() => {
+							try {
+								if (!canApply) return;
+								controller.resolveCardEffect(
+									playId,
+									effectIndex,
+									{
+										type: 'money-target-selection',
+										targets: selectedTargets,
 									},
 									sourceGroupId,
 								);
@@ -2501,6 +2587,7 @@ function effectCanResolve(
 		!!pendingResourceCombinationEffect(effect, game, role) ||
 		!!pendingResourceSourceSplitEffect(effect, game, role) ||
 		!!pendingResourceTargetSplitEffect(effect, game) ||
+		!!pendingMoneyTargetSelectionEffect(effect, game) ||
 		!!pendingVoteTargetSplitEffect(effect, game) ||
 		!!pendingStorageResourceEffect(effect) ||
 		!!pendingCompanyEffect(effect, game, role) ||
@@ -2693,7 +2780,7 @@ function pendingTargetRoleEffect(
 		return { type: 'target-role', roles };
 	}
 	if (
-		(source.type === 'money' ||
+		((source.type === 'money' && typeof source.targetCount !== 'number') ||
 			(source.type === 'resource' && source.split !== true) ||
 			source.type === 'resource-combination' ||
 			(source.type === 'vote' && source.split !== true)) &&
@@ -3033,6 +3120,47 @@ function resourceTargetSplitAmountsInitialized(
 
 function resourceTargetSplitAmountTotal(amounts: Partial<Record<PlayerClassRole, number>>) {
 	return Object.values(amounts).reduce((total, amount) => total + (amount ?? 0), 0);
+}
+
+function pendingMoneyTargetSelectionEffect(
+	effect: CardEffectResultPayload,
+	game: ReturnType<typeof useGameController>['game'],
+): PendingMoneyTargetSelectionEffect | null {
+	if (!effectNeedsInput(effect) || !effect.effect || typeof effect.effect !== 'object') return null;
+	const source = effect.effect as Record<string, unknown>;
+	if (
+		source.type !== 'money' ||
+		source.action !== 'provide' ||
+		source.target !== 'any' ||
+		typeof source.targetCount !== 'number'
+	) {
+		return null;
+	}
+	const targets = game.activeRoleNames.filter(isPlayerClassRole).map(role => ({
+		id: role,
+		label: roleLabels[role],
+	}));
+	const targetCount = Math.max(0, Math.floor(source.targetCount));
+	if (!targets.length || targetCount <= 0) return null;
+	return {
+		type: 'money-target-selection',
+		targets,
+		targetCount,
+		amount: Math.max(0, Math.floor(effect.amount)),
+	};
+}
+
+function defaultMoneySelectionTargets(source: PendingMoneyTargetSelectionEffect) {
+	return source.targets.slice(0, source.targetCount).map(target => target.id);
+}
+
+function normalizedMoneySelectionTargets(source: PendingMoneyTargetSelectionEffect, targets: PlayerClassRole[]) {
+	const allowed = new Set(source.targets.map(target => target.id));
+	return Array.from(new Set(targets)).filter(target => allowed.has(target));
+}
+
+function moneyTargetSelectionValid(source: PendingMoneyTargetSelectionEffect, targets: PlayerClassRole[]) {
+	return normalizedMoneySelectionTargets(source, targets).length === source.targetCount;
 }
 
 function roleCanPriceResource(game: ReturnType<typeof useGameController>['game'], role: RoleName, resource: Resource) {

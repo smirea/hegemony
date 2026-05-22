@@ -170,6 +170,7 @@ export type StateEffect =
 			amount: StateEffectAmount;
 			target?: TargetRole | 'supply';
 			source?: TargetRole | 'bank' | 'supply';
+			targetCount?: number;
 			reward?: AmountEffectReward;
 			condition?: CardRequirement;
 	  }

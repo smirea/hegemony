@@ -491,6 +491,7 @@ const eventCards = [
 				action: 'provide',
 				amount: 25,
 				target: 'any',
+				targetCount: 2,
 			},
 		],
 		task: 'Choose 2 classes. Provide 25 money to each of them.',

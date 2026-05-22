@@ -68,6 +68,10 @@ export type CardEffectResolution =
 			amounts: Partial<Record<PlayerClass, number>>;
 	  }
 	| {
+			type: 'money-target-selection';
+			targets: PlayerClass[];
+	  }
+	| {
 			type: 'vote-target-split';
 			amounts: Partial<Record<PlayerClass, number>>;
 	  }
@@ -193,6 +197,9 @@ export function resolvePendingCardEffect(
 	if (resolution.type === 'resource-target-split') {
 		return resolveResourceTargetSplitEffect(game, roleName, effect, resolution);
 	}
+	if (resolution.type === 'money-target-selection') {
+		return resolveMoneyTargetSelectionEffect(game, roleName, effect, resolution);
+	}
 	if (resolution.type === 'vote-target-split') {
 		return resolveVoteTargetSplitEffect(game, roleName, effect, resolution);
 	}
@@ -269,6 +276,11 @@ function applyMoneyEffect(
 
 	if (runtime.awaitingCompanyBuildCost && amountUsesCost(effect.amount)) {
 		return [result(effect, targets.length ? targets : sources, amount, false, 'company cost needs table input')];
+	}
+	if (moneyTargetSelectionNeedsInput(effect)) {
+		return [
+			result(effect, moneyTargetSelectionTargets(game), amount, false, 'money target selection needs table input'),
+		];
 	}
 
 	if (effect.action === 'provide' || effect.action === 'pay' || effect.action === 'tax') {
@@ -481,6 +493,42 @@ function applyScoreEffect(game: Game, roleName: RoleName, effect: Extract<StateE
 	const amount = resolveAmount(game, roleName, effect.amount, { target: effect.target });
 	for (const target of targets) game.data.roles[target].data.score += effect.action === 'lose' ? -amount : amount;
 	return [result(effect, targets, amount, targets.length > 0)];
+}
+
+function resolveMoneyTargetSelectionEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: StateEffect,
+	resolution: Extract<CardEffectResolution, { type: 'money-target-selection' }>,
+) {
+	if (effect.type !== 'money' || effect.action !== 'provide' || !effect.targetCount || effect.target !== 'any') {
+		return [result(effect, [], 0, false, 'money target selection not applicable')];
+	}
+	const allowedTargets = new Set(moneyTargetSelectionTargets(game));
+	const targets = Array.from(new Set(resolution.targets)).filter(target => allowedTargets.has(target));
+	const amount = resolveAmount(game, roleName, effect.amount, { target: effect.target });
+	if (targets.length !== effect.targetCount) {
+		return [result(effect, targets, amount, false, 'money target count mismatch')];
+	}
+
+	const sources = resolveSourceRoles(game, roleName, effect.source);
+	for (const target of targets)
+		addStateBenefit(game, target, { type: 'resource', resource: ResourceEnum.money, amount });
+	for (const source of sources) {
+		game.data.roles[source].data.resources.money.remove(amount * targets.length, { canTakeLoans: true } as any);
+	}
+
+	return targets.flatMap(target =>
+		effectResultsWithReward(game, roleName, effect.reward, result(effect, [target], amount, true)),
+	);
+}
+
+function moneyTargetSelectionNeedsInput(effect: Extract<StateEffect, { type: 'money' }>) {
+	return effect.action === 'provide' && effect.target === 'any' && typeof effect.targetCount === 'number';
+}
+
+function moneyTargetSelectionTargets(game: Game): PlayerClass[] {
+	return game.activeRoleNames.filter(isPlayerClassRole);
 }
 
 function applyProsperityEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'prosperity' }>) {
@@ -1618,14 +1666,27 @@ function eventTargetedMoneyReward(
 	const rewards = choices.flatMap(choice => {
 		const role = roleFromClassLabel(choice.label);
 		const reward = choice.reward ? moneyProvidedRewardFromText(choice.reward) : null;
-		if (!role || !reward) return [];
-		return [[role, reward] as const];
+		const fixedReward = choice.reward ? fixedChosenMoneyRewardFromText(choice.reward, stateEffect) : null;
+		if (!role || (!reward && !fixedReward)) return [];
+		return [[role, reward ?? fixedReward] as const];
 	});
 	if (rewards.length !== choices.length) return null;
 	return {
 		type: 'targeted-per-amount',
 		rewards: Object.fromEntries(rewards),
 	} satisfies Extract<StateEffect, { type: 'money' }>['reward'];
+}
+
+function fixedChosenMoneyRewardFromText(text: string, stateEffect: Extract<StateEffect, { type: 'money' }>) {
+	if (!stateEffect.targetCount || typeof stateEffect.amount !== 'number') return null;
+	const legitimacy = text.match(/^Gain (\d+) (?:(.+) )?Legitimacy if chosen\.$/i);
+	if (!legitimacy) return null;
+	return {
+		type: 'legitimacy-per-amount',
+		amount: Number(legitimacy[1]),
+		divisor: stateEffect.amount,
+		className: legitimacy[2] ? (roleFromClassLabel(legitimacy[2]) ?? 'target') : 'target',
+	} satisfies SingleAmountEffectReward;
 }
 
 function moneyProvidedRewardFromText(text: string) {
@@ -1800,7 +1861,11 @@ function roleFromClassLabel(label: string): PlayerClass | null {
 	return null;
 }
 
-function eventChoiceEffects(card: { choices?: Array<{ label: string; stateEffects?: StateEffect[] }> }) {
+function eventChoiceEffects(card: {
+	choices?: Array<{ label: string; stateEffects?: StateEffect[] }>;
+	stateEffects?: StateEffect[];
+}) {
+	if (card.stateEffects?.some(stateEffect => stateEffect.type === 'money' && stateEffect.targetCount)) return [];
 	const choices = card.choices?.filter(choice => choice.stateEffects?.length) ?? [];
 	if (!choices.length) return [];
 	return [
