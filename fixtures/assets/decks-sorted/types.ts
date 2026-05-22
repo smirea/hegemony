@@ -150,6 +150,7 @@ export type StateEffect =
 			amount: StateEffectAmount;
 			target?: TargetRole | 'foreign-market' | 'market' | 'supply';
 			source?: TargetRole | 'foreign-market' | 'bank' | 'supply';
+			split?: boolean;
 			reward?: AmountEffectReward;
 			condition?: CardRequirement;
 	  }

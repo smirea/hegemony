@@ -71,6 +71,7 @@ const eventCards = [
 					amount: 3,
 				},
 				target: 'any',
+				split: true,
 			},
 		],
 		task: 'Spend 25 money and provide up to 3 media influence to the classes in any combination.',

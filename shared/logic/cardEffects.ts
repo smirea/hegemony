@@ -63,6 +63,11 @@ export type CardEffectResolution =
 			amounts: Partial<Record<RoleName, number>>;
 	  }
 	| {
+			type: 'resource-target-split';
+			resource: Resource;
+			amounts: Partial<Record<PlayerClass, number>>;
+	  }
+	| {
 			type: 'vote-target-split';
 			amounts: Partial<Record<PlayerClass, number>>;
 	  }
@@ -184,6 +189,9 @@ export function resolvePendingCardEffect(
 	}
 	if (resolution.type === 'resource-source-split') {
 		return resolveResourceSourceSplitEffect(game, roleName, effect, resolution);
+	}
+	if (resolution.type === 'resource-target-split') {
+		return resolveResourceTargetSplitEffect(game, roleName, effect, resolution);
 	}
 	if (resolution.type === 'vote-target-split') {
 		return resolveVoteTargetSplitEffect(game, roleName, effect, resolution);
@@ -329,6 +337,17 @@ function applyResourceEffect(
 		const purchaseSources = resourcePurchaseSources(game, roleName, effect, resource);
 		const amount = resourceSourceSplitLimit(game, roleName, effect, resource, purchaseSources);
 		return [result(effect, purchaseSources, amount, false, 'resource source split needs table input')];
+	}
+	if (resourceTargetSplitNeedsInput(effect)) {
+		return [
+			result(
+				effect,
+				resourceTargetSplitTargets(game),
+				resourceTargetSplitLimit(game, roleName, effect, resource),
+				false,
+				'resource target split needs table input',
+			),
+		];
 	}
 	if (resourceAmountNeedsInput(effect)) {
 		return [result(effect, targets.length ? targets : [resource], 0, false, 'resource amount needs table input')];
@@ -936,12 +955,68 @@ function resolveResourceSourceSplitEffect(
 	return results.length ? results : [result(effect, sources, totalAmount, false, 'zero amount')];
 }
 
+function resolveResourceTargetSplitEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: StateEffect,
+	resolution: Extract<CardEffectResolution, { type: 'resource-target-split' }>,
+) {
+	if (effect.type !== 'resource' || effect.action !== 'provide' || !effect.split) {
+		return [result(effect, [], 0, false, 'resource target split not applicable')];
+	}
+	const resource = effect.resource === 'any' ? resolution.resource : effect.resource;
+	if (!isResourceName(resource)) return [result(effect, [String(resource)], 0, false, 'resource not found')];
+	const targets = resourceTargetSplitTargets(game);
+	const limit = resourceTargetSplitLimit(game, roleName, { ...effect, resource }, resource);
+	const amounts = Object.fromEntries(
+		targets.map(target => [target, Math.max(0, Math.floor(resolution.amounts[target] ?? 0))]),
+	) as Partial<Record<PlayerClass, number>>;
+	const totalAmount = targets.reduce((total, target) => total + (amounts[target] ?? 0), 0);
+	if (totalAmount > limit) return [result(effect, targets, totalAmount, false, 'resource target split exceeds limit')];
+
+	const sources = resolveSourceRoles(game, roleName, effect.source);
+	if (totalAmount) {
+		for (const source of sources) game.data.roles[source].data.resources[resource]?.remove(totalAmount);
+	}
+
+	const results: AppliedCardEffect[] = [];
+	for (const target of targets) {
+		const amount = amounts[target] ?? 0;
+		if (!amount) continue;
+		addStateBenefit(game, target, { type: 'resource', resource, amount });
+		results.push(...effectResultsWithReward(game, roleName, effect.reward, result(effect, [target], amount, true)));
+	}
+	return results.length ? results : [result(effect, targets, 0, true)];
+}
+
 function resourceSourceSplitNeedsInput(effect: Extract<StateEffect, { type: 'resource' }>) {
 	return (
 		effect.action === 'buy' &&
 		effect.source === 'other' &&
 		typeof effect.amount === 'object' &&
 		effect.amount.type === 'up-to'
+	);
+}
+
+function resourceTargetSplitNeedsInput(effect: Extract<StateEffect, { type: 'resource' }>) {
+	return (
+		effect.action === 'provide' && effect.target === 'any' && effect.split === true && isResourceName(effect.resource)
+	);
+}
+
+function resourceTargetSplitTargets(game: Game): PlayerClass[] {
+	return game.activeRoleNames.filter(isPlayerClassRole);
+}
+
+function resourceTargetSplitLimit(
+	game: Game,
+	roleName: RoleName,
+	effect: Extract<StateEffect, { type: 'resource' }>,
+	resource: Resource,
+) {
+	return Math.max(
+		0,
+		resolveAmount(game, roleName, effect.amount, { resource, target: effect.target, source: effect.source }),
 	);
 }
 
