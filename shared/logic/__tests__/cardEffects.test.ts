@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 
 import Game from '../Game';
 import { applyCardEffects, isCardRequirementMet, resolvePendingCardEffect } from '../cardEffects';
-import { PolicyEnum, RoleEnum } from '../types';
+import { PolicyEnum, ResourceEnum, RoleEnum } from '../types';
 
 import type { ActionCard } from '../cards/actionCards';
 
@@ -329,6 +329,73 @@ test('resolves target class resource effects with chosen per amounts', () => {
 	expect(resolved).toMatchObject({ applied: true, targets: [RoleEnum.workingClass], amount: population });
 	expect(game.data.roles.workingClass.data.resources.healthcare.value).toBe(workingHealthcare + population);
 	expect(game.data.roles.state.data.resources.healthcare.value).toBe(stateHealthcare - population);
+});
+
+test('resolves any-resource buy choices with chosen source and amount', () => {
+	const game = setupGame();
+	game.data.roles.middleClass.data.resources.luxury.add(5);
+	const middleLuxury = game.data.roles.middleClass.data.resources.luxury.value;
+	const workingLuxury = game.data.roles.workingClass.data.resources.luxury.value;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.workingClass,
+		testCard([
+			{
+				type: 'resource',
+				action: 'buy',
+				resource: 'any',
+				amount: { type: 'up-to', amount: 'available' },
+				source: 'any',
+				target: 'self',
+			},
+		]),
+	);
+
+	expect(pending).toMatchObject({ applied: false, note: 'resource choice needs table input' });
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.workingClass, pending.effect, {
+		type: 'resource',
+		resource: ResourceEnum.luxury,
+		amount: 2,
+		source: RoleEnum.middleClass,
+	});
+
+	expect(resolved).toMatchObject({ applied: true, targets: [RoleEnum.workingClass], amount: 2 });
+	expect(game.data.roles.workingClass.data.resources.luxury.value).toBe(workingLuxury + 2);
+	expect(game.data.roles.middleClass.data.resources.luxury.value).toBe(middleLuxury - 2);
+});
+
+test('resolves any-resource sell choices with chosen amount', () => {
+	const game = setupGame();
+	game.data.roles.capitalist.data.resources.food.add(4);
+	const food = game.data.roles.capitalist.data.resources.food.value;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.capitalist,
+		testCard([
+			{
+				type: 'resource',
+				action: 'sell',
+				resource: 'any',
+				amount: { type: 'up-to', amount: 'available' },
+				source: 'self',
+				target: 'foreign-market',
+			},
+		]),
+	);
+
+	expect(pending).toMatchObject({ applied: false, note: 'resource choice needs table input' });
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.capitalist, pending.effect, {
+		type: 'resource',
+		resource: ResourceEnum.food,
+		amount: 3,
+	});
+
+	expect(resolved).toMatchObject({ applied: true, targets: [RoleEnum.capitalist], amount: 3 });
+	expect(game.data.roles.capitalist.data.resources.food.value).toBe(food - 3);
 });
 
 test('resolves target class vote effects', () => {

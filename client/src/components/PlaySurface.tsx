@@ -889,6 +889,13 @@ type PendingStorageResourceEffect = {
 	resources: readonly TradeableResource[];
 };
 
+type PendingResourceEffect = {
+	type: 'resource';
+	resources: readonly Resource[];
+	effect: Record<string, unknown>;
+	requiresSource: boolean;
+};
+
 type PendingCompanyEffect = {
 	type: 'company';
 	companies: Array<{ id: string; label: string }>;
@@ -971,6 +978,7 @@ const CardEffectDecision: React.FC<{
 	const policySource = pendingPolicyEffect(effect);
 	const choiceSource = pendingChoiceEffect(effect);
 	const targetRoleSource = pendingTargetRoleEffect(effect, game);
+	const resourceSource = pendingResourceEffect(effect);
 	const storageResourceSource = pendingStorageResourceEffect(effect);
 	const companySource = pendingCompanyEffect(effect, game, role);
 	const workerTypeSource = pendingWorkerTypeEffect(effect, game, role);
@@ -983,6 +991,9 @@ const CardEffectDecision: React.FC<{
 	const [targetRole, setTargetRole] = React.useState<PlayerClassRole>(
 		targetRoleSource?.roles[0] ?? RoleEnum.workingClass,
 	);
+	const [resource, setResource] = React.useState<Resource>(resourceSource?.resources[0] ?? ResourceEnum.food);
+	const [resourceAmount, setResourceAmount] = React.useState(1);
+	const [resourceSourceId, setResourceSourceId] = React.useState('');
 	const [storageResource, setStorageResource] = React.useState<TradeableResource>(
 		storageResourceSource?.resources[0] ?? ResourceEnum.food,
 	);
@@ -1076,6 +1087,7 @@ const CardEffectDecision: React.FC<{
 		!policySource &&
 		!choiceSource &&
 		!targetRoleSource &&
+		!resourceSource &&
 		!storageResourceSource &&
 		!companySource &&
 		!workerTypeSource &&
@@ -1167,6 +1179,78 @@ const CardEffectDecision: React.FC<{
 					</button>
 				</CardDecisionRow>
 				{error ? <small>{error}</small> : null}
+			</CardDecisionRoot>
+		);
+	}
+
+	if (resourceSource) {
+		const selectedResource = resourceSource.resources.includes(resource) ? resource : resourceSource.resources[0];
+		const sourceOptions = resourceSourceOptions(game, role, resourceSource.effect, selectedResource);
+		const selectedSource = resourceSource.requiresSource
+			? (sourceOptions.find(option => option.id === resourceSourceId) ?? sourceOptions[0])
+			: null;
+		const max = resourceAmountMax(game, role, resourceSource.effect, selectedResource, selectedSource?.id);
+		const amount = Math.min(Math.max(1, Math.floor(resourceAmount || 1)), max);
+		const canApply = amount > 0 && (!resourceSource.requiresSource || !!selectedSource);
+		return (
+			<CardDecisionRoot data-testid='card-effect-decision'>
+				<strong>Resolve resource</strong>
+				<CardDecisionRow>
+					<select value={selectedResource} onChange={event => setResource(event.target.value as Resource)}>
+						{resourceSource.resources.map(item => (
+							<option key={item} value={item}>
+								{resourceLabels[item]}
+							</option>
+						))}
+					</select>
+					<input
+						type='number'
+						min={1}
+						max={max}
+						value={amount}
+						onChange={event => setResourceAmount(Number(event.target.value))}
+					/>
+					{resourceSource.requiresSource ? (
+						<select value={selectedSource?.id ?? ''} onChange={event => setResourceSourceId(event.target.value)}>
+							{sourceOptions.map(option => (
+								<option key={option.id} value={option.id}>
+									{option.label}
+								</option>
+							))}
+						</select>
+					) : null}
+					<button
+						type='button'
+						data-testid='card-effect-decision:apply'
+						disabled={!canApply}
+						onClick={() => {
+							try {
+								if (!canApply) return;
+								controller.resolveCardEffect(
+									playId,
+									effectIndex,
+									{
+										type: 'resource',
+										resource: selectedResource,
+										amount,
+										source: selectedSource?.id,
+									},
+									sourceGroupId,
+								);
+								setError(null);
+							} catch (e) {
+								setError(e instanceof Error ? e.message : String(e));
+							}
+						}}
+					>
+						Apply
+					</button>
+				</CardDecisionRow>
+				{error ? (
+					<small>{error}</small>
+				) : resourceSource.requiresSource && !sourceOptions.length ? (
+					<small>No source.</small>
+				) : null}
 			</CardDecisionRoot>
 		);
 	}
@@ -1587,6 +1671,7 @@ function effectCanResolve(
 		!!pendingPolicyEffect(effect) ||
 		!!pendingChoiceEffect(effect) ||
 		!!pendingTargetRoleEffect(effect, game) ||
+		!!pendingResourceEffect(effect) ||
 		!!pendingStorageResourceEffect(effect) ||
 		!!pendingCompanyEffect(effect, game, role) ||
 		!!pendingWorkerTypeEffect(effect, game, role) ||
@@ -1641,6 +1726,77 @@ function pendingTargetRoleEffect(
 		return { type: 'target-role', roles };
 	}
 	return null;
+}
+
+function pendingResourceEffect(effect: CardEffectResultPayload): PendingResourceEffect | null {
+	if (!effectNeedsInput(effect) || !effect.effect || typeof effect.effect !== 'object') return null;
+	const source = effect.effect as Record<string, unknown>;
+	if (source.type !== 'resource' || (source.resource !== 'any' && source.source !== 'any')) return null;
+	const resources =
+		source.resource === 'any' ? tradeableResources : isResourceName(source.resource) ? [source.resource] : [];
+	if (!resources.length) return null;
+	return {
+		type: 'resource',
+		resources,
+		effect: source,
+		requiresSource: source.source === 'any',
+	};
+}
+
+function resourceSourceOptions(
+	game: ReturnType<typeof useGameController>['game'],
+	role: RoleName,
+	effect: Record<string, unknown>,
+	resource: Resource,
+) {
+	if (effect.source !== 'any') return [];
+	return (Object.values(RoleEnum) as RoleName[])
+		.filter(sourceRole => sourceRole === RoleEnum.state || game.data.roles[sourceRole].active)
+		.filter(sourceRole => resourceAvailable(game, role, sourceRole, resource) > 0)
+		.map(sourceRole => ({
+			id: sourceRole,
+			label: roleLabels[sourceRole],
+		}));
+}
+
+function resourceAmountMax(
+	game: ReturnType<typeof useGameController>['game'],
+	role: RoleName,
+	effect: Record<string, unknown>,
+	resource: Resource,
+	sourceId?: string,
+) {
+	const amount = effect.amount;
+	const available = resourceAvailable(game, role, effect.source === 'any' ? sourceId : effect.source, resource);
+	if (typeof amount === 'number') return Math.max(1, amount);
+	if (amount === 'all') return Math.max(1, available);
+	if (!isObjectRecord(amount)) return 1;
+	if (amount.type === 'up-to') {
+		if (typeof amount.amount === 'number') return Math.max(1, Math.min(amount.amount, available || amount.amount));
+		if (amount.amount === 'available') return Math.max(1, available);
+		if (amount.amount === 'population') return Math.max(1, rolePopulation(game, role));
+	}
+	if (amount.type === 'per' && typeof amount.amount === 'number') {
+		if (amount.per === 'population') return Math.max(1, amount.amount * rolePopulation(game, role));
+		if (amount.per === 'available') return Math.max(1, amount.amount * available);
+	}
+	return 1;
+}
+
+function resourceAvailable(
+	game: ReturnType<typeof useGameController>['game'],
+	role: RoleName,
+	endpoint: unknown,
+	resource: Resource,
+) {
+	if (endpoint === 'foreign-market' || endpoint === 'market' || endpoint === 'supply' || endpoint === 'bank') return 99;
+	const sourceRole = isRoleName(endpoint) ? endpoint : role;
+	return game.data.roles[sourceRole].data.resources[resource]?.value ?? 0;
+}
+
+function rolePopulation(game: ReturnType<typeof useGameController>['game'], role: RoleName) {
+	const roleData = game.data.roles[role] as unknown as { getPopulation?: () => number };
+	return typeof roleData.getPopulation === 'function' ? roleData.getPopulation() : 1;
 }
 
 function pendingStorageResourceEffect(effect: CardEffectResultPayload): PendingStorageResourceEffect | null {
@@ -1831,6 +1987,10 @@ function stableNumberList(previous: number[], next: number[]) {
 
 function isCompanyWorkerType(value: unknown): value is CompanyWorkerType {
 	return typeof value === 'string' && workerTypeOptions.includes(value as CompanyWorkerType);
+}
+
+function isResourceName(value: unknown): value is Resource {
+	return Object.values(ResourceEnum).includes(value as Resource);
 }
 
 function isPlayerClassRole(role: RoleName): role is PlayerClassRole {

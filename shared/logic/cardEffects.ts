@@ -1,6 +1,7 @@
 import Game from './Game';
 import {
 	PolicyEnum,
+	ResourceEnum,
 	RoleEnum,
 	WorkerTypeEnum,
 	type CompanyWorker,
@@ -35,11 +36,20 @@ export type CardEffectResolution =
 	| { type: 'policy'; policy: PolicyName; value: PolicyValue }
 	| { type: 'choice'; optionIndex: number }
 	| { type: 'target-role'; role: PlayerClass }
+	| {
+			type: 'resource';
+			resource: Resource;
+			amount?: number;
+			source?: ResourceEffectEndpoint;
+			target?: ResourceEffectEndpoint;
+	  }
 	| { type: 'storage-resource'; resource: Resource }
 	| { type: 'company'; companyId: string }
 	| { type: 'worker-type'; workerType: CompanyWorkerType; role?: RoleNameWorkingMiddleClass; companyId?: string }
 	| { type: 'worker-assignment'; assignments: WorkerAssignmentResolution[] }
 	| { type: 'worker-selection'; workerIds: CompanyWorker['id'][] };
+
+type ResourceEffectEndpoint = RoleName | 'foreign-market' | 'market' | 'bank' | 'supply';
 
 type WorkerAssignmentResolution =
 	| { target: 'company'; workerId: CompanyWorker['id']; companyId: string }
@@ -130,6 +140,9 @@ export function resolvePendingCardEffect(
 	}
 	if (resolution.type === 'target-role') {
 		return resolveTargetRoleEffect(game, roleName, effect, resolution);
+	}
+	if (resolution.type === 'resource') {
+		return resolveResourceEffect(game, roleName, effect, resolution);
 	}
 	if (resolution.type === 'storage-resource') {
 		return resolveStorageResourceEffect(game, roleName, effect, resolution);
@@ -453,6 +466,29 @@ function resolveTargetRoleEffect(
 		});
 	}
 	return [result(effect, [resolution.role], 0, false, 'target class not applicable')];
+}
+
+function resolveResourceEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: StateEffect,
+	resolution: Extract<CardEffectResolution, { type: 'resource' }>,
+) {
+	if (effect.type !== 'resource') {
+		return [result(effect, [resolution.resource], 0, false, 'resource choice not applicable')];
+	}
+	const resource = effect.resource === 'any' ? resolution.resource : effect.resource;
+	if (!isResourceName(resource)) return [result(effect, [String(resource)], 0, false, 'resource not found')];
+	const resolvedEffect: Extract<StateEffect, { type: 'resource' }> = { ...effect, resource };
+	if (typeof resolution.amount === 'number') resolvedEffect.amount = Math.max(0, Math.floor(resolution.amount));
+	if (effect.source === 'any') {
+		if (!resolution.source) return [result(effect, [resource], 0, false, 'resource source needs table input')];
+		resolvedEffect.source = resolution.source as Extract<StateEffect, { type: 'resource' }>['source'];
+	}
+	if (effect.target === 'any' && resolution.target) {
+		resolvedEffect.target = resolution.target as Extract<StateEffect, { type: 'resource' }>['target'];
+	}
+	return applyResourceEffect(game, roleName, resolvedEffect, { lastCost: 0 });
 }
 
 function resolveStorageResourceEffect(
@@ -779,6 +815,10 @@ function isWorkerOwnerRole(role: RoleName): role is RoleNameWorkingMiddleClass {
 
 function isCompanyWorkerType(value: string): value is CompanyWorkerType {
 	return Object.values(WorkerTypeEnum).includes(value as CompanyWorkerType);
+}
+
+function isResourceName(value: unknown): value is Resource {
+	return Object.values(ResourceEnum).includes(value as Resource);
 }
 
 function errorMessage(error: unknown) {

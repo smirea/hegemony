@@ -278,6 +278,31 @@ async function main() {
 	});
 	await publish(game);
 
+	game.data.roles.middleClass.data.resources.luxury.add(3);
+	const resourcePlayId = crypto.randomUUID();
+	const resourceEffects = playCard(game, RoleEnum.workingClass, 'working-class-action-supplemental-income-program-1');
+	await logAction(room.sessionId, {
+		type: 'workingClass:playCard',
+		role: RoleEnum.workingClass,
+		label: 'Played SUPPLEMENTAL INCOME PROGRAM',
+		payload: {
+			playId: resourcePlayId,
+			cardId: 'working-class-action-supplemental-income-program-1',
+			effects: resourceEffects,
+		},
+	});
+	await publish(game);
+
+	await resolveFirstPendingEffect(game, room.sessionId, {
+		playId: resourcePlayId,
+		role: RoleEnum.workingClass,
+		effects: resourceEffects,
+		label: 'Resolved resource effect',
+		find: effect => effect.note?.includes('resource choice') || false,
+		resolution: { type: 'resource', resource: 'luxury', amount: 2, source: RoleEnum.middleClass },
+	});
+	await publish(game);
+
 	game.data.currentRoleName = RoleEnum.workingClass;
 	await publish(game);
 
@@ -451,6 +476,7 @@ function verifyRoom(room: Room) {
 		'Resolved worker type effect',
 		'Resolved worker assignment effect',
 		'Resolved wage company effect',
+		'Resolved resource effect',
 	]) {
 		if (!room.session.actions.some(action => action.label === label)) throw new Error(`Missing ${label}`);
 	}
@@ -482,6 +508,9 @@ function verifyRoom(room: Room) {
 	}
 	if (hydrated.data.roles.capitalist.company('c-supermarket-2').wages !== 'l3') {
 		throw new Error('Expected Competitive Wages to set the Supermarket to L3');
+	}
+	if (hydrated.data.roles.workingClass.data.resources.luxury.value < 2) {
+		throw new Error('Expected Working Class to receive resolved resource choice luxury');
 	}
 	if (hydrated.data.turn !== 2 || hydrated.data.currentRoleName !== RoleEnum.workingClass) {
 		throw new Error(`Expected turn 2 Working Class, got turn ${hydrated.data.turn} ${hydrated.data.currentRoleName}`);
