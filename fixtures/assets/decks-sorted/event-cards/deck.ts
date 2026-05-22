@@ -154,7 +154,7 @@ const eventCards = [
 		noAction: {
 			text: 'Any two classes lose 1 Legitimacy.',
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-3-1',
@@ -791,6 +791,12 @@ const eventCards = [
 				reward: 'Gain 1 Legitimacy for each class.',
 				stateEffects: [
 					{
+						type: 'money',
+						action: 'provide',
+						amount: 15,
+						target: 'all',
+					},
+					{
 						type: 'state:legitimacy-increment',
 						className: 'workingClass',
 						value: 1,
@@ -811,7 +817,7 @@ const eventCards = [
 		noAction: {
 			text: 'Any two classes lose 1 Legitimacy.',
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-5-2',
