@@ -835,6 +835,7 @@ const CurrentPlayerPanel: React.FC<{
 					Next
 				</PrimaryButton>
 			</PanelHeader>
+			<CardEffectStatus role={role} />
 			{canControl ? (
 				<ActionControls role={role} safe={safe} />
 			) : (
@@ -852,6 +853,53 @@ const CurrentPlayerPanel: React.FC<{
 		</CurrentPanel>
 	);
 };
+
+const CardEffectStatus: React.FC<{ role: RoleName }> = ({ role }) => {
+	const { actionLog } = useGameController();
+	const action = actionLog
+		.toReversed()
+		.find(entry => entry.role === role && entry.type === `${role}:playCard` && cardEffectResults(entry.payload).length);
+	const effects = cardEffectResults(action?.payload);
+	if (!action || !effects.length) return null;
+	const pending = effects.filter(effect => !effect.applied);
+	return (
+		<CardEffectResult data-pending={pending.length > 0}>
+			<div>
+				<strong>{action.label}</strong>
+				<span>
+					{effects.length - pending.length}/{effects.length} automated
+				</span>
+			</div>
+			<EffectChipList>
+				{effects.slice(0, 4).map((effect, index) => (
+					<EffectChip key={`${effect.type}:${effect.action}:${index}`} data-applied={effect.applied}>
+						{effect.action ? `${effect.type} ${effect.action}` : effect.type}
+						{effect.amount ? ` ${effect.amount}` : ''}
+						{effect.note ? ` · ${effect.note}` : ''}
+					</EffectChip>
+				))}
+			</EffectChipList>
+		</CardEffectResult>
+	);
+};
+
+function cardEffectResults(payload: unknown) {
+	const effects = (payload as { effects?: unknown[] } | undefined)?.effects;
+	if (!Array.isArray(effects)) return [];
+	return effects.filter(isCardEffectResult);
+}
+
+function isCardEffectResult(effect: unknown): effect is {
+	type: string;
+	action?: string;
+	amount: number;
+	applied: boolean;
+	note?: string;
+} {
+	if (!effect || typeof effect !== 'object') return false;
+	const item = effect as Record<string, unknown>;
+	return typeof item.type === 'string' && typeof item.amount === 'number' && typeof item.applied === 'boolean';
+}
 
 const CardHand: React.FC<{
 	role: RoleName;
@@ -2260,7 +2308,71 @@ const MarketItem = styled.div`
 
 const CurrentPanel = styled(Panel)`
 	display: grid;
-	grid-template-rows: auto minmax(0, 1fr) auto;
+	grid-template-rows: auto auto minmax(0, 1fr) auto;
+`;
+
+const CardEffectResult = styled.div`
+	display: grid;
+	gap: 0.26rem;
+	padding: 0.34rem;
+	border-radius: 4px;
+	background: rgba(126, 231, 135, 0.08);
+	border: 1px solid rgba(126, 231, 135, 0.22);
+
+	&[data-pending='true'] {
+		background: rgba(255, 190, 92, 0.1);
+		border-color: rgba(255, 190, 92, 0.28);
+	}
+
+	> div:first-of-type {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.45rem;
+		min-width: 0;
+	}
+
+	strong,
+	span {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	strong {
+		font-size: 0.62rem;
+	}
+
+	span {
+		color: ${colors.textMuted};
+		font-size: 0.52rem;
+		font-weight: 800;
+	}
+`;
+
+const EffectChipList = styled.div`
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.18rem;
+	min-width: 0;
+`;
+
+const EffectChip = styled.span`
+	max-width: 100%;
+	padding: 0.14rem 0.24rem;
+	border-radius: 999px;
+	background: rgba(255, 255, 255, 0.12);
+	color: ${colors.textMuted};
+	font-size: 0.48rem;
+	font-weight: 800;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+
+	&[data-applied='true'] {
+		color: ${colors.text};
+		background: rgba(126, 231, 135, 0.16);
+	}
 `;
 
 const ElectionPanel = styled(Panel)`
