@@ -999,6 +999,8 @@ test('resolves business deal card play effects', () => {
 	const money = game.data.roles.capitalist.data.resources.money.value;
 	const food = game.data.roles.capitalist.data.resources.food.value;
 	const luxury = game.data.roles.capitalist.data.resources.luxury.value;
+	const ftzFood = game.data.roles.capitalist.data.freeTradeZoneResources.food.value;
+	const ftzLuxury = game.data.roles.capitalist.data.freeTradeZoneResources.luxury.value;
 	const tariff = card.tariffs[game.data.board.policies.foreignTrade === 0 ? 0 : 1];
 
 	const [pending] = applyCardEffects(
@@ -1017,6 +1019,43 @@ test('resolves business deal card play effects', () => {
 	expect(game.data.board.businessDealCards).not.toContain(cardId);
 	expect(game.data.roles.capitalist.data.resources.food.value).toBe(food + (card.goods.food ?? 0));
 	expect(game.data.roles.capitalist.data.resources.luxury.value).toBe(luxury + (card.goods.luxury ?? 0));
+	expect(game.data.roles.capitalist.data.freeTradeZoneResources.food.value).toBe(ftzFood);
+	expect(game.data.roles.capitalist.data.freeTradeZoneResources.luxury.value).toBe(ftzLuxury);
+	expect(game.data.roles.capitalist.data.resources.money.value).toBe(money - card.cost - tariff);
+});
+
+test('resolves business deal card play effects with free trade zone split', () => {
+	const game = setupGame();
+	const cardId = game.data.board.businessDealCards[0];
+	const card = game.data.board.decks.businessDealDeck.getOriginalCard(cardId);
+	const money = game.data.roles.capitalist.data.resources.money.value;
+	const food = game.data.roles.capitalist.data.resources.food.value;
+	const luxury = game.data.roles.capitalist.data.resources.luxury.value;
+	const ftzFood = game.data.roles.capitalist.data.freeTradeZoneResources.food.value;
+	const ftzLuxury = game.data.roles.capitalist.data.freeTradeZoneResources.luxury.value;
+	const tariff = card.tariffs[game.data.board.policies.foreignTrade === 0 ? 0 : 1];
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.capitalist,
+		testCard([{ type: 'card', action: 'play', amount: 1, deck: 'business-deal-cards' }]),
+	);
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.capitalist, pending.effect, {
+		type: 'card',
+		cardId,
+		storage: { food: 0, luxury: 1 },
+		freeTradeZone: { food: card.goods.food ?? 0, luxury: (card.goods.luxury ?? 0) - 1 },
+	});
+
+	expect(resolved).toMatchObject({ applied: true, targets: [cardId] });
+	expect(game.data.board.businessDealCards).not.toContain(cardId);
+	expect(game.data.roles.capitalist.data.resources.food.value).toBe(food);
+	expect(game.data.roles.capitalist.data.resources.luxury.value).toBe(luxury + 1);
+	expect(game.data.roles.capitalist.data.freeTradeZoneResources.food.value).toBe(ftzFood + (card.goods.food ?? 0));
+	expect(game.data.roles.capitalist.data.freeTradeZoneResources.luxury.value).toBe(
+		ftzLuxury + (card.goods.luxury ?? 0) - 1,
+	);
 	expect(game.data.roles.capitalist.data.resources.money.value).toBe(money - card.cost - tariff);
 });
 

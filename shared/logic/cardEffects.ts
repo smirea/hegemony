@@ -36,7 +36,7 @@ export interface AppliedCardEffect {
 export type CardEffectResolution =
 	| { type: 'policy'; policy: PolicyName; value: PolicyValue }
 	| { type: 'choice'; optionIndex: number; cardId?: string }
-	| { type: 'card'; cardId: string }
+	| { type: 'card'; cardId: string; storage?: BusinessDealGoods; freeTradeZone?: BusinessDealGoods }
 	| { type: 'event'; cardId: string }
 	| {
 			type: 'immediate-vote';
@@ -59,6 +59,7 @@ export type CardEffectResolution =
 	| { type: 'worker-selection'; workerIds: CompanyWorker['id'][] };
 
 type ResourceEffectEndpoint = RoleName | 'foreign-market' | 'market' | 'bank' | 'supply';
+type BusinessDealGoods = Partial<Record<typeof ResourceEnum.food | typeof ResourceEnum.luxury, number>>;
 
 type WorkerAssignmentResolution =
 	| { target: 'company'; workerId: CompanyWorker['id']; companyId: string }
@@ -878,7 +879,7 @@ function resolveCardSelectionEffect(
 	if (effect.type !== 'card') return [result(effect, [resolution.cardId], 0, false, 'card choice not applicable')];
 	if (effect.action === 'search') return resolveCompanyCardSearchEffect(game, roleName, effect, resolution.cardId);
 	if (effect.action === 'play' && effect.deck === 'business-deal-cards') {
-		return resolveBusinessDealCardEffect(game, roleName, effect, resolution.cardId);
+		return resolveBusinessDealCardEffect(game, roleName, effect, resolution);
 	}
 	if (effect.action === 'discard' && effect.deck === 'event-cards') {
 		return resolveEventCardDiscardEffect(game, effect, resolution.cardId);
@@ -910,18 +911,37 @@ function resolveBusinessDealCardEffect(
 	game: Game,
 	roleName: RoleName,
 	effect: Extract<StateEffect, { type: 'card' }>,
-	cardId: string,
+	resolution: Extract<CardEffectResolution, { type: 'card' }>,
 ) {
+	const { cardId } = resolution;
 	if (roleName !== RoleEnum.capitalist) return [result(effect, [cardId], 0, false, 'only capitalist can make deals')];
 	if (!game.data.board.businessDealCards.includes(cardId)) {
 		return [result(effect, [cardId], 0, false, 'business deal not available')];
 	}
 	const card = game.data.board.decks.businessDealDeck.getOriginalCard(cardId);
+	const storage = resolution.storage ?? card.goods;
+	const freeTradeZone = resolution.freeTradeZone ?? {};
+	const requested = {
+		food: (storage.food ?? 0) + (freeTradeZone.food ?? 0),
+		luxury: (storage.luxury ?? 0) + (freeTradeZone.luxury ?? 0),
+	};
+	const numbers = [storage.food ?? 0, storage.luxury ?? 0, freeTradeZone.food ?? 0, freeTradeZone.luxury ?? 0];
+	if (!numbers.every(amount => Number.isInteger(amount) && amount >= 0)) {
+		return [result(effect, [cardId], 0, false, 'business deal goods invalid')];
+	}
+	if (requested.food > (card.goods.food ?? 0) || requested.luxury > (card.goods.luxury ?? 0)) {
+		return [result(effect, [cardId], 0, false, 'business deal goods unavailable')];
+	}
+	if (requested.food + requested.luxury === 0) {
+		return [result(effect, [cardId], 0, false, 'business deal goods required')];
+	}
 	const capitalist = game.data.roles.capitalist.data;
 	capitalist.resources.money.remove(card.cost);
-	if (card.goods.food) capitalist.resources.food.add(card.goods.food);
-	if (card.goods.luxury) capitalist.resources.luxury.add(card.goods.luxury);
-	if (card.goods.food || card.goods.luxury) {
+	if (storage.food) capitalist.resources.food.add(storage.food);
+	if (storage.luxury) capitalist.resources.luxury.add(storage.luxury);
+	if (freeTradeZone.food) capitalist.freeTradeZoneResources.food.add(freeTradeZone.food);
+	if (freeTradeZone.luxury) capitalist.freeTradeZoneResources.luxury.add(freeTradeZone.luxury);
+	if (storage.food || storage.luxury) {
 		const tariff =
 			game.data.board.policies.foreignTrade === 0
 				? card.tariffs[0]

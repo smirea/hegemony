@@ -924,7 +924,11 @@ type PendingTargetRoleEffect = {
 
 type PendingCardEffect = {
 	type: 'card';
-	cards: Array<{ id: string; label: string }>;
+	cards: Array<{
+		id: string;
+		label: string;
+		businessDeal?: { food: number; luxury: number; cost: number; tariffs: [number, number] };
+	}>;
 };
 
 type PendingEventEffect = {
@@ -1046,6 +1050,12 @@ const CardEffectDecision: React.FC<{
 	const [optionIndex, setOptionIndex] = React.useState(0);
 	const [choiceCardId, setChoiceCardId] = React.useState(choiceSource?.cards?.[0]?.id ?? '');
 	const [cardId, setCardId] = React.useState(cardSource?.cards[0]?.id ?? '');
+	const [cardDealSplit, setCardDealSplit] = React.useState({
+		storageFood: 0,
+		storageLuxury: 0,
+		freeTradeZoneFood: 0,
+		freeTradeZoneLuxury: 0,
+	});
 	const [eventCardId, setEventCardId] = React.useState(eventSource?.events[0]?.id ?? '');
 	const [immediatePolicy, setImmediatePolicy] = React.useState<PolicyName>(
 		immediateVoteSource?.proposals[0]?.policy ?? PolicyEnum.fiscalPolicy,
@@ -1075,6 +1085,28 @@ const CardEffectDecision: React.FC<{
 	const [error, setError] = React.useState<string | null>(null);
 	const policyChoice = policyOptions.find(item => item.policy === policy) ?? policyOptions[0];
 	const selectedValue = policyChoice?.values.includes(value) ? value : policyChoice?.values[0];
+	const selectedCardForDecision = cardSource?.cards.find(card => card.id === cardId) ?? cardSource?.cards[0];
+	const selectedBusinessDeal = selectedCardForDecision?.businessDeal;
+	const cardDealStorageGoods = cardDealSplit.storageFood + cardDealSplit.storageLuxury;
+	const cardDealTariff =
+		selectedBusinessDeal && cardDealStorageGoods
+			? game.data.board.policies.foreignTrade === 0
+				? selectedBusinessDeal.tariffs[0]
+				: game.data.board.policies.foreignTrade === 1
+					? selectedBusinessDeal.tariffs[1]
+					: 0
+			: 0;
+	const cardDealFoodTotal = cardDealSplit.storageFood + cardDealSplit.freeTradeZoneFood;
+	const cardDealLuxuryTotal = cardDealSplit.storageLuxury + cardDealSplit.freeTradeZoneLuxury;
+	const canResolveSelectedCard =
+		!!selectedCardForDecision &&
+		(!selectedBusinessDeal ||
+			(cardDealFoodTotal <= selectedBusinessDeal.food &&
+				cardDealLuxuryTotal <= selectedBusinessDeal.luxury &&
+				cardDealFoodTotal + cardDealLuxuryTotal > 0));
+	const setCardDealAmount = (key: keyof typeof cardDealSplit, max: number, raw: number) => {
+		setCardDealSplit(current => ({ ...current, [key]: Math.min(Math.max(0, Math.floor(raw || 0)), max) }));
+	};
 
 	React.useEffect(() => {
 		const next = policyOptions[0];
@@ -1098,6 +1130,19 @@ const CardEffectDecision: React.FC<{
 		if (!cardSource?.cards.length) return;
 		if (!cardSource.cards.some(card => card.id === cardId)) setCardId(cardSource.cards[0].id);
 	}, [cardSource, cardId]);
+
+	React.useEffect(() => {
+		if (!selectedBusinessDeal) {
+			setCardDealSplit({ storageFood: 0, storageLuxury: 0, freeTradeZoneFood: 0, freeTradeZoneLuxury: 0 });
+			return;
+		}
+		setCardDealSplit({
+			storageFood: selectedBusinessDeal.food,
+			storageLuxury: selectedBusinessDeal.luxury,
+			freeTradeZoneFood: 0,
+			freeTradeZoneLuxury: 0,
+		});
+	}, [selectedCardForDecision?.id, selectedBusinessDeal?.food, selectedBusinessDeal?.luxury]);
 
 	React.useEffect(() => {
 		if (!eventSource?.events.length) return;
@@ -1246,12 +1291,11 @@ const CardEffectDecision: React.FC<{
 	}
 
 	if (cardSource) {
-		const selectedCard = cardSource.cards.find(card => card.id === cardId) ?? cardSource.cards[0];
 		return (
 			<CardDecisionRoot data-testid='card-effect-decision'>
 				<strong>Resolve card</strong>
 				<CardDecisionRow>
-					<select value={selectedCard?.id ?? ''} onChange={event => setCardId(event.target.value)}>
+					<select value={selectedCardForDecision?.id ?? ''} onChange={event => setCardId(event.target.value)}>
 						{cardSource.cards.map(card => (
 							<option key={card.id} value={card.id}>
 								{card.label}
@@ -1261,16 +1305,25 @@ const CardEffectDecision: React.FC<{
 					<button
 						type='button'
 						data-testid='card-effect-decision:apply'
-						disabled={!selectedCard}
+						disabled={!canResolveSelectedCard}
 						onClick={() => {
 							try {
-								if (!selectedCard) return;
+								if (!canResolveSelectedCard) return;
 								controller.resolveCardEffect(
 									playId,
 									effectIndex,
 									{
 										type: 'card',
-										cardId: selectedCard.id,
+										cardId: selectedCardForDecision.id,
+										storage: selectedBusinessDeal
+											? { food: cardDealSplit.storageFood, luxury: cardDealSplit.storageLuxury }
+											: undefined,
+										freeTradeZone: selectedBusinessDeal
+											? {
+													food: cardDealSplit.freeTradeZoneFood,
+													luxury: cardDealSplit.freeTradeZoneLuxury,
+												}
+											: undefined,
 									},
 									sourceGroupId,
 								);
@@ -1283,6 +1336,59 @@ const CardEffectDecision: React.FC<{
 						Apply
 					</button>
 				</CardDecisionRow>
+				{selectedBusinessDeal ? (
+					<DealSplitGrid>
+						<small>
+							Cost {selectedBusinessDeal.cost} + tariff {cardDealTariff}
+						</small>
+						<DealSplitRow>
+							<span>Food {selectedBusinessDeal.food}</span>
+							<input
+								type='number'
+								min={0}
+								max={selectedBusinessDeal.food}
+								value={cardDealSplit.storageFood}
+								onChange={event =>
+									setCardDealAmount('storageFood', selectedBusinessDeal.food, Number(event.target.value))
+								}
+							/>
+							<input
+								type='number'
+								min={0}
+								max={selectedBusinessDeal.food}
+								value={cardDealSplit.freeTradeZoneFood}
+								onChange={event =>
+									setCardDealAmount('freeTradeZoneFood', selectedBusinessDeal.food, Number(event.target.value))
+								}
+							/>
+						</DealSplitRow>
+						<DealSplitRow>
+							<span>Luxury {selectedBusinessDeal.luxury}</span>
+							<input
+								type='number'
+								min={0}
+								max={selectedBusinessDeal.luxury}
+								value={cardDealSplit.storageLuxury}
+								onChange={event =>
+									setCardDealAmount('storageLuxury', selectedBusinessDeal.luxury, Number(event.target.value))
+								}
+							/>
+							<input
+								type='number'
+								min={0}
+								max={selectedBusinessDeal.luxury}
+								value={cardDealSplit.freeTradeZoneLuxury}
+								onChange={event =>
+									setCardDealAmount('freeTradeZoneLuxury', selectedBusinessDeal.luxury, Number(event.target.value))
+								}
+							/>
+						</DealSplitRow>
+						<DealSplitLegend>
+							<span>Storage</span>
+							<span>FTZ</span>
+						</DealSplitLegend>
+					</DealSplitGrid>
+				) : null}
 				{error ? <small>{error}</small> : null}
 			</CardDecisionRoot>
 		);
@@ -2029,6 +2135,12 @@ function pendingCardEffect(
 			return {
 				id,
 				label: `${card.name} ${card.cost} / F${card.goods.food ?? 0} L${card.goods.luxury ?? 0}`,
+				businessDeal: {
+					food: card.goods.food ?? 0,
+					luxury: card.goods.luxury ?? 0,
+					cost: card.cost,
+					tariffs: card.tariffs,
+				},
 			};
 		});
 		return cards.length ? { type: 'card', cards } : null;
