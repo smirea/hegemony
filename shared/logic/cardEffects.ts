@@ -10,6 +10,7 @@ import {
 	type PolicyValue,
 	type Resource,
 	type RoleName,
+	type RoleNameNoState,
 	type RoleNameWorkingMiddleClass,
 } from './types';
 
@@ -309,11 +310,34 @@ function applyProsperityEffect(game: Game, roleName: RoleName, effect: Extract<S
 function applyVoteEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'vote' }>) {
 	const targets = effect.target === 'bag' ? [roleName] : resolveTargetRoles(game, roleName, effect.target);
 	const amount = resolveAmount(game, roleName, effect.amount ?? 0, { target: effect.target });
+	if (effect.action === 'draw-cubes' || effect.action === 'reveal-cubes') {
+		const drawn = game.drawVotingCubes(amount);
+		game.data.board.revealedVotingCubes.push(...drawn);
+		return [result(effect, drawn, drawn.length, true)];
+	}
+	if (effect.action === 'return-cubes') {
+		const count = effect.amount === 'all' ? game.data.board.revealedVotingCubes.length : amount;
+		const returning = game.data.board.revealedVotingCubes.splice(0, count);
+		for (const cube of returning) game.data.board.votingCubeBag[cube] += 1;
+		return [result(effect, returning, returning.length, true)];
+	}
+	if (effect.action === 'replace-cubes') {
+		const count = Math.min(amount, game.data.board.revealedVotingCubes.length);
+		const replaced = game.data.board.revealedVotingCubes.splice(0, count);
+		for (const cube of replaced) returnVotingCubeToAvailable(game, cube);
+		const added = addVotingCubesToRevealed(game, roleName, count);
+		return [result(effect, [...replaced, ...added], added.length, added.length > 0)];
+	}
 	if (effect.action !== 'add-cubes' && effect.action !== 'remove-cubes') {
 		return [result(effect, targets, amount, false, 'vote effect needs table input')];
 	}
 	if (!targets.length && effect.target === 'any')
 		return [result(effect, [], amount, false, 'target needs table input')];
+	if (effect.action === 'remove-cubes' && effect.target === 'bag' && game.data.board.revealedVotingCubes.length) {
+		const removed = game.data.board.revealedVotingCubes.splice(0, amount);
+		for (const cube of removed) returnVotingCubeToAvailable(game, cube);
+		return [result(effect, removed, removed.length, true)];
+	}
 	for (const target of targets) {
 		if (target === RoleEnum.state) continue;
 		const role = game.data.roles[target] as typeof game.data.roles.workingClass;
@@ -328,6 +352,22 @@ function applyVoteEffect(game: Game, roleName: RoleName, effect: Extract<StateEf
 		}
 	}
 	return [result(effect, targets, amount, targets.length > 0)];
+}
+
+function addVotingCubesToRevealed(game: Game, roleName: RoleName, amount: number) {
+	if (roleName === RoleEnum.state) return [];
+	const cubeRole = roleName as RoleNameNoState;
+	const role = game.data.roles[cubeRole] as typeof game.data.roles.workingClass;
+	const toAdd = Math.min(amount, role.data.availableVotingCubes);
+	role.data.availableVotingCubes -= toAdd;
+	const cubes = Array.from({ length: toAdd }, () => cubeRole);
+	game.data.board.revealedVotingCubes.push(...cubes);
+	return cubes;
+}
+
+function returnVotingCubeToAvailable(game: Game, roleName: RoleNameNoState) {
+	const role = game.data.roles[roleName] as typeof game.data.roles.workingClass;
+	role.data.availableVotingCubes += 1;
 }
 
 function applyPolicyEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'policy' }>) {

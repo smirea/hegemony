@@ -380,6 +380,20 @@ async function main() {
 	});
 	await publish(game);
 
+	const votePlayId = crypto.randomUUID();
+	const voteEffects = playCard(game, RoleEnum.workingClass, 'working-class-action-fake-news-1');
+	await logAction(room.sessionId, {
+		type: 'workingClass:playCard',
+		role: RoleEnum.workingClass,
+		label: 'Played FAKE NEWS',
+		payload: {
+			playId: votePlayId,
+			cardId: 'working-class-action-fake-news-1',
+			effects: voteEffects,
+		},
+	});
+	await publish(game);
+
 	game.data.currentRoleName = RoleEnum.workingClass;
 	await publish(game);
 
@@ -545,6 +559,9 @@ function verifyRoom(room: Room) {
 	if (!room.session.actions.some(action => action.label === 'Resolved choice effect')) {
 		throw new Error('Missing resolved choice effect action');
 	}
+	if (!room.session.actions.some(action => action.label === 'Played FAKE NEWS')) {
+		throw new Error('Missing automated vote reveal action');
+	}
 	for (const label of [
 		'Resolved target class effect',
 		'Resolved legitimacy class effect',
@@ -603,6 +620,9 @@ function verifyRoom(room: Room) {
 	}
 	if (!hydrated.data.roles.state.data.companies.some(company => company.id.startsWith('c-'))) {
 		throw new Error('Expected State to receive a transferred Capitalist company');
+	}
+	if (hydrated.data.board.revealedVotingCubes.length) {
+		throw new Error('Expected automated vote effects to return revealed voting cubes');
 	}
 	if (hydrated.data.turn !== 2 || hydrated.data.currentRoleName !== RoleEnum.workingClass) {
 		throw new Error(`Expected turn 2 Working Class, got turn ${hydrated.data.turn} ${hydrated.data.currentRoleName}`);

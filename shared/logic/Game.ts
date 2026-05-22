@@ -77,6 +77,7 @@ export interface GameState {
 	laborMarketForIncomeTax: PolicyValue | null;
 	board: {
 		votingCubeBag: Record<RoleNameNoState, number>;
+		revealedVotingCubes: RoleNameNoState[];
 		policies: Record<PolicyName, PolicyValue>;
 		policyProposals: Partial<Record<PolicyName, { role: RoleName; value: PolicyValue }>>;
 		availableInfluence: number;
@@ -148,6 +149,7 @@ export default class Game {
 					[RoleEnum.middleClass]: 0,
 					[RoleEnum.capitalist]: 0,
 				},
+				revealedVotingCubes: [],
 				policies: {
 					[PolicyEnum.fiscalPolicy]: 2,
 					[PolicyEnum.laborMarket]: 1,
@@ -668,7 +670,7 @@ export default class Game {
 		}
 	}
 
-	private drawVotingCubes(count: number): RoleNameNoState[] {
+	drawVotingCubes(count: number): RoleNameNoState[] {
 		const result: RoleNameNoState[] = [];
 		const order = [RoleEnum.workingClass, RoleEnum.middleClass, RoleEnum.capitalist] as const;
 		let emptyRefills = 0;

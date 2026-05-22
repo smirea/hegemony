@@ -68,6 +68,7 @@ const allResources = [
 	ResourceEnum.influence,
 ] as const;
 const ownerRoles = [RoleEnum.capitalist, RoleEnum.middleClass, RoleEnum.state] as const;
+const votingRoles = [RoleEnum.workingClass, RoleEnum.middleClass, RoleEnum.capitalist] as const;
 
 const PlaySurface: React.FC = () => {
 	const controller = useGameController();
@@ -383,6 +384,7 @@ const WorkerSlot: React.FC<{ slotType: CompanyWorkerType; worker: CompanyWorker 
 
 const PoliciesPanel: React.FC = () => {
 	const { game } = useGameController();
+	const revealed = game.data.board.revealedVotingCubes;
 	return (
 		<Panel>
 			<PanelTitle>Politics</PanelTitle>
@@ -405,6 +407,28 @@ const PoliciesPanel: React.FC = () => {
 					);
 				})}
 			</PolicyGrid>
+			<VoteBagStrip>
+				{votingRoles.map(role => (
+					<VoteCubeStat key={role} role={role}>
+						<RoleIcon role={role} size={0.95} />
+						<span>{game.data.board.votingCubeBag[role]}</span>
+					</VoteCubeStat>
+				))}
+				{revealed.length ? (
+					<VoteRevealStat>
+						<span>Shown</span>
+						{votingRoles.map(role => {
+							const count = revealed.filter(cube => cube === role).length;
+							return count ? (
+								<VoteCubeStat key={role} role={role}>
+									<RoleIcon role={role} size={0.85} />
+									<span>{count}</span>
+								</VoteCubeStat>
+							) : null;
+						})}
+					</VoteRevealStat>
+				) : null}
+			</VoteBagStrip>
 		</Panel>
 	);
 };
@@ -4072,6 +4096,37 @@ const PolicyCell = styled.div`
 		background: rgba(255, 255, 255, 0.22);
 		color: ${colors.text};
 	}
+`;
+
+const VoteBagStrip = styled.div`
+	display: flex;
+	align-items: center;
+	gap: 0.22rem;
+	margin-top: 0.4rem;
+	min-height: 1.3rem;
+`;
+
+const VoteCubeStat = styled.div<{ role: (typeof votingRoles)[number] }>`
+	display: inline-flex;
+	align-items: center;
+	gap: 0.16rem;
+	min-width: 2.35rem;
+	padding: 0.14rem 0.22rem;
+	border-radius: 4px;
+	background: rgba(${colorsRGBA.board}, 0.68);
+	border: 1px solid ${p => colors.role[p.role]};
+	font-size: 0.58rem;
+	font-weight: 800;
+`;
+
+const VoteRevealStat = styled.div`
+	display: flex;
+	align-items: center;
+	gap: 0.18rem;
+	margin-left: auto;
+	color: ${colors.textMuted};
+	font-size: 0.55rem;
+	text-transform: uppercase;
 `;
 
 const CardThumb = styled.img`

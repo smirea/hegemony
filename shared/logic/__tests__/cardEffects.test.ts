@@ -421,6 +421,65 @@ test('resolves target class vote effects', () => {
 	expect(game.data.roles.workingClass.data.availableVotingCubes).toBe(available - 2);
 });
 
+test('reveals and returns voting cubes for card effects', () => {
+	const game = setupGame();
+	game.data.board.votingCubeBag = {
+		workingClass: 3,
+		middleClass: 0,
+		capitalist: 0,
+	};
+
+	const effects = applyCardEffects(
+		game,
+		RoleEnum.workingClass,
+		testCard([
+			{ type: 'vote', action: 'reveal-cubes', amount: 2, target: 'bag' },
+			{ type: 'vote', action: 'return-cubes', amount: 'all', target: 'bag' },
+		]),
+	);
+
+	expect(effects).toMatchObject([
+		{ applied: true, targets: [RoleEnum.workingClass, RoleEnum.workingClass], amount: 2 },
+		{ applied: true, targets: [RoleEnum.workingClass, RoleEnum.workingClass], amount: 2 },
+	]);
+	expect(game.data.board.votingCubeBag.workingClass).toBe(3);
+	expect(game.data.board.revealedVotingCubes).toEqual([]);
+});
+
+test('removes and replaces revealed voting cubes', () => {
+	const game = setupGame();
+	game.data.board.revealedVotingCubes = [RoleEnum.middleClass, RoleEnum.capitalist];
+	const workingAvailable = game.data.roles.workingClass.data.availableVotingCubes;
+	const middleAvailable = game.data.roles.middleClass.data.availableVotingCubes;
+	const capitalistAvailable = game.data.roles.capitalist.data.availableVotingCubes;
+
+	const [resolved] = applyCardEffects(
+		game,
+		RoleEnum.workingClass,
+		testCard([{ type: 'vote', action: 'replace-cubes', amount: 2, target: 'bag' }]),
+	);
+
+	expect(resolved).toMatchObject({
+		applied: true,
+		targets: [RoleEnum.middleClass, RoleEnum.capitalist, RoleEnum.workingClass, RoleEnum.workingClass],
+		amount: 2,
+	});
+	expect(game.data.board.revealedVotingCubes).toEqual([RoleEnum.workingClass, RoleEnum.workingClass]);
+	expect(game.data.roles.workingClass.data.availableVotingCubes).toBe(workingAvailable - 2);
+	expect(game.data.roles.middleClass.data.availableVotingCubes).toBe(middleAvailable + 1);
+	expect(game.data.roles.capitalist.data.availableVotingCubes).toBe(capitalistAvailable + 1);
+
+	const [removed] = applyCardEffects(
+		game,
+		RoleEnum.workingClass,
+		testCard([{ type: 'vote', action: 'remove-cubes', amount: { type: 'up-to', amount: 1 }, target: 'bag' }]),
+	);
+
+	expect(removed).toMatchObject({ applied: true, targets: [RoleEnum.workingClass], amount: 1 });
+	expect(game.data.board.revealedVotingCubes).toEqual([RoleEnum.workingClass]);
+	expect(game.data.roles.workingClass.data.availableVotingCubes).toBe(workingAvailable - 1);
+});
+
 test('resolves storage resource choices', () => {
 	const game = setupGame();
 
