@@ -254,6 +254,30 @@ async function main() {
 	});
 	await publish(game);
 
+	const wagePlayId = crypto.randomUUID();
+	const wageEffects = playCard(game, RoleEnum.capitalist, 'capitalist-class-action-competitive-wages-1');
+	await logAction(room.sessionId, {
+		type: 'capitalist:playCard',
+		role: RoleEnum.capitalist,
+		label: 'Played COMPETITIVE WAGES',
+		payload: {
+			playId: wagePlayId,
+			cardId: 'capitalist-class-action-competitive-wages-1',
+			effects: wageEffects,
+		},
+	});
+	await publish(game);
+
+	await resolveFirstPendingEffect(game, room.sessionId, {
+		playId: wagePlayId,
+		role: RoleEnum.capitalist,
+		effects: wageEffects,
+		label: 'Resolved wage company effect',
+		find: effect => effect.note?.includes('company choice') || false,
+		resolution: { type: 'company', companyId: 'c-supermarket-2' },
+	});
+	await publish(game);
+
 	game.data.currentRoleName = RoleEnum.workingClass;
 	await publish(game);
 
@@ -426,6 +450,7 @@ function verifyRoom(room: Room) {
 		'Resolved company effect',
 		'Resolved worker type effect',
 		'Resolved worker assignment effect',
+		'Resolved wage company effect',
 	]) {
 		if (!room.session.actions.some(action => action.label === label)) throw new Error(`Missing ${label}`);
 	}
@@ -454,6 +479,9 @@ function verifyRoom(room: Room) {
 	);
 	if (!convenienceStore?.workers.includes(assignedWorker?.id ?? -1)) {
 		throw new Error('Expected Specialization worker assigned to the Middle Class convenience store');
+	}
+	if (hydrated.data.roles.capitalist.company('c-supermarket-2').wages !== 'l3') {
+		throw new Error('Expected Competitive Wages to set the Supermarket to L3');
 	}
 	if (hydrated.data.turn !== 2 || hydrated.data.currentRoleName !== RoleEnum.workingClass) {
 		throw new Error(`Expected turn 2 Working Class, got turn ${hydrated.data.turn} ${hydrated.data.currentRoleName}`);

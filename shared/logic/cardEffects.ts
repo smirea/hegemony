@@ -473,16 +473,46 @@ function resolveCompanyEffect(
 	effect: StateEffect,
 	resolution: Extract<CardEffectResolution, { type: 'company' }>,
 ) {
-	if (effect.type !== 'company' || effect.action !== 'produce') {
+	if (effect.type !== 'company') {
 		return [result(effect, [resolution.companyId], 0, false, 'company action not applicable')];
 	}
-	const { roleName: owner } = game.getCompanyById(resolution.companyId);
+	const { roleName: owner, company } = game.getCompanyById(resolution.companyId);
 	if (!isCompanyEffectTarget(game, roleName, effect.target, owner)) {
 		return [result(effect, [resolution.companyId], 0, false, 'wrong company owner')];
 	}
 	const amount = resolveAmount(game, roleName, effect.amount ?? 1, { target: effect.target });
-	for (let i = 0; i < amount; ++i) game.produceCompanyById(resolution.companyId);
-	return [result(effect, [resolution.companyId], amount, true)];
+	if (effect.action === 'produce') {
+		for (let i = 0; i < amount; ++i) game.produceCompanyById(resolution.companyId);
+		return [result(effect, [resolution.companyId], amount, true)];
+	}
+	if (effect.action === 'adjust-wages') {
+		const wages = companyWageFromAmount(amount);
+		if (!wages) return [result(effect, [resolution.companyId], amount, false, 'wage level not supported')];
+		const isHigher = Number(wages.slice(1)) > Number(company.wages.slice(1));
+		company.wages = wages;
+		if (isHigher) {
+			for (const workerId of company.workers) game.getWorkerById(workerId).worker.committed = true;
+		}
+		return [result(effect, [resolution.companyId], amount, true)];
+	}
+	if (effect.action === 'strike') {
+		company.strike = true;
+		return [result(effect, [resolution.companyId], amount, true)];
+	}
+	if (effect.action === 'add-automation') {
+		if (owner !== RoleEnum.capitalist) return [result(effect, [resolution.companyId], amount, false, 'not capitalist')];
+		const def = game.getCompanyDefinition(company.id);
+		if (def.fullyAutomated || company.automationToken) {
+			return [result(effect, [resolution.companyId], amount, false, 'company already automated')];
+		}
+		if (game.data.roles.capitalist.data.automationTokens < 1) {
+			return [result(effect, [resolution.companyId], amount, false, 'no automation token')];
+		}
+		company.automationToken = true;
+		game.data.roles.capitalist.data.automationTokens -= 1;
+		return [result(effect, [resolution.companyId], 1, true)];
+	}
+	return [result(effect, [resolution.companyId], amount, false, 'company action not applicable')];
 }
 
 function resolveWorkerTypeEffect(
@@ -654,7 +684,12 @@ function applyWorkerEffect(game: Game, roleName: RoleName, effect: Extract<State
 }
 
 function applyCompanyEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'company' }>) {
-	if (effect.action === 'produce') {
+	if (
+		effect.action === 'produce' ||
+		effect.action === 'adjust-wages' ||
+		effect.action === 'strike' ||
+		effect.action === 'add-automation'
+	) {
 		return [
 			result(effect, companyEffectTargets(game, roleName, effect.target), 0, false, 'company choice needs table input'),
 		];
@@ -869,6 +904,11 @@ function isCompanyEffectTarget(
 
 function isCompanyOwnerRole(role: RoleName): role is Exclude<RoleName, typeof RoleEnum.workingClass> {
 	return role !== RoleEnum.workingClass;
+}
+
+function companyWageFromAmount(amount: number) {
+	if (amount === 1 || amount === 2 || amount === 3) return `l${amount}` as const;
+	return null;
 }
 
 function population(game: Game, roleName: RoleName) {

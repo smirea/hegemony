@@ -402,6 +402,74 @@ test('resolves company production choices', () => {
 	expect(game.data.roles.state.data.resources[def.industry].value).toBe(before + def.production);
 });
 
+test('resolves company wage choices', () => {
+	const game = setupGame();
+	const company = game.data.roles.capitalist.company('c-supermarket-2');
+	company.wages = 'l1';
+	for (const workerId of company.workers) game.getWorkerById(workerId).worker.committed = false;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.capitalist,
+		testCard([{ type: 'company', action: 'adjust-wages', target: 'company', amount: 3 }]),
+	);
+
+	expect(pending).toMatchObject({ applied: false, note: 'company choice needs table input' });
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.capitalist, pending.effect, {
+		type: 'company',
+		companyId: company.id,
+	});
+
+	expect(resolved).toMatchObject({ applied: true, targets: [company.id], amount: 3 });
+	expect(company.wages).toBe('l3');
+	for (const workerId of company.workers) expect(game.getWorkerById(workerId).worker.committed).toBe(true);
+});
+
+test('resolves company strike choices', () => {
+	const game = setupGame();
+	const company = game.data.roles.capitalist.company('c-supermarket-2');
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.workingClass,
+		testCard([{ type: 'company', action: 'strike', target: 'company', amount: 1 }]),
+	);
+
+	expect(pending).toMatchObject({ applied: false, note: 'company choice needs table input' });
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.workingClass, pending.effect, {
+		type: 'company',
+		companyId: company.id,
+	});
+
+	expect(resolved).toMatchObject({ applied: true, targets: [company.id], amount: 1 });
+	expect(company.strike).toBe(true);
+});
+
+test('resolves company automation choices', () => {
+	const game = setupGame();
+	const company = game.data.roles.capitalist.company('c-supermarket-2');
+	const tokens = game.data.roles.capitalist.data.automationTokens;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.capitalist,
+		testCard([{ type: 'company', action: 'add-automation', target: 'company', amount: 1 }]),
+	);
+
+	expect(pending).toMatchObject({ applied: false, note: 'company choice needs table input' });
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.capitalist, pending.effect, {
+		type: 'company',
+		companyId: company.id,
+	});
+
+	expect(resolved).toMatchObject({ applied: true, targets: [company.id], amount: 1 });
+	expect(company.automationToken).toBe(true);
+	expect(game.data.roles.capitalist.data.automationTokens).toBe(tokens - 1);
+});
+
 test('resolves worker type choices from supply', () => {
 	const game = setupGame();
 	const workers = game.data.roles.workingClass.data.workers.length;

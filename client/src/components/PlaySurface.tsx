@@ -1583,17 +1583,45 @@ function pendingCompanyEffect(
 ): PendingCompanyEffect | null {
 	if (!effectNeedsInput(effect) || !effect.effect || typeof effect.effect !== 'object') return null;
 	const source = effect.effect as Record<string, unknown>;
-	if (source.type !== 'company' || source.action !== 'produce') return null;
+	if (
+		source.type !== 'company' ||
+		!['produce', 'adjust-wages', 'strike', 'add-automation'].includes(String(source.action))
+	) {
+		return null;
+	}
 	const owners = companyEffectOwnerRoles(game, role, source.target);
 	const companies = owners.flatMap(owner =>
 		game.data.roles[owner].data.companies
-			.filter(company => game.isCompanyOperationalFor(company))
+			.filter(company => companyMatchesPendingCompanyEffect(game, owner, company, source))
 			.map(company => ({
 				id: company.id,
 				label: `${roleLabels[owner]} / ${game.getCompanyDefinition(company.id).name}`,
 			})),
 	);
 	return companies.length ? { type: 'company', companies } : null;
+}
+
+function companyMatchesPendingCompanyEffect(
+	game: ReturnType<typeof useGameController>['game'],
+	owner: CompanyOwnerRole,
+	company: Company,
+	effect: Record<string, unknown>,
+) {
+	if (effect.action === 'produce') return game.isCompanyOperationalFor(company);
+	if (effect.action === 'adjust-wages') return true;
+	if (effect.action === 'strike') {
+		return company.workers.some(workerId => game.getWorkerById(workerId).roleName === RoleEnum.workingClass);
+	}
+	if (effect.action === 'add-automation') {
+		const def = game.getCompanyDefinition(company.id);
+		return (
+			owner === RoleEnum.capitalist &&
+			!def.fullyAutomated &&
+			!company.automationToken &&
+			game.data.roles.capitalist.data.automationTokens > 0
+		);
+	}
+	return false;
 }
 
 function pendingWorkerTypeEffect(
