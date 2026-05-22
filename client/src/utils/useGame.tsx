@@ -1,9 +1,19 @@
 import React, { useContext, useEffect, useMemo, useState } from 'react';
 import { subscribe } from 'valtio/vanilla';
 import Game from 'shared/logic/Game';
-import { GamePhaseEnum, ResourceEnum, RoleEnum, type Resource, type RoleName } from 'shared/logic/types';
+import {
+	GamePhaseEnum,
+	PolicyEnum,
+	ResourceEnum,
+	RoleEnum,
+	type GamePhase,
+	type Resource,
+	type RoleName,
+} from 'shared/logic/types';
 import { type ActionEventName, type PlayerInput } from 'shared/logic/types.generated';
 import { actionCardsByRole, type ActionCard } from 'shared/logic/cards/actionCards';
+import businessDealCards from 'shared/logic/cards/businessDealCards';
+import foreignMarketCards from 'shared/logic/cards/foreignMarketCards';
 
 import { createActionSession, logSessionAction, type LoggedAction } from './api';
 
@@ -16,6 +26,24 @@ interface ManualAdjustment {
 	amount: number;
 }
 
+export interface PhaseEventChip {
+	label: string;
+	value: string;
+	tone?: 'good' | 'bad' | 'neutral';
+}
+
+export interface PhaseEvent {
+	id: number;
+	round: number;
+	phase: GamePhase;
+	role?: RoleName;
+	title: string;
+	detail: string;
+	chips?: PhaseEventChip[];
+}
+
+type PhaseEventDraft = Omit<PhaseEvent, 'id'>;
+
 interface GameController {
 	game: Game;
 	playerCount: number;
@@ -23,7 +51,11 @@ interface GameController {
 	actionLog: LoggedAction[];
 	apiError: string | null;
 	version: number;
+	phaseEvents: PhaseEvent[];
+	phaseReviewOpen: boolean;
 	resetGame: (playerCount: number) => void;
+	showPhaseReview: () => void;
+	dismissPhaseReview: () => void;
 	performTurnAction: <T extends ActionEventName>(
 		type: T,
 		input?: TurnActionInput<T>,
@@ -83,7 +115,10 @@ function useGameControllerValue(): GameController {
 	const [sessionId, setSessionId] = useState<string | null>(null);
 	const [actionLog, setActionLog] = useState<LoggedAction[]>([]);
 	const [apiError, setApiError] = useState<string | null>(null);
+	const [phaseEvents, setPhaseEvents] = useState<PhaseEvent[]>([]);
+	const [phaseReviewOpen, setPhaseReviewOpen] = useState(false);
 	const optimisticLogId = React.useRef(0);
+	const phaseEventId = React.useRef(0);
 	const pendingLogs = React.useRef<LoggedAction[]>([]);
 	const logQueue = React.useRef(Promise.resolve());
 
@@ -145,15 +180,28 @@ function useGameControllerValue(): GameController {
 		[sendLog, sessionId],
 	);
 
+	const appendPhaseEvents = React.useCallback((events: PhaseEventDraft[]) => {
+		if (!events.length) return;
+		const next = events.map(event => ({ ...event, id: ++phaseEventId.current }));
+		setPhaseEvents(current => [...current, ...next].slice(-72));
+		setPhaseReviewOpen(true);
+	}, []);
+
 	const resetGame = React.useCallback((nextPlayerCount: number) => {
 		setPlayerCount(nextPlayerCount);
 		setGame(createGame(nextPlayerCount));
 		setActionLog([]);
+		setPhaseEvents([]);
+		setPhaseReviewOpen(false);
 		optimisticLogId.current = 0;
+		phaseEventId.current = 0;
 		pendingLogs.current = [];
 		logQueue.current = Promise.resolve();
 		setApiError(null);
 	}, []);
+
+	const showPhaseReview = React.useCallback(() => setPhaseReviewOpen(true), []);
+	const dismissPhaseReview = React.useCallback(() => setPhaseReviewOpen(false), []);
 
 	const startNextTurn = React.useCallback(() => {
 		for (const role of Object.values(game.data.roles)) role.data.usedActions = [];
@@ -163,26 +211,49 @@ function useGameControllerValue(): GameController {
 	}, [game]);
 
 	const runScoring = React.useCallback(() => {
+		const beforeScoring = collectGameSnapshot(game);
 		game.data.phase = GamePhaseEnum.scoring;
 		game.scoreRound();
+		const scoringEvents = createDeltaPhaseEvents(
+			game,
+			beforeScoring,
+			GamePhaseEnum.scoring,
+			'Scoring phase',
+			'Round scoring, prosperity, wealth, legitimacy, and cleanup effects resolved.',
+		);
 		appendLog({ type: 'game:scoringStart', label: 'Scoring phase' });
 		game.cleanupRound();
 		if (game.data.round >= 5) {
+			const beforeFinal = collectGameSnapshot(game);
 			game.finalizeGame();
+			appendPhaseEvents([
+				...scoringEvents,
+				...createDeltaPhaseEvents(
+					game,
+					beforeFinal,
+					GamePhaseEnum.finished,
+					'Endgame scoring',
+					'Loan penalties, final policy scoring, stored goods, and tie breakers resolved.',
+				),
+				createFinishedEvent(game),
+			]);
 			appendLog({ type: 'game:end', label: 'Game end' });
 			setVersion(v => v + 1);
 			return;
 		}
+		const beforePreparation = collectGameSnapshot(game);
 		game.setupRound();
 		game.data.turn = 1;
 		game.data.phase = GamePhaseEnum.action;
 		game.data.currentRoleName = game.activeRoleNames[0] ?? null;
 		for (const role of Object.values(game.data.roles)) role.data.usedActions = [];
+		appendPhaseEvents([...scoringEvents, ...createPreparationEvents(game, beforePreparation)]);
 		appendLog({ type: 'game:roundStart', label: `Round ${game.data.round} start` });
 		setVersion(v => v + 1);
-	}, [appendLog, game]);
+	}, [appendLog, appendPhaseEvents, game]);
 
 	const runProduction = React.useCallback(() => {
+		const beforeProduction = collectGameSnapshot(game);
 		game.data.phase = GamePhaseEnum.production;
 		game.data.currentRoleName = null;
 		game.produceGoodsAndServices();
@@ -193,10 +264,19 @@ function useGameControllerValue(): GameController {
 		game.payTaxes();
 		appendLog({ type: 'game:productionPayTaxes', label: 'Production: taxes and IMF check' });
 		game.data.phase = GamePhaseEnum.elections;
+		appendPhaseEvents(
+			createDeltaPhaseEvents(
+				game,
+				beforeProduction,
+				GamePhaseEnum.production,
+				'Production phase',
+				'Produced goods and services, paid wages, covered needs, checked IMF pressure, and paid taxes.',
+			),
+		);
 		if (Object.keys(game.data.board.policyProposals).length === 0) runScoring();
 		else game.refillVotingBag();
 		setVersion(v => v + 1);
-	}, [appendLog, game, runScoring]);
+	}, [appendLog, appendPhaseEvents, game, runScoring]);
 
 	const finishCurrentRole = React.useCallback(() => {
 		const currentRoleName = game.data.currentRoleName;
@@ -305,21 +385,43 @@ function useGameControllerValue(): GameController {
 			let steps = 0;
 
 			const autoScoring = () => {
+				const beforeScoring = collectGameSnapshot(game);
 				game.data.phase = GamePhaseEnum.scoring;
 				game.scoreRound();
+				const scoringEvents = createDeltaPhaseEvents(
+					game,
+					beforeScoring,
+					GamePhaseEnum.scoring,
+					'Scoring phase',
+					'Round scoring, prosperity, wealth, legitimacy, and cleanup effects resolved.',
+				);
 				appendLog({ type: 'game:scoringStart', label: `Auto scoring round ${game.data.round}` });
 				game.cleanupRound();
 				if (game.data.round >= 5) {
+					const beforeFinal = collectGameSnapshot(game);
 					game.finalizeGame();
+					appendPhaseEvents([
+						...scoringEvents,
+						...createDeltaPhaseEvents(
+							game,
+							beforeFinal,
+							GamePhaseEnum.finished,
+							'Endgame scoring',
+							'Loan penalties, final policy scoring, stored goods, and tie breakers resolved.',
+						),
+						createFinishedEvent(game),
+					]);
 					appendLog({ type: 'game:end', label: 'Solo run complete' });
 					return;
 				}
 
+				const beforePreparation = collectGameSnapshot(game);
 				game.setupRound();
 				game.data.turn = 1;
 				game.data.phase = GamePhaseEnum.action;
 				game.data.currentRoleName = game.activeRoleNames[0] ?? null;
 				for (const role of Object.values(game.data.roles)) role.data.usedActions = [];
+				appendPhaseEvents([...scoringEvents, ...createPreparationEvents(game, beforePreparation)]);
 				appendLog({ type: 'game:roundStart', label: `Round ${game.data.round} start` });
 			};
 
@@ -346,6 +448,7 @@ function useGameControllerValue(): GameController {
 			};
 
 			const autoProduction = () => {
+				const beforeProduction = collectGameSnapshot(game);
 				game.data.phase = GamePhaseEnum.production;
 				game.data.currentRoleName = null;
 				game.produceGoodsAndServices();
@@ -356,6 +459,15 @@ function useGameControllerValue(): GameController {
 				game.payTaxes();
 				appendLog({ type: 'game:productionPayTaxes', label: 'Auto production: taxes and IMF' });
 				game.data.phase = GamePhaseEnum.elections;
+				appendPhaseEvents(
+					createDeltaPhaseEvents(
+						game,
+						beforeProduction,
+						GamePhaseEnum.production,
+						'Production phase',
+						'Produced goods and services, paid wages, covered needs, checked IMF pressure, and paid taxes.',
+					),
+				);
 				autoElections();
 			};
 
@@ -418,7 +530,7 @@ function useGameControllerValue(): GameController {
 			setApiError(error instanceof Error ? error.message : String(error));
 			setVersion(v => v + 1);
 		}
-	}, [appendLog, game]);
+	}, [appendLog, appendPhaseEvents, game]);
 
 	return useMemo(
 		() => ({
@@ -428,7 +540,11 @@ function useGameControllerValue(): GameController {
 			actionLog,
 			apiError,
 			version,
+			phaseEvents,
+			phaseReviewOpen,
 			resetGame,
+			showPhaseReview,
+			dismissPhaseReview,
 			performTurnAction,
 			playCard,
 			manualAdjust,
@@ -442,20 +558,221 @@ function useGameControllerValue(): GameController {
 			actionLog,
 			apiError,
 			autoPlayFullGame,
+			dismissPhaseReview,
 			finishCurrentRole,
 			game,
 			manualAdjust,
 			performTurnAction,
 			playCard,
 			playerCount,
+			phaseEvents,
+			phaseReviewOpen,
 			resetGame,
 			resolveElections,
 			runProduction,
 			runScoring,
 			sessionId,
+			showPhaseReview,
 			version,
 		],
 	);
+}
+
+const phaseRoleLabels: Record<RoleName, string> = {
+	[RoleEnum.workingClass]: 'Working Class',
+	[RoleEnum.middleClass]: 'Middle Class',
+	[RoleEnum.capitalist]: 'Capitalist Class',
+	[RoleEnum.state]: 'State',
+};
+
+const trackedResources = [
+	ResourceEnum.money,
+	ResourceEnum.food,
+	ResourceEnum.luxury,
+	ResourceEnum.healthcare,
+	ResourceEnum.education,
+	ResourceEnum.influence,
+] as const;
+
+const foreignMarketCardsById = new Map(foreignMarketCards.map(card => [card.id, card]));
+const businessDealCardsById = new Map(businessDealCards.map(card => [card.id, card]));
+
+type RolePhaseSnapshot = {
+	score: number;
+	resources: Partial<Record<Resource, number>>;
+	loans: number;
+	hand: number;
+	market: number;
+	events: number;
+	companies: number;
+	workers?: {
+		total: number;
+		unemployed: number;
+		unions: number;
+		byType: Record<string, number>;
+	};
+};
+
+type GameSnapshot = Partial<Record<RoleName, RolePhaseSnapshot>>;
+
+function collectGameSnapshot(game: Game): GameSnapshot {
+	const result: GameSnapshot = {};
+	for (const roleName of visiblePhaseRoles(game)) result[roleName] = collectRoleSnapshot(game, roleName);
+	return result;
+}
+
+function visiblePhaseRoles(game: Game) {
+	const roles = [...game.activeRoleNames];
+	if (!roles.includes(RoleEnum.state)) roles.push(RoleEnum.state);
+	return roles;
+}
+
+function collectRoleSnapshot(game: Game, roleName: RoleName): RolePhaseSnapshot {
+	const data = game.data.roles[roleName].data as any;
+	const resources: Partial<Record<Resource, number>> = {};
+	for (const resource of trackedResources) {
+		const manager = data.resources?.[resource];
+		if (manager) resources[resource] = manager.value ?? 0;
+	}
+	const workers = Array.isArray(data.workers) ? data.workers : null;
+	return {
+		score: data.score ?? 0,
+		resources,
+		loans: data.resources?.money?.loans ?? 0,
+		hand: data.actionHand?.length ?? 0,
+		market: data.companyMarket?.length ?? 0,
+		events: data.eventCards?.length ?? 0,
+		companies: data.companies?.length ?? 0,
+		workers: workers
+			? {
+					total: workers.length,
+					unemployed: workers.filter((worker: any) => !worker.company && !worker.union).length,
+					unions: workers.filter((worker: any) => worker.union).length,
+					byType: workers.reduce((counts: Record<string, number>, worker: any) => {
+						counts[worker.type] = (counts[worker.type] ?? 0) + 1;
+						return counts;
+					}, {}),
+				}
+			: undefined,
+	};
+}
+
+function createPreparationEvents(game: Game, before: GameSnapshot): PhaseEventDraft[] {
+	const events: PhaseEventDraft[] = [
+		{
+			round: game.data.round,
+			phase: GamePhaseEnum.preparation,
+			title: `Round ${game.data.round} preparation`,
+			detail: 'New export, business deals, interest, hand refill, markets, events, and immigration are ready.',
+			chips: [
+				{
+					label: 'Export',
+					value: cardName(foreignMarketCardsById, game.data.board.foreignMarketCard),
+				},
+				{
+					label: 'Deals',
+					value: game.data.board.businessDealCards.map(id => cardName(businessDealCardsById, id)).join(', ') || 'none',
+				},
+				{ label: 'Immigration', value: `${game.getPolicy(PolicyEnum.immigration)} / class` },
+			],
+		},
+	];
+
+	return [
+		...events,
+		...createDeltaPhaseEvents(
+			game,
+			before,
+			GamePhaseEnum.preparation,
+			'Preparation updates',
+			'Role setup effects from the new round preparation step.',
+			{ includeWorkers: true, includeHands: true, includeMarkets: true },
+		),
+	];
+}
+
+function createDeltaPhaseEvents(
+	game: Game,
+	before: GameSnapshot,
+	phase: GamePhase,
+	title: string,
+	detail: string,
+	options: { includeWorkers?: boolean; includeHands?: boolean; includeMarkets?: boolean } = {},
+): PhaseEventDraft[] {
+	const after = collectGameSnapshot(game);
+	return visiblePhaseRoles(game)
+		.map(roleName => {
+			const chips = createDeltaChips(before[roleName], after[roleName], options);
+			if (!chips.length) return null;
+			return {
+				round: game.data.round,
+				phase,
+				role: roleName,
+				title: `${phaseRoleLabels[roleName]} ${title}`,
+				detail,
+				chips,
+			};
+		})
+		.filter(Boolean) as PhaseEventDraft[];
+}
+
+function createDeltaChips(
+	before: RolePhaseSnapshot | undefined,
+	after: RolePhaseSnapshot | undefined,
+	options: { includeWorkers?: boolean; includeHands?: boolean; includeMarkets?: boolean },
+) {
+	if (!before || !after) return [];
+	const chips: PhaseEventChip[] = [];
+	addDeltaChip(chips, 'VP', before.score, after.score);
+	for (const resource of trackedResources) {
+		addDeltaChip(chips, resource, before.resources[resource] ?? 0, after.resources[resource] ?? 0);
+	}
+	addDeltaChip(chips, 'Loans', before.loans, after.loans, true);
+	if (options.includeHands) addDeltaChip(chips, 'Hand', before.hand, after.hand);
+	if (options.includeMarkets) {
+		addDeltaChip(chips, 'Market', before.market, after.market);
+		addDeltaChip(chips, 'Events', before.events, after.events);
+	}
+	if (options.includeWorkers && before.workers && after.workers) {
+		addDeltaChip(chips, 'Workers', before.workers.total, after.workers.total);
+		addDeltaChip(chips, 'Unemployed', before.workers.unemployed, after.workers.unemployed);
+		addDeltaChip(chips, 'Unions', before.workers.unions, after.workers.unions);
+		for (const type of Object.keys(after.workers.byType)) {
+			addDeltaChip(chips, type, before.workers.byType[type] ?? 0, after.workers.byType[type] ?? 0);
+		}
+	}
+	return chips;
+}
+
+function addDeltaChip(chips: PhaseEventChip[], label: string, before: number, after: number, inverted = false) {
+	const diff = after - before;
+	if (!diff) return;
+	const good = inverted ? diff < 0 : diff > 0;
+	chips.push({
+		label,
+		value: `${diff > 0 ? '+' : ''}${diff}`,
+		tone: good ? 'good' : 'bad',
+	});
+}
+
+function createFinishedEvent(game: Game): PhaseEventDraft {
+	const winners = game.data.winners.map(role => phaseRoleLabels[role]).join(', ');
+	return {
+		round: game.data.round,
+		phase: GamePhaseEnum.finished,
+		title: winners ? `Winner: ${winners}` : 'Shared victory',
+		detail: 'Final scores are locked. Ties are resolved by policy preference, State priority, then voting cubes.',
+		chips: game.activeRoleNames.map(roleName => ({
+			label: phaseRoleLabels[roleName],
+			value: `${game.data.finalScores[roleName] ?? game.data.roles[roleName].data.score} VP`,
+			tone: game.data.winners.includes(roleName) ? 'good' : 'neutral',
+		})),
+	};
+}
+
+function cardName<T extends { id: string; name: string }>(cards: Map<string, T>, id: string | null | undefined) {
+	if (!id) return 'none';
+	return cards.get(id)?.name ?? id;
 }
 
 function applySimpleCardEffects(game: Game, roleName: RoleName, card: ActionCard) {

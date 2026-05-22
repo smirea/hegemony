@@ -24,7 +24,7 @@ import { actionCardsByRole, type ActionCard } from 'shared/logic/cards/actionCar
 import { assetUrl } from 'client/utils/api';
 import colors, { colorsRGBA } from 'client/utils/colors';
 import { DEBUG_ID, type PlayerView, useLocalStorage } from 'client/utils/storage';
-import { useGameController } from 'client/utils/useGame';
+import { type PhaseEvent, useGameController } from 'client/utils/useGame';
 import {
 	companyCapacity,
 	companyStatus,
@@ -70,6 +70,7 @@ const ownerRoles = [RoleEnum.capitalist, RoleEnum.middleClass, RoleEnum.state] a
 const PlaySurface: React.FC = () => {
 	const controller = useGameController();
 	const { game } = controller;
+	const { phaseEvents, phaseReviewOpen, dismissPhaseReview, showPhaseReview } = controller;
 	const [roomId, setRoomId] = useLocalStorage('room-id', 'local-table');
 	const [playerName, setPlayerName] = useLocalStorage('player-name', DEBUG_ID ? `Tester ${DEBUG_ID}` : 'Player');
 	const [selectedView, setSelectedView] = useLocalStorage('selected-role', RoleEnum.workingClass as PlayerView);
@@ -191,7 +192,7 @@ const PlaySurface: React.FC = () => {
 					/>
 					<ElectionsPanel />
 					<ManualAdjustmentPanel />
-					<TableMenuPanel />
+					<TableMenuPanel phaseEventCount={phaseEvents.length} onShowReview={showPhaseReview} />
 				</SideColumn>
 			</Layout>
 			<PersistentHandDock
@@ -201,6 +202,7 @@ const PlaySurface: React.FC = () => {
 				onLeave={() => setHoveredCard(null)}
 			/>
 			<CardZoomOverlay card={hoveredCard} open={altZoom && !!hoveredCard} />
+			<PhaseReviewPanel events={phaseEvents} open={phaseReviewOpen} onClose={dismissPhaseReview} />
 		</Root>
 	);
 };
@@ -1472,14 +1474,22 @@ const ActionLogPanel: React.FC = () => {
 	);
 };
 
-const TableMenuPanel: React.FC = () => {
+const TableMenuPanel: React.FC<{ phaseEventCount: number; onShowReview: () => void }> = ({
+	phaseEventCount,
+	onShowReview,
+}) => {
 	const { actionLog } = useGameController();
 	const [open, setOpen] = React.useState(false);
 	return (
 		<MenuRoot>
-			<button type='button' onClick={() => setOpen(current => !current)}>
-				Menu
-			</button>
+			<MenuButtons>
+				<button type='button' onClick={() => setOpen(current => !current)}>
+					Menu
+				</button>
+				<button type='button' disabled={!phaseEventCount} onClick={onShowReview}>
+					Review
+				</button>
+			</MenuButtons>
 			<MenuCount>{actionLog.length}</MenuCount>
 			{open ? (
 				<MenuOverlay>
@@ -1538,6 +1548,55 @@ const CardZoomOverlay: React.FC<{ card: ActionCard | null; open: boolean }> = ({
 			</div>
 		</CardZoomRoot>
 	) : null;
+};
+
+const PhaseReviewPanel: React.FC<{ events: PhaseEvent[]; open: boolean; onClose: () => void }> = ({
+	events,
+	open,
+	onClose,
+}) => {
+	if (!open || !events.length) return null;
+	const visibleEvents = events.slice(-18);
+	const latest = visibleEvents.at(-1)!;
+	return (
+		<PhaseReviewRoot data-testid='phase-review'>
+			<PanelHeader>
+				<div>
+					<PanelTitle>Phase Review</PanelTitle>
+					<PanelSubtitle>
+						Round {latest.round} - {latest.phase}
+					</PanelSubtitle>
+				</div>
+				<button type='button' onClick={onClose}>
+					Close
+				</button>
+			</PanelHeader>
+			<PhaseReviewList>
+				{visibleEvents.map(event => (
+					<PhaseReviewEvent key={event.id} role={event.role} data-phase={event.phase}>
+						<PhaseMarker>{event.phase.slice(0, 1).toUpperCase()}</PhaseMarker>
+						<div>
+							<PhaseReviewTitle>
+								<strong>{event.title}</strong>
+								<span>R{event.round}</span>
+							</PhaseReviewTitle>
+							<p>{event.detail}</p>
+							{event.chips?.length ? (
+								<PhaseChipRow>
+									{event.chips.map((chip, index) => (
+										<PhaseChip key={`${event.id}:${chip.label}:${index}`} data-tone={chip.tone ?? 'neutral'}>
+											<span>{chip.label}</span>
+											<b>{chip.value}</b>
+										</PhaseChip>
+									))}
+								</PhaseChipRow>
+							) : null}
+						</div>
+					</PhaseReviewEvent>
+				))}
+			</PhaseReviewList>
+		</PhaseReviewRoot>
+	);
 };
 
 function describeCardRequirements(card: ActionCard) {
@@ -2711,6 +2770,12 @@ const MenuRoot = styled(Panel)`
 	overflow: visible;
 `;
 
+const MenuButtons = styled.div`
+	display: flex;
+	gap: 0.35rem;
+	min-width: 0;
+`;
+
 const MenuCount = styled.div`
 	min-width: 2rem;
 	height: 2rem;
@@ -2740,6 +2805,146 @@ const MenuOverlay = styled.div`
 			opacity: 1;
 			transform: translateY(0) scale(1);
 		}
+	}
+`;
+
+const PhaseReviewRoot = styled.section`
+	position: absolute;
+	left: 0.75rem;
+	top: 3.75rem;
+	z-index: 26;
+	width: min(34rem, calc(100vw - 24rem));
+	max-height: calc(100vh - 8.8rem);
+	display: grid;
+	grid-template-rows: auto minmax(0, 1fr);
+	gap: 0.55rem;
+	padding: 0.7rem;
+	border: 1px solid rgba(255, 255, 255, 0.16);
+	border-radius: 7px;
+	background: rgba(10, 12, 18, 0.95);
+	box-shadow: 0 24px 70px rgba(0, 0, 0, 0.42);
+	animation: reviewIn 240ms ease;
+
+	@keyframes reviewIn {
+		from {
+			opacity: 0;
+			transform: translateX(-12px) scale(0.985);
+		}
+		to {
+			opacity: 1;
+			transform: translateX(0) scale(1);
+		}
+	}
+`;
+
+const PhaseReviewList = styled.div`
+	display: flex;
+	flex-direction: column;
+	gap: 0.42rem;
+	min-height: 0;
+	overflow: auto;
+	padding-right: 0.15rem;
+`;
+
+const PhaseReviewEvent = styled.article<{ role?: RoleName }>`
+	display: grid;
+	grid-template-columns: 1.8rem minmax(0, 1fr);
+	gap: 0.45rem;
+	padding: 0.5rem;
+	border: 1px solid rgba(255, 255, 255, 0.11);
+	border-left: 3px solid ${p => (p.role ? colors.role[p.role] : colors.boardBorder)};
+	border-radius: 6px;
+	background: rgba(255, 255, 255, 0.055);
+	animation: phaseEventIn 220ms ease both;
+
+	p {
+		margin: 0.15rem 0 0;
+		color: ${colors.textMuted};
+		font-size: 0.64rem;
+		line-height: 1.35;
+	}
+
+	@keyframes phaseEventIn {
+		from {
+			opacity: 0;
+			transform: translateY(6px);
+		}
+		to {
+			opacity: 1;
+			transform: translateY(0);
+		}
+	}
+`;
+
+const PhaseMarker = styled.div`
+	width: 1.55rem;
+	height: 1.55rem;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 50%;
+	background: rgba(255, 255, 255, 0.12);
+	font-weight: 900;
+	font-size: 0.74rem;
+`;
+
+const PhaseReviewTitle = styled.div`
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	min-width: 0;
+
+	strong {
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		font-size: 0.75rem;
+	}
+
+	span {
+		flex: 0 0 auto;
+		color: ${colors.textMuted};
+		font-size: 0.62rem;
+		font-weight: 800;
+	}
+`;
+
+const PhaseChipRow = styled.div`
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.24rem;
+	margin-top: 0.38rem;
+`;
+
+const PhaseChip = styled.span`
+	display: inline-flex;
+	align-items: center;
+	gap: 0.25rem;
+	max-width: 8.5rem;
+	padding: 0.16rem 0.32rem;
+	border-radius: 999px;
+	background: rgba(255, 255, 255, 0.09);
+	font-size: 0.57rem;
+
+	span {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: ${colors.textMuted};
+	}
+
+	b {
+		color: ${colors.text};
+	}
+
+	&[data-tone='good'] {
+		background: rgba(126, 231, 135, 0.16);
+	}
+
+	&[data-tone='bad'] {
+		background: rgba(237, 28, 37, 0.16);
 	}
 `;
 
