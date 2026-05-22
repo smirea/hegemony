@@ -1388,6 +1388,50 @@ test('resolves target population fractions for event resource tasks', () => {
 	]);
 });
 
+test('resolves operational-company fractions for event resource tasks', () => {
+	const game = setupGame();
+	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-1-3';
+	game.data.roles.state.data.eventDeck.drawById(eventId);
+	game.data.roles.state.data.eventCards = [eventId];
+	game.data.roles.state.data.resources.luxury.add(4);
+	const luxury = game.data.roles.state.data.resources.luxury.value;
+	const legitimacy = game.data.roles.state.data.legitimacy.capitalist;
+	const amount = Math.ceil(game.countOperationalCompanies(RoleEnum.capitalist) / 2);
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
+	);
+	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
+		type: 'event',
+		cardId: eventId,
+	});
+	const resolved = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
+		type: 'target-role',
+		role: RoleEnum.capitalist,
+	});
+
+	expect(resolved[0]).toMatchObject({
+		type: 'resource',
+		action: 'provide',
+		applied: true,
+		targets: [RoleEnum.capitalist],
+		amount,
+	});
+	expect(resolved[1]).toMatchObject({
+		type: 'state:legitimacy-increment',
+		applied: true,
+		targets: [RoleEnum.capitalist],
+		amount: Math.floor(amount / 2),
+	});
+	expect(game.data.roles.state.data.resources.luxury.value).toBe(luxury - amount);
+	expect(game.data.roles.state.data.legitimacy.capitalist).toBe(legitimacy + Math.floor(amount / 2));
+	expect(game.data.roles.state.data.benefits.capitalist).toEqual([
+		{ type: 'resource', resource: ResourceEnum.luxury, amount },
+	]);
+});
+
 test('performs selected event cards with parsed choice rewards', () => {
 	const game = setupGame();
 	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-2';

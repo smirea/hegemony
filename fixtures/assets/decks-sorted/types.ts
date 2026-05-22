@@ -116,7 +116,7 @@ export type StateEffectAmount =
 			type: 'fraction';
 			numerator: number;
 			denominator: number;
-			of: 'cost' | 'population' | 'revenue';
+			of: 'cost' | 'population' | 'operational-company' | 'revenue';
 			round?: 'up' | 'down';
 	  };
 

@@ -945,7 +945,21 @@ const eventCards = [
 		name: 'Companies Demand Better Internet',
 		content:
 			'Companies Demand Better Internet\nProvide luxury to a class equal to half the number of its operational companies, rounded up.\nNo Action: Middle Class and Capitalist Class lose 1 Legitimacy.\nChoices: Middle Class (Gain 1 Middle Class Legitimacy for every 2 luxury provided.); Capitalist Class (Gain 1 Capitalist Class Legitimacy for every 2 luxury provided.)',
-		stateEffects: [],
+		stateEffects: [
+			{
+				type: 'resource',
+				action: 'provide',
+				resource: 'luxury',
+				amount: {
+					type: 'fraction',
+					numerator: 1,
+					denominator: 2,
+					of: 'operational-company',
+					round: 'up',
+				},
+				target: 'any',
+			},
+		],
 		task: 'Provide luxury to a class equal to half the number of its operational companies, rounded up.',
 		choices: [
 			{

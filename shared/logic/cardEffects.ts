@@ -1544,7 +1544,7 @@ function amountUsesCost(amount: StateEffectAmount) {
 function amountValue(
 	game: Game,
 	roleName: RoleName,
-	value: number | 'population' | 'available' | 'cost' | 'revenue',
+	value: number | 'population' | 'operational-company' | 'available' | 'cost' | 'revenue',
 	context: { cost?: number; target?: TargetRole | string } = {},
 ) {
 	if (typeof value === 'number') return value;
@@ -1555,6 +1555,7 @@ function amountValue(
 		);
 		return targetPopulation || population(game, roleName);
 	}
+	if (value === 'operational-company') return countPer(game, roleName, value, context.target);
 	if (value === 'available') return availableAmount(game, roleName, {});
 	if (value === 'revenue') return game.data.roles.capitalist.data.resources.money.revenue;
 	if (value === 'cost') return context.cost ?? 0;
