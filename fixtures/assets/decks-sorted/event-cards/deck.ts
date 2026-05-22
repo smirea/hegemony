@@ -1254,7 +1254,22 @@ const eventCards = [
 		name: 'Technological Illiteracy',
 		content:
 			'Technological Illiteracy\nProvide luxury and education to a class, in any combination, equal in total to half its population or half its operational companies, rounded up, with a minimum of 1 of each.\nNo Action: Working Class and Capitalist Class lose 1 Legitimacy.\nChoices: Working Class (Gain 1 Working Class Legitimacy for every 2 items provided.); Capitalist Class (Gain 1 Capitalist Class Legitimacy for every 2 items provided.)',
-		stateEffects: [],
+		stateEffects: [
+			{
+				type: 'resource-combination',
+				action: 'provide',
+				resources: ['luxury', 'education'],
+				amount: {
+					type: 'fraction',
+					numerator: 1,
+					denominator: 2,
+					of: 'population-or-operational-company',
+					round: 'up',
+				},
+				minimumEach: 1,
+				target: 'any',
+			},
+		],
 		task: 'Provide luxury and education to a class, in any combination, equal in total to half its population or half its operational companies, rounded up, with a minimum of 1 of each.',
 		choices: [
 			{
@@ -1337,7 +1352,21 @@ const eventCards = [
 		name: 'Demand for Higher Welfare Standards',
 		content:
 			'Demand for Higher Welfare Standards\nProvide healthcare and education to a class, in any combination, equal in total to half its population, rounded, with a minimum of 1 of each.\nNo Action: Working Class and Middle Class lose 1 Legitimacy.\nChoices: Working Class (Gain 1 Working Class Legitimacy.); Middle Class (Gain 1 Middle Class Legitimacy.)',
-		stateEffects: [],
+		stateEffects: [
+			{
+				type: 'resource-combination',
+				action: 'provide',
+				resources: ['healthcare', 'education'],
+				amount: {
+					type: 'fraction',
+					numerator: 1,
+					denominator: 2,
+					of: 'population',
+				},
+				minimumEach: 1,
+				target: 'any',
+			},
+		],
 		task: 'Provide healthcare and education to a class, in any combination, equal in total to half its population, rounded, with a minimum of 1 of each.',
 		choices: [
 			{
@@ -1693,7 +1722,22 @@ const eventCards = [
 		name: 'Earthquake',
 		content:
 			'Earthquake\nProvide food and healthcare to a class, in any combination, equal in total to half its population, rounded up, with a minimum of 1 of each.\nNo Action: Working Class and Middle Class lose 1 Legitimacy.\nChoices: Working Class (Gain 1 Working Class Legitimacy for every 2 items provided.); Middle Class (Gain 1 Middle Class Legitimacy for every 2 items provided.)',
-		stateEffects: [],
+		stateEffects: [
+			{
+				type: 'resource-combination',
+				action: 'provide',
+				resources: ['food', 'healthcare'],
+				amount: {
+					type: 'fraction',
+					numerator: 1,
+					denominator: 2,
+					of: 'population',
+					round: 'up',
+				},
+				minimumEach: 1,
+				target: 'any',
+			},
+		],
 		task: 'Provide food and healthcare to a class, in any combination, equal in total to half its population, rounded up, with a minimum of 1 of each.',
 		choices: [
 			{
@@ -2244,7 +2288,22 @@ const eventCards = [
 		name: 'Global Supply Chain Crisis',
 		content:
 			'Global Supply Chain Crisis\nProvide food and luxury to a class, in any combination, equal in total to half its population, rounded up, with a minimum of 1 of each.\nNo Action: Working Class and Middle Class lose 1 Legitimacy.\nChoices: Working Class (Gain 1 Working Class Legitimacy for every 2 items provided.); Middle Class (Gain 1 VP for every item provided.)',
-		stateEffects: [],
+		stateEffects: [
+			{
+				type: 'resource-combination',
+				action: 'provide',
+				resources: ['food', 'luxury'],
+				amount: {
+					type: 'fraction',
+					numerator: 1,
+					denominator: 2,
+					of: 'population',
+					round: 'up',
+				},
+				minimumEach: 1,
+				target: 'any',
+			},
+		],
 		task: 'Provide food and luxury to a class, in any combination, equal in total to half its population, rounded up, with a minimum of 1 of each.',
 		choices: [
 			{

@@ -1554,6 +1554,103 @@ test('resolves population-or-company event resource tasks', () => {
 	]);
 });
 
+test('resolves combined-resource event tasks with targeted item rewards', () => {
+	const game = setupGame();
+	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-4-4';
+	game.data.roles.state.data.eventDeck.drawById(eventId);
+	game.data.roles.state.data.eventCards = [eventId];
+	game.data.roles.state.data.resources.food.add(10);
+	game.data.roles.state.data.resources.healthcare.add(10);
+	const food = game.data.roles.state.data.resources.food.value;
+	const healthcare = game.data.roles.state.data.resources.healthcare.value;
+	const legitimacy = game.data.roles.state.data.legitimacy.workingClass;
+	const amount = Math.max(Math.ceil(game.data.roles.workingClass.getPopulation() / 2), 2);
+	const foodAmount = 1;
+	const healthcareAmount = amount - foodAmount;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
+	);
+	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
+		type: 'event',
+		cardId: eventId,
+	});
+	const [targeted] = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
+		type: 'target-role',
+		role: RoleEnum.workingClass,
+	});
+	const resolved = resolvePendingCardEffect(game, RoleEnum.state, targeted.effect, {
+		type: 'resource-combination',
+		amounts: {
+			food: foodAmount,
+			healthcare: healthcareAmount,
+		},
+	});
+
+	expect(targeted).toMatchObject({
+		type: 'resource-combination',
+		action: 'provide',
+		applied: false,
+		amount,
+		note: 'resource combination needs table input',
+	});
+	expect(resolved[0]).toMatchObject({
+		type: 'resource-combination',
+		action: 'provide',
+		applied: true,
+		targets: [RoleEnum.workingClass],
+		amount,
+	});
+	expect(resolved[1]).toMatchObject({
+		type: 'state:legitimacy-increment',
+		applied: true,
+		targets: [RoleEnum.workingClass],
+		amount: Math.floor(amount / 2),
+	});
+	expect(game.data.roles.state.data.resources.food.value).toBe(food - foodAmount);
+	expect(game.data.roles.state.data.resources.healthcare.value).toBe(healthcare - healthcareAmount);
+	expect(game.data.roles.state.data.benefits.workingClass).toEqual([
+		{ type: 'resource', resource: ResourceEnum.food, amount: foodAmount },
+		{ type: 'resource', resource: ResourceEnum.healthcare, amount: healthcareAmount },
+	]);
+	expect(game.data.roles.state.data.legitimacy.workingClass).toBe(legitimacy + Math.floor(amount / 2));
+});
+
+test('rejects combined-resource event tasks with the wrong total', () => {
+	const game = setupGame();
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([
+			{
+				type: 'resource-combination',
+				action: 'provide',
+				resources: ['food', 'healthcare'],
+				amount: 4,
+				minimumEach: 1,
+				target: RoleEnum.workingClass,
+			},
+		]),
+	);
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
+		type: 'resource-combination',
+		amounts: {
+			food: 1,
+			healthcare: 1,
+		},
+	});
+
+	expect(resolved).toMatchObject({
+		type: 'resource-combination',
+		applied: false,
+		amount: 2,
+		note: 'resource combination total mismatch',
+	});
+});
+
 test('performs selected event cards with parsed choice rewards', () => {
 	const game = setupGame();
 	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-2';

@@ -154,6 +154,16 @@ export type StateEffect =
 			condition?: CardRequirement;
 	  }
 	| {
+			type: 'resource-combination';
+			action: 'provide';
+			resources: Resource[];
+			amount: StateEffectAmount;
+			minimumEach?: number;
+			target?: TargetRole;
+			reward?: AmountEffectReward;
+			condition?: CardRequirement;
+	  }
+	| {
 			type: 'money';
 			action: 'gain' | 'spend' | 'pay' | 'provide' | 'receive' | 'take-loan' | 'repay-loan' | 'tax';
 			amount: StateEffectAmount;

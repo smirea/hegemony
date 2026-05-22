@@ -988,6 +988,14 @@ type PendingResourceEffect = {
 	canChooseZero: boolean;
 };
 
+type PendingResourceCombinationEffect = {
+	type: 'resource-combination';
+	resources: Resource[];
+	effect: Record<string, unknown>;
+	total: number;
+	minimumEach: number;
+};
+
 type PendingCompanyEffect = {
 	type: 'company';
 	companies: Array<{ id: string; label: string }>;
@@ -1077,6 +1085,7 @@ const CardEffectDecision: React.FC<{
 	const costSource = pendingCostMoneyEffect(effect, game, controller.actionLog, sourceGroupId);
 	const targetRoleSource = pendingTargetRoleEffect(effect, game);
 	const resourceSource = pendingResourceEffect(effect);
+	const resourceCombinationSource = pendingResourceCombinationEffect(effect, game, role);
 	const storageResourceSource = pendingStorageResourceEffect(effect);
 	const companySource = pendingCompanyEffect(effect, game, role);
 	const workerTypeSource = pendingWorkerTypeEffect(effect, game, role);
@@ -1106,6 +1115,7 @@ const CardEffectDecision: React.FC<{
 	const [resource, setResource] = React.useState<Resource>(resourceSource?.resources[0] ?? ResourceEnum.food);
 	const [resourceAmount, setResourceAmount] = React.useState(1);
 	const [resourceSourceId, setResourceSourceId] = React.useState('');
+	const [combinationAmounts, setCombinationAmounts] = React.useState<Record<string, number>>({});
 	const [storageResource, setStorageResource] = React.useState<TradeableResource>(
 		storageResourceSource?.resources[0] ?? ResourceEnum.food,
 	);
@@ -1142,8 +1152,17 @@ const CardEffectDecision: React.FC<{
 			(cardDealFoodTotal <= selectedBusinessDeal.food &&
 				cardDealLuxuryTotal <= selectedBusinessDeal.luxury &&
 				cardDealFoodTotal + cardDealLuxuryTotal > 0));
+	const resourceCombinationSignature = resourceCombinationSource
+		? `${resourceCombinationSource.resources.join('|')}:${resourceCombinationSource.total}:${resourceCombinationSource.minimumEach}`
+		: '';
 	const setCardDealAmount = (key: keyof typeof cardDealSplit, max: number, raw: number) => {
 		setCardDealSplit(current => ({ ...current, [key]: Math.min(Math.max(0, Math.floor(raw || 0)), max) }));
+	};
+	const setCombinationAmount = (resourceName: Resource, raw: number) => {
+		setCombinationAmounts(current => ({
+			...current,
+			[resourceName]: Math.max(0, Math.floor(raw || 0)),
+		}));
 	};
 
 	React.useEffect(() => {
@@ -1198,6 +1217,15 @@ const CardEffectDecision: React.FC<{
 		if (!targetRoleSource?.roles.length) return;
 		if (!targetRoleSource.roles.includes(targetRole)) setTargetRole(targetRoleSource.roles[0]);
 	}, [targetRoleSource, targetRole]);
+
+	React.useEffect(() => {
+		if (!resourceCombinationSource) return;
+		setCombinationAmounts(current =>
+			resourceCombinationAmountsValid(resourceCombinationSource, current)
+				? current
+				: defaultResourceCombinationAmounts(resourceCombinationSource),
+		);
+	}, [resourceCombinationSignature, resourceCombinationSource]);
 
 	React.useEffect(() => {
 		if (!storageResourceSource?.resources.length) return;
@@ -1261,6 +1289,7 @@ const CardEffectDecision: React.FC<{
 		!costSource &&
 		!targetRoleSource &&
 		!resourceSource &&
+		!resourceCombinationSource &&
 		!storageResourceSource &&
 		!companySource &&
 		!workerTypeSource &&
@@ -1633,6 +1662,63 @@ const CardEffectDecision: React.FC<{
 									{
 										type: 'target-role',
 										role: targetRole,
+									},
+									sourceGroupId,
+								);
+								setError(null);
+							} catch (e) {
+								setError(e instanceof Error ? e.message : String(e));
+							}
+						}}
+					>
+						Apply
+					</button>
+				</CardDecisionRow>
+				{error ? <small>{error}</small> : null}
+			</CardDecisionRoot>
+		);
+	}
+
+	if (resourceCombinationSource) {
+		const amounts = normalizedResourceCombinationAmounts(resourceCombinationSource, combinationAmounts);
+		const total = resourceCombinationAmountTotal(amounts);
+		const canApply = resourceCombinationAmountsValid(resourceCombinationSource, amounts);
+		return (
+			<CardDecisionRoot data-testid='card-effect-decision'>
+				<strong>Resolve resource mix</strong>
+				<DealSplitGrid>
+					<small>
+						Total {total}/{resourceCombinationSource.total}
+						{resourceCombinationSource.minimumEach ? ` · min ${resourceCombinationSource.minimumEach} each` : ''}
+					</small>
+					{resourceCombinationSource.resources.map(resourceName => (
+						<ResourceMixRow key={resourceName}>
+							<span>{resourceLabels[resourceName]}</span>
+							<input
+								type='number'
+								min={resourceCombinationSource.minimumEach}
+								max={resourceCombinationSource.total}
+								value={amounts[resourceName] ?? 0}
+								onChange={event => setCombinationAmount(resourceName, Number(event.target.value))}
+							/>
+						</ResourceMixRow>
+					))}
+				</DealSplitGrid>
+				<CardDecisionRow data-mode='choice'>
+					<small>{canApply ? 'Ready' : 'Amounts must match the required total.'}</small>
+					<button
+						type='button'
+						data-testid='card-effect-decision:apply'
+						disabled={!canApply}
+						onClick={() => {
+							try {
+								if (!canApply) return;
+								controller.resolveCardEffect(
+									playId,
+									effectIndex,
+									{
+										type: 'resource-combination',
+										amounts,
 									},
 									sourceGroupId,
 								);
@@ -2155,6 +2241,7 @@ function effectCanResolve(
 		!!pendingCostMoneyEffect(effect, game, actionLog, sourceGroupId) ||
 		!!pendingTargetRoleEffect(effect, game) ||
 		!!pendingResourceEffect(effect) ||
+		!!pendingResourceCombinationEffect(effect, game, role) ||
 		!!pendingStorageResourceEffect(effect) ||
 		!!pendingCompanyEffect(effect, game, role) ||
 		!!pendingWorkerTypeEffect(effect, game, role) ||
@@ -2345,7 +2432,13 @@ function pendingTargetRoleEffect(
 	) {
 		return { type: 'target-role', roles };
 	}
-	if ((source.type === 'money' || source.type === 'resource' || source.type === 'vote') && source.target === 'any') {
+	if (
+		(source.type === 'money' ||
+			source.type === 'resource' ||
+			source.type === 'resource-combination' ||
+			source.type === 'vote') &&
+		source.target === 'any'
+	) {
 		return { type: 'target-role', roles };
 	}
 	return null;
@@ -2369,6 +2462,158 @@ function pendingResourceEffect(effect: CardEffectResultPayload): PendingResource
 		requiresSource: source.source === 'any',
 		canChooseZero: needsAmount,
 	};
+}
+
+function pendingResourceCombinationEffect(
+	effect: CardEffectResultPayload,
+	game: ReturnType<typeof useGameController>['game'],
+	role: RoleName,
+): PendingResourceCombinationEffect | null {
+	if (!effectNeedsInput(effect) || !effect.effect || typeof effect.effect !== 'object') return null;
+	const source = effect.effect as Record<string, unknown>;
+	if (source.type !== 'resource-combination' || !Array.isArray(source.resources)) return null;
+	const resources = source.resources.filter(isResourceName);
+	if (!resources.length || resources.length !== source.resources.length) return null;
+	const minimumEach = Math.max(0, Math.floor(typeof source.minimumEach === 'number' ? source.minimumEach : 0));
+	const resolvedAmount = typeof effect.amount === 'number' ? effect.amount : undefined;
+	return {
+		type: 'resource-combination',
+		resources,
+		effect: source,
+		total: resourceCombinationTotal(game, role, source, resources, minimumEach, resolvedAmount),
+		minimumEach,
+	};
+}
+
+function defaultResourceCombinationAmounts(source: PendingResourceCombinationEffect) {
+	const amounts: Record<string, number> = {};
+	let remaining = source.total;
+	for (const resource of source.resources) {
+		const minimum = Math.min(source.minimumEach, remaining);
+		amounts[resource] = minimum;
+		remaining -= minimum;
+	}
+	if (remaining > 0) amounts[source.resources[0]] = (amounts[source.resources[0]] ?? 0) + remaining;
+	return amounts;
+}
+
+function normalizedResourceCombinationAmounts(
+	source: PendingResourceCombinationEffect,
+	amounts: Record<string, number>,
+) {
+	return Object.fromEntries(
+		source.resources.map(resource => [resource, Math.max(0, Math.floor(amounts[resource] ?? 0))]),
+	) as Partial<Record<Resource, number>>;
+}
+
+function resourceCombinationAmountsValid(
+	source: PendingResourceCombinationEffect,
+	amounts: Record<string, number> | Partial<Record<Resource, number>>,
+) {
+	const normalized = normalizedResourceCombinationAmounts(source, amounts as Record<string, number>);
+	return (
+		resourceCombinationAmountTotal(normalized) === source.total &&
+		source.resources.every(resource => (normalized[resource] ?? 0) >= source.minimumEach)
+	);
+}
+
+function resourceCombinationAmountTotal(amounts: Partial<Record<Resource, number>>) {
+	return Object.values(amounts).reduce((total, amount) => total + (amount ?? 0), 0);
+}
+
+function resourceCombinationTotal(
+	game: ReturnType<typeof useGameController>['game'],
+	role: RoleName,
+	effect: Record<string, unknown>,
+	resources: Resource[],
+	minimumEach: number,
+	resolvedAmount?: number,
+) {
+	const rawAmount =
+		typeof resolvedAmount === 'number' ? resolvedAmount : stateEffectAmountValue(game, role, effect.amount, effect);
+	return Math.max(rawAmount, resources.length * minimumEach);
+}
+
+function stateEffectAmountValue(
+	game: ReturnType<typeof useGameController>['game'],
+	role: RoleName,
+	amount: unknown,
+	effect: Record<string, unknown>,
+): number {
+	if (typeof amount === 'number') return amount;
+	if (!isObjectRecord(amount)) return 0;
+	if (amount.type === 'fraction') {
+		const numerator = typeof amount.numerator === 'number' ? amount.numerator : 1;
+		const denominator = typeof amount.denominator === 'number' && amount.denominator ? amount.denominator : 1;
+		const base = stateEffectAmountBase(game, role, amount.of, effect);
+		const value = (base * numerator) / denominator;
+		if (amount.round === 'up') return Math.ceil(value);
+		if (amount.round === 'down') return Math.floor(value);
+		return Math.round(value);
+	}
+	if (amount.type === 'per' && typeof amount.amount === 'number') {
+		if (amount.per === 'population')
+			return (
+				amount.amount *
+				targetRolesForEffect(game, role, effect.target).reduce(
+					(total, targetRole) => total + classPopulation(game, targetRole),
+					0,
+				)
+			);
+		if (amount.per === 'operational-company')
+			return (
+				amount.amount *
+				targetRolesForEffect(game, role, effect.target).reduce(
+					(total, targetRole) => total + operationalCompanyCount(game, targetRole),
+					0,
+				)
+			);
+	}
+	return 0;
+}
+
+function stateEffectAmountBase(
+	game: ReturnType<typeof useGameController>['game'],
+	role: RoleName,
+	base: unknown,
+	effect: Record<string, unknown>,
+) {
+	const targets = targetRolesForEffect(game, role, effect.target);
+	if (base === 'population') return targets.reduce((total, targetRole) => total + classPopulation(game, targetRole), 0);
+	if (base === 'operational-company') {
+		return targets.reduce((total, targetRole) => total + operationalCompanyCount(game, targetRole), 0);
+	}
+	if (base === 'population-or-operational-company') {
+		return targets.reduce((total, targetRole) => {
+			const population = classPopulation(game, targetRole);
+			return total + (population || operationalCompanyCount(game, targetRole));
+		}, 0);
+	}
+	return 0;
+}
+
+function targetRolesForEffect(
+	game: ReturnType<typeof useGameController>['game'],
+	role: RoleName,
+	target: unknown,
+): RoleName[] {
+	if (!target || target === 'self') return [role];
+	if (target === 'all') return game.activeRoleNames;
+	if (target === 'other') return game.activeRoleNames.filter(roleName => roleName !== role);
+	if (typeof target === 'string' && isRoleName(target)) {
+		return game.data.roles[target].active || target === RoleEnum.state ? [target] : [];
+	}
+	return [];
+}
+
+function classPopulation(game: ReturnType<typeof useGameController>['game'], role: RoleName) {
+	const roleData = game.data.roles[role] as unknown as { getPopulation?: () => number };
+	return typeof roleData.getPopulation === 'function' ? roleData.getPopulation() : 0;
+}
+
+function operationalCompanyCount(game: ReturnType<typeof useGameController>['game'], role: RoleName) {
+	if (role === RoleEnum.workingClass) return 0;
+	return game.countOperationalCompanies(role as Exclude<RoleName, typeof RoleEnum.workingClass>);
 }
 
 function resourceSourceOptions(
@@ -5116,6 +5361,10 @@ const DealSplitRow = styled.div`
 		font-size: 0.56rem;
 		font-weight: 800;
 	}
+`;
+
+const ResourceMixRow = styled(DealSplitRow)`
+	grid-template-columns: minmax(0, 1fr) 4rem;
 `;
 
 const DealSplitLegend = styled.div`

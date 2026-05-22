@@ -18,6 +18,7 @@ import type { ActionCard } from './cards/actionCards';
 import type {
 	CardRequirement,
 	PlayerClass,
+	SingleAmountEffectReward,
 	StateEffect,
 	StateEffectAmount,
 	TargetRole,
@@ -52,6 +53,10 @@ export type CardEffectResolution =
 			amount?: number;
 			source?: ResourceEffectEndpoint;
 			target?: ResourceEffectEndpoint;
+	  }
+	| {
+			type: 'resource-combination';
+			amounts: Partial<Record<Resource, number>>;
 	  }
 	| { type: 'storage-resource'; resource: Resource }
 	| { type: 'company'; companyId: string }
@@ -166,6 +171,9 @@ export function resolvePendingCardEffect(
 	if (resolution.type === 'resource') {
 		return resolveResourceEffect(game, roleName, effect, resolution);
 	}
+	if (resolution.type === 'resource-combination') {
+		return resolveResourceCombinationEffect(game, roleName, effect, resolution);
+	}
 	if (resolution.type === 'card') {
 		return resolveCardSelectionEffect(game, roleName, effect, resolution);
 	}
@@ -209,6 +217,7 @@ function applyStateEffect(
 	}
 	if (effect.type === 'money') return applyMoneyEffect(game, roleName, effect, runtime);
 	if (effect.type === 'resource') return applyResourceEffect(game, roleName, effect, runtime);
+	if (effect.type === 'resource-combination') return applyResourceCombinationEffect(game, roleName, effect);
 	if (effect.type === 'victory-points') return applyScoreEffect(game, roleName, effect);
 	if (effect.type === 'prosperity') return applyProsperityEffect(game, roleName, effect);
 	if (effect.type === 'vote') return applyVoteEffect(game, roleName, effect);
@@ -364,6 +373,18 @@ function applyResourceEffect(
 	);
 }
 
+function applyResourceCombinationEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: Extract<StateEffect, { type: 'resource-combination' }>,
+) {
+	const targets = resolveTargetRoles(game, roleName, effect.target);
+	const amount = resolveResourceCombinationAmount(game, roleName, effect);
+	if (!targets.length) return [result(effect, [], amount, false, 'target needs table input')];
+	if (!amount) return [result(effect, targets, amount, false, 'zero amount')];
+	return [result(effect, targets, amount, false, 'resource combination needs table input')];
+}
+
 function resourceAmountNeedsInput(effect: Extract<StateEffect, { type: 'resource' }>) {
 	return (
 		(effect.action === 'spend' || effect.action === 'provide') &&
@@ -372,10 +393,20 @@ function resourceAmountNeedsInput(effect: Extract<StateEffect, { type: 'resource
 	);
 }
 
+function resolveResourceCombinationAmount(
+	game: Game,
+	roleName: RoleName,
+	effect: Extract<StateEffect, { type: 'resource-combination' }>,
+) {
+	const amount = resolveAmount(game, roleName, effect.amount, { target: effect.target });
+	const minimum = Math.max(0, Math.floor(effect.minimumEach ?? 0)) * effect.resources.length;
+	return Math.max(amount, minimum);
+}
+
 function effectResultsWithReward(
 	game: Game,
 	roleName: RoleName,
-	reward: Extract<StateEffect, { type: 'resource' | 'money' }>['reward'],
+	reward: Extract<StateEffect, { type: 'resource' | 'resource-combination' | 'money' }>['reward'],
 	applied: AppliedCardEffect,
 ) {
 	if (!applied.applied || !reward || applied.amount <= 0) return [applied];
@@ -702,6 +733,13 @@ function resolveTargetRoleEffect(
 			runtime,
 		);
 	}
+	if (effect.type === 'resource-combination' && effect.target === 'any') {
+		return applyResourceCombinationEffect(game, roleName, {
+			...effect,
+			target: resolution.role,
+			amount: resolveChosenAmountTarget(effect.amount, resolution.role),
+		});
+	}
 	if (effect.type === 'vote' && effect.target === 'any') {
 		return applyVoteEffect(game, roleName, {
 			...effect,
@@ -738,6 +776,58 @@ function resolveResourceEffect(
 		awaitingChoice: false,
 		awaitingEventPlacement: false,
 	});
+}
+
+function resolveResourceCombinationEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: StateEffect,
+	resolution: Extract<CardEffectResolution, { type: 'resource-combination' }>,
+) {
+	if (effect.type !== 'resource-combination') {
+		return [result(effect, [], 0, false, 'resource combination not applicable')];
+	}
+	const resources = effect.resources.filter(isResourceName);
+	if (resources.length !== effect.resources.length) return [result(effect, [], 0, false, 'resource not found')];
+	const targets = resolveTargetRoles(game, roleName, effect.target);
+	const amount = resolveResourceCombinationAmount(game, roleName, effect);
+	if (!targets.length) return [result(effect, [], amount, false, 'target needs table input')];
+	const amounts = Object.fromEntries(
+		resources.map(resource => [resource, Math.max(0, Math.floor(resolution.amounts[resource] ?? 0))]),
+	) as Partial<Record<Resource, number>>;
+	const provided = resources.reduce((total, resource) => total + (amounts[resource] ?? 0), 0);
+	if (provided !== amount) return [result(effect, targets, provided, false, 'resource combination total mismatch')];
+	const minimumEach = amount > 0 ? Math.max(0, Math.floor(effect.minimumEach ?? 0)) : 0;
+	if (resources.some(resource => (amounts[resource] ?? 0) < minimumEach)) {
+		return [result(effect, targets, provided, false, 'resource combination minimum not met')];
+	}
+	const benefitTargets = stateBenefitTargets(roleName, targets);
+	if (effect.action === 'provide' && benefitTargets.length) {
+		for (const target of benefitTargets) {
+			for (const resource of resources) {
+				const resourceAmount = amounts[resource] ?? 0;
+				if (resourceAmount) addStateBenefit(game, target, { type: 'resource', resource, amount: resourceAmount });
+			}
+		}
+		for (const resource of resources) {
+			const resourceAmount = amounts[resource] ?? 0;
+			if (resourceAmount) {
+				game.data.roles[roleName].data.resources[resource]?.remove(resourceAmount * benefitTargets.length);
+			}
+		}
+		return effectResultsWithReward(game, roleName, effect.reward, result(effect, benefitTargets, amount, true));
+	}
+	for (const target of targets) {
+		for (const resource of resources) {
+			const resourceAmount = amounts[resource] ?? 0;
+			if (resourceAmount) game.data.roles[target].data.resources[resource]?.add(resourceAmount);
+		}
+	}
+	for (const resource of resources) {
+		const resourceAmount = amounts[resource] ?? 0;
+		if (resourceAmount) game.data.roles[roleName].data.resources[resource]?.remove(resourceAmount * targets.length);
+	}
+	return effectResultsWithReward(game, roleName, effect.reward, result(effect, targets, amount, targets.length > 0));
 }
 
 function resolveCostMoneyEffect(
@@ -1263,6 +1353,10 @@ function eventStateEffectWithReward(
 		const targetedMoneyReward = eventTargetedMoneyReward(card, stateEffect);
 		return targetedMoneyReward ? { ...stateEffect, reward: targetedMoneyReward } : stateEffect;
 	}
+	if (stateEffect.type === 'resource-combination') {
+		const targetedItemReward = eventTargetedItemReward(card, stateEffect);
+		return targetedItemReward ? { ...stateEffect, reward: targetedItemReward } : stateEffect;
+	}
 	if (stateEffect.type !== 'resource' || !isResourceName(stateEffect.resource)) return stateEffect;
 	const targetedLegitimacyReward = eventTargetedLegitimacyReward(card, stateEffect);
 	if (targetedLegitimacyReward) return { ...stateEffect, reward: targetedLegitimacyReward };
@@ -1353,6 +1447,45 @@ function eventTargetedLegitimacyReward(
 		divisor: first.divisor,
 		className: 'target',
 	} satisfies Extract<StateEffect, { type: 'resource' }>['reward'];
+}
+
+function eventTargetedItemReward(
+	card: { choices?: Array<{ label: string; reward?: string }> },
+	stateEffect: Extract<StateEffect, { type: 'resource-combination' }>,
+) {
+	if (stateEffect.action !== 'provide' || stateEffect.target !== 'any') return null;
+	const choices = card.choices ?? [];
+	if (!choices.length) return null;
+	const rewards = choices.flatMap(choice => {
+		const role = roleFromClassLabel(choice.label);
+		const reward = choice.reward ? itemProvidedRewardFromText(choice.reward) : null;
+		if (!role || !reward) return [];
+		return [[role, reward] as const];
+	});
+	if (rewards.length !== choices.length) return null;
+	return {
+		type: 'targeted-per-amount',
+		rewards: Object.fromEntries(rewards),
+	} satisfies Extract<StateEffect, { type: 'resource-combination' }>['reward'];
+}
+
+function itemProvidedRewardFromText(text: string): SingleAmountEffectReward | null {
+	const victoryPoints = text.match(/^Gain (\d+) VP for every (?:(\d+) )?items? provided\.$/i);
+	if (victoryPoints) {
+		return {
+			type: 'victory-points-per-amount',
+			amount: Number(victoryPoints[1]),
+			divisor: victoryPoints[2] ? Number(victoryPoints[2]) : 1,
+		} satisfies Extract<StateEffect, { type: 'resource-combination' }>['reward'];
+	}
+	const legitimacy = text.match(/^Gain (\d+) (?:(.+) )?Legitimacy for every (?:(\d+) )?items? provided\.$/i);
+	if (!legitimacy) return null;
+	return {
+		type: 'legitimacy-per-amount',
+		amount: Number(legitimacy[1]),
+		divisor: legitimacy[3] ? Number(legitimacy[3]) : 1,
+		className: legitimacy[2] ? (roleFromClassLabel(legitimacy[2]) ?? 'target') : 'target',
+	} satisfies Extract<StateEffect, { type: 'resource-combination' }>['reward'];
 }
 
 function resourceFromLabel(label: string): Resource | null {
