@@ -512,6 +512,8 @@ function resolveCompanyEffect(
 	if (effect.type !== 'company') {
 		return [result(effect, [resolution.companyId], 0, false, 'company action not applicable')];
 	}
+	if (effect.action === 'build') return resolveCompanyBuildEffect(game, roleName, effect, resolution.companyId);
+	if (effect.action === 'transfer') return resolveCompanyTransferEffect(game, roleName, effect, resolution.companyId);
 	const { roleName: owner, company } = game.getCompanyById(resolution.companyId);
 	if (!isCompanyEffectTarget(game, roleName, effect.target, owner)) {
 		return [result(effect, [resolution.companyId], 0, false, 'wrong company owner')];
@@ -548,7 +550,75 @@ function resolveCompanyEffect(
 		game.data.roles.capitalist.data.automationTokens -= 1;
 		return [result(effect, [resolution.companyId], 1, true)];
 	}
+	if (effect.action === 'sell') {
+		if (owner !== RoleEnum.middleClass && owner !== RoleEnum.capitalist) {
+			return [result(effect, [resolution.companyId], amount, false, 'company owner cannot sell')];
+		}
+		if (company.workers.some(workerId => game.getWorkerById(workerId).worker.committed)) {
+			return [result(effect, [resolution.companyId], amount, false, 'company has committed workers')];
+		}
+		for (const workerId of company.workers) game.getWorkerById(workerId).worker.company = null;
+		company.workers = [];
+		const ownerData = game.data.roles[owner].data;
+		ownerData.resources.money.add(game.getCompanyDefinition(company.id).cost);
+		if (owner === RoleEnum.capitalist && company.automationToken) {
+			game.data.roles.capitalist.data.automationTokens += 1;
+			company.automationToken = false;
+		}
+		ownerData.companies = ownerData.companies.filter(item => item.id !== company.id);
+		return [result(effect, [resolution.companyId], 1, true)];
+	}
 	return [result(effect, [resolution.companyId], amount, false, 'company action not applicable')];
+}
+
+function resolveCompanyBuildEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: Extract<StateEffect, { type: 'company' }>,
+	companyId: string,
+) {
+	const owners = companyEffectTargets(game, roleName, effect.target).filter(
+		owner => owner === RoleEnum.middleClass || owner === RoleEnum.capitalist,
+	);
+	const owner = owners.find(item => game.data.roles[item].data.companyMarket.includes(companyId));
+	if (!owner) return [result(effect, [companyId], 0, false, 'company is not in market')];
+	const ownerData = game.data.roles[owner].data;
+	const capacity = owner === RoleEnum.capitalist ? 12 : 8;
+	if (ownerData.companies.length >= capacity) return [result(effect, [companyId], 0, false, 'company board full')];
+	if (!companyMatchesIndustry(game, companyId, effect.industry)) {
+		return [result(effect, [companyId], 0, false, 'wrong company industry')];
+	}
+	ownerData.companyMarket = ownerData.companyMarket.filter(id => id !== companyId);
+	ownerData.companies.push({
+		id: companyId,
+		workers: [],
+		wages: game.getWageId(),
+	});
+	return [result(effect, [companyId], 1, true)];
+}
+
+function resolveCompanyTransferEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: Extract<StateEffect, { type: 'company' }>,
+	companyId: string,
+) {
+	const { roleName: sourceOwner, company } = game.getCompanyById(companyId);
+	if (!companyEffectSourceTargets(game, roleName, effect.source).includes(sourceOwner)) {
+		return [result(effect, [companyId], 0, false, 'wrong source company owner')];
+	}
+	const [targetOwner] = companyEffectTargets(game, roleName, effect.target).filter(owner => owner !== sourceOwner);
+	if (!targetOwner) return [result(effect, [companyId], 0, false, 'missing transfer target')];
+	const targetData = game.data.roles[targetOwner].data;
+	if (!('companies' in targetData)) return [result(effect, [companyId], 0, false, 'target cannot own companies')];
+	const capacity = targetOwner === RoleEnum.capitalist ? 12 : targetOwner === RoleEnum.middleClass ? 8 : 3;
+	if (targetData.companies.length >= capacity)
+		return [result(effect, [companyId], 0, false, 'target company board full')];
+	const sourceData = game.data.roles[sourceOwner].data;
+	if (!('companies' in sourceData)) return [result(effect, [companyId], 0, false, 'source cannot own companies')];
+	sourceData.companies = sourceData.companies.filter(item => item.id !== companyId);
+	targetData.companies.push(company);
+	return [result(effect, [companyId, `${sourceOwner}->${targetOwner}`], 1, true)];
 }
 
 function resolveWorkerTypeEffect(
@@ -724,7 +794,10 @@ function applyCompanyEffect(game: Game, roleName: RoleName, effect: Extract<Stat
 		effect.action === 'produce' ||
 		effect.action === 'adjust-wages' ||
 		effect.action === 'strike' ||
-		effect.action === 'add-automation'
+		effect.action === 'add-automation' ||
+		effect.action === 'build' ||
+		effect.action === 'sell' ||
+		effect.action === 'transfer'
 	) {
 		return [
 			result(effect, companyEffectTargets(game, roleName, effect.target), 0, false, 'company choice needs table input'),
@@ -932,6 +1005,11 @@ function companyEffectTargets(game: Game, roleName: RoleName, target: TargetRole
 	return resolveTargetRoles(game, roleName, target).filter(isCompanyOwnerRole);
 }
 
+function companyEffectSourceTargets(game: Game, roleName: RoleName, source: TargetRole | string | undefined) {
+	if (source === 'company') return companyOwnerRoles(game);
+	return resolveSourceRoles(game, roleName, source).filter(isCompanyOwnerRole);
+}
+
 function isCompanyEffectTarget(
 	game: Game,
 	roleName: RoleName,
@@ -944,6 +1022,17 @@ function isCompanyEffectTarget(
 
 function isCompanyOwnerRole(role: RoleName): role is Exclude<RoleName, typeof RoleEnum.workingClass> {
 	return role !== RoleEnum.workingClass;
+}
+
+function companyMatchesIndustry(
+	game: Game,
+	companyId: string,
+	industry: Extract<StateEffect, { type: 'company' }>['industry'],
+) {
+	if (!industry || industry === 'any') return true;
+	const def = game.getCompanyDefinition(companyId);
+	if (industry === 'agriculture-or-luxury') return def.industry === 'food' || def.industry === 'luxury';
+	return def.industry === industry;
 }
 
 function companyWageFromAmount(amount: number) {

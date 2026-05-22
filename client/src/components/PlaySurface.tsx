@@ -1815,20 +1815,54 @@ function pendingCompanyEffect(
 	const source = effect.effect as Record<string, unknown>;
 	if (
 		source.type !== 'company' ||
-		!['produce', 'adjust-wages', 'strike', 'add-automation'].includes(String(source.action))
+		!['produce', 'adjust-wages', 'strike', 'add-automation', 'build', 'sell', 'transfer'].includes(
+			String(source.action),
+		)
 	) {
 		return null;
 	}
-	const owners = companyEffectOwnerRoles(game, role, source.target);
-	const companies = owners.flatMap(owner =>
-		game.data.roles[owner].data.companies
-			.filter(company => companyMatchesPendingCompanyEffect(game, owner, company, source))
-			.map(company => ({
-				id: company.id,
-				label: `${roleLabels[owner]} / ${game.getCompanyDefinition(company.id).name}`,
-			})),
-	);
+	const companies =
+		source.action === 'build'
+			? companyMarketTargets(game, role, source)
+			: companyEffectChoiceOwnerRoles(game, role, source).flatMap(owner =>
+					game.data.roles[owner].data.companies
+						.filter(company => companyMatchesPendingCompanyEffect(game, owner, company, source))
+						.map(company => ({
+							id: company.id,
+							label: `${roleLabels[owner]} / ${game.getCompanyDefinition(company.id).name}`,
+						})),
+				);
 	return companies.length ? { type: 'company', companies } : null;
+}
+
+function companyMarketTargets(
+	game: ReturnType<typeof useGameController>['game'],
+	role: RoleName,
+	effect: Record<string, unknown>,
+) {
+	return companyEffectOwnerRoles(game, role, effect.target)
+		.filter(owner => owner === RoleEnum.middleClass || owner === RoleEnum.capitalist)
+		.flatMap(owner =>
+			game.data.roles[owner].data.companyMarket
+				.filter(companyId => companyMatchesPendingIndustry(game, companyId, effect.industry))
+				.map(companyId => {
+					const def = game.getCompanyDefinition(companyId);
+					return {
+						id: companyId,
+						label: `${roleLabels[owner]} / ${def.name} ${def.cost}`,
+					};
+				}),
+		);
+}
+
+function companyEffectChoiceOwnerRoles(
+	game: ReturnType<typeof useGameController>['game'],
+	role: RoleName,
+	effect: Record<string, unknown>,
+) {
+	return effect.action === 'transfer'
+		? companyEffectOwnerRoles(game, role, effect.source)
+		: companyEffectOwnerRoles(game, role, effect.target);
 }
 
 function companyMatchesPendingCompanyEffect(
@@ -1850,6 +1884,16 @@ function companyMatchesPendingCompanyEffect(
 			!company.automationToken &&
 			game.data.roles.capitalist.data.automationTokens > 0
 		);
+	}
+	if (effect.action === 'sell') {
+		return (
+			(owner === RoleEnum.middleClass || owner === RoleEnum.capitalist) &&
+			company.workers.every(workerId => !game.getWorkerById(workerId).worker.committed)
+		);
+	}
+	if (effect.action === 'transfer') {
+		const targetOwners = companyEffectOwnerRoles(game, owner, effect.target).filter(target => target !== owner);
+		return targetOwners.some(target => game.data.roles[target].data.companies.length < companyCapacityFor(target));
 	}
 	return false;
 }
@@ -1909,6 +1953,23 @@ function companyEffectOwnerRoles(game: ReturnType<typeof useGameController>['gam
 		return ownerRoles.filter(owner => owner !== role && (game.data.roles[owner].active || owner === RoleEnum.state));
 	if (isRoleName(target) && target !== RoleEnum.workingClass) return [target];
 	return [];
+}
+
+function companyMatchesPendingIndustry(
+	game: ReturnType<typeof useGameController>['game'],
+	companyId: string,
+	industry: unknown,
+) {
+	if (!industry || industry === 'any') return true;
+	const def = game.getCompanyDefinition(companyId);
+	if (industry === 'agriculture-or-luxury') return def.industry === 'food' || def.industry === 'luxury';
+	return def.industry === industry;
+}
+
+function companyCapacityFor(owner: CompanyOwnerRole) {
+	if (owner === RoleEnum.capitalist) return 12;
+	if (owner === RoleEnum.middleClass) return 8;
+	return 3;
 }
 
 const workerTypeOptions = Object.values(WorkerTypeEnum) as CompanyWorkerType[];

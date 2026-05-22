@@ -303,6 +303,83 @@ async function main() {
 	});
 	await publish(game);
 
+	const buildCompanyId = game.data.roles.middleClass.data.companyMarket[0];
+	const buildPlayId = crypto.randomUUID();
+	const buildEffects = playCard(game, RoleEnum.middleClass, 'middle-class-action-small-business-grant-1');
+	await logAction(room.sessionId, {
+		type: 'middleClass:playCard',
+		role: RoleEnum.middleClass,
+		label: 'Played SMALL BUSINESS GRANT',
+		payload: {
+			playId: buildPlayId,
+			cardId: 'middle-class-action-small-business-grant-1',
+			effects: buildEffects,
+		},
+	});
+	await publish(game);
+
+	await resolveFirstPendingEffect(game, room.sessionId, {
+		playId: buildPlayId,
+		role: RoleEnum.middleClass,
+		effects: buildEffects,
+		label: 'Resolved company build effect',
+		find: effect => effect.note?.includes('company choice') || false,
+		resolution: { type: 'company', companyId: buildCompanyId },
+	});
+	await publish(game);
+
+	const sellCompany = game.data.roles.capitalist.data.companies[0];
+	sellCompany.workers = [];
+	const sellPlayId = crypto.randomUUID();
+	const sellEffects = playCard(game, RoleEnum.capitalist, 'capitalist-class-action-exit-strategy-1');
+	await logAction(room.sessionId, {
+		type: 'capitalist:playCard',
+		role: RoleEnum.capitalist,
+		label: 'Played EXIT STRATEGY',
+		payload: {
+			playId: sellPlayId,
+			cardId: 'capitalist-class-action-exit-strategy-1',
+			effects: sellEffects,
+		},
+	});
+	await publish(game);
+
+	await resolveFirstPendingEffect(game, room.sessionId, {
+		playId: sellPlayId,
+		role: RoleEnum.capitalist,
+		effects: sellEffects,
+		label: 'Resolved company sell effect',
+		find: effect => effect.note?.includes('company choice') || false,
+		resolution: { type: 'company', companyId: sellCompany.id },
+	});
+	await publish(game);
+
+	game.data.roles.state.data.companies.pop();
+	const transferCompany = game.data.roles.capitalist.data.companies[0];
+	const transferPlayId = crypto.randomUUID();
+	const transferEffects = playCard(game, RoleEnum.state, 'state-action-nationalization-1');
+	await logAction(room.sessionId, {
+		type: 'state:playCard',
+		role: RoleEnum.state,
+		label: 'Played NATIONALIZATION',
+		payload: {
+			playId: transferPlayId,
+			cardId: 'state-action-nationalization-1',
+			effects: transferEffects,
+		},
+	});
+	await publish(game);
+
+	await resolveFirstPendingEffect(game, room.sessionId, {
+		playId: transferPlayId,
+		role: RoleEnum.state,
+		effects: transferEffects,
+		label: 'Resolved company transfer effect',
+		find: effect => effect.note?.includes('company choice') || false,
+		resolution: { type: 'company', companyId: transferCompany.id },
+	});
+	await publish(game);
+
 	game.data.currentRoleName = RoleEnum.workingClass;
 	await publish(game);
 
@@ -477,6 +554,9 @@ function verifyRoom(room: Room) {
 		'Resolved worker assignment effect',
 		'Resolved wage company effect',
 		'Resolved resource effect',
+		'Resolved company build effect',
+		'Resolved company sell effect',
+		'Resolved company transfer effect',
 	]) {
 		if (!room.session.actions.some(action => action.label === label)) throw new Error(`Missing ${label}`);
 	}
@@ -511,6 +591,18 @@ function verifyRoom(room: Room) {
 	}
 	if (hydrated.data.roles.workingClass.data.resources.luxury.value < 2) {
 		throw new Error('Expected Working Class to receive resolved resource choice luxury');
+	}
+	const buildAction = room.session.actions.find(action => action.label === 'Resolved company build effect');
+	const builtCompanyId = (buildAction?.payload as { resolution?: { companyId?: unknown } } | undefined)?.resolution
+		?.companyId;
+	if (
+		typeof builtCompanyId !== 'string' ||
+		!hydrated.data.roles.middleClass.data.companies.some(company => company.id === builtCompanyId)
+	) {
+		throw new Error('Expected Middle Class to build the selected market company');
+	}
+	if (!hydrated.data.roles.state.data.companies.some(company => company.id.startsWith('c-'))) {
+		throw new Error('Expected State to receive a transferred Capitalist company');
 	}
 	if (hydrated.data.turn !== 2 || hydrated.data.currentRoleName !== RoleEnum.workingClass) {
 		throw new Error(`Expected turn 2 Working Class, got turn ${hydrated.data.turn} ${hydrated.data.currentRoleName}`);

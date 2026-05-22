@@ -537,6 +537,80 @@ test('resolves company automation choices', () => {
 	expect(game.data.roles.capitalist.data.automationTokens).toBe(tokens - 1);
 });
 
+test('resolves company build choices from market', () => {
+	const game = setupGame();
+	const companyId = game.data.roles.middleClass.data.companyMarket[0];
+	const companyCount = game.data.roles.middleClass.data.companies.length;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.middleClass,
+		testCard([{ type: 'company', action: 'build', target: 'self' }]),
+	);
+
+	expect(pending).toMatchObject({ applied: false, note: 'company choice needs table input' });
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.middleClass, pending.effect, {
+		type: 'company',
+		companyId,
+	});
+
+	expect(resolved).toMatchObject({ applied: true, targets: [companyId], amount: 1 });
+	expect(game.data.roles.middleClass.data.companyMarket).not.toContain(companyId);
+	expect(game.data.roles.middleClass.data.companies).toHaveLength(companyCount + 1);
+	expect(game.data.roles.middleClass.data.companies.at(-1)?.id).toBe(companyId);
+});
+
+test('resolves company sell choices', () => {
+	const game = setupGame();
+	const company = game.data.roles.capitalist.data.companies[0];
+	const money = game.data.roles.capitalist.data.resources.money.value;
+	const cost = game.getCompanyDefinition(company.id).cost;
+	company.workers = [];
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.capitalist,
+		testCard([{ type: 'company', action: 'sell', target: 'self' }]),
+	);
+
+	expect(pending).toMatchObject({ applied: false, note: 'company choice needs table input' });
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.capitalist, pending.effect, {
+		type: 'company',
+		companyId: company.id,
+	});
+
+	expect(resolved).toMatchObject({ applied: true, targets: [company.id], amount: 1 });
+	expect(game.data.roles.capitalist.data.companies.some(item => item.id === company.id)).toBe(false);
+	expect(game.data.roles.capitalist.data.resources.money.value).toBe(money + cost);
+});
+
+test('resolves company transfer choices', () => {
+	const game = setupGame();
+	const company = game.data.roles.capitalist.data.companies[0];
+	game.data.roles.state.data.companies.pop();
+	const stateCount = game.data.roles.state.data.companies.length;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([{ type: 'company', action: 'transfer', source: RoleEnum.capitalist, target: RoleEnum.state }]),
+	);
+
+	expect(pending).toMatchObject({ applied: false, note: 'company choice needs table input' });
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
+		type: 'company',
+		companyId: company.id,
+	});
+
+	expect(resolved).toMatchObject({ applied: true, targets: [company.id, 'capitalist->state'], amount: 1 });
+	expect(game.data.roles.capitalist.data.companies.some(item => item.id === company.id)).toBe(false);
+	expect(game.data.roles.state.data.companies).toHaveLength(stateCount + 1);
+	expect(game.data.roles.state.data.companies.at(-1)?.id).toBe(company.id);
+});
+
 test('resolves worker type choices from supply', () => {
 	const game = setupGame();
 	const workers = game.data.roles.workingClass.data.workers.length;
