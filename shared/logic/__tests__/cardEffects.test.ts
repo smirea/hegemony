@@ -1531,6 +1531,53 @@ test('resolves Infant Industry with target branch, cost payment, and required mi
 	expect(game.data.roles.state.data.legitimacy.middleClass).toBe(legitimacy + 1);
 });
 
+test('resolves Civil Unrest with another player choosing the proposed bill', () => {
+	const game = setupGame();
+	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-5';
+	game.data.roles.state.data.eventDeck.drawById(eventId);
+	game.data.roles.state.data.eventCards = [eventId];
+	const legitimacy = game.data.roles.state.data.legitimacy.workingClass;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
+	);
+	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
+		type: 'event',
+		cardId: eventId,
+	});
+	const branch = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
+		type: 'choice',
+		optionIndex: 0,
+	});
+
+	expect(branch[0]).toMatchObject({ type: 'choice', applied: true, amount: 0 });
+	expect(branch[1]).toMatchObject({
+		type: 'policy',
+		action: 'propose',
+		applied: false,
+		note: 'policy choice needs table input',
+	});
+	expect(branch[1].effect).toMatchObject({ type: 'policy', chosenBy: RoleEnum.workingClass });
+	expect(branch[2]).toMatchObject({
+		type: 'state:legitimacy-increment',
+		applied: true,
+		targets: [RoleEnum.workingClass],
+		amount: 2,
+	});
+
+	const [proposed] = resolvePendingCardEffect(game, RoleEnum.state, branch[1].effect, {
+		type: 'policy',
+		policy: PolicyEnum.immigration,
+		value: 2,
+	});
+
+	expect(proposed).toMatchObject({ applied: true, targets: [PolicyEnum.immigration], amount: 2 });
+	expect(game.data.board.policyProposals.immigration).toEqual({ role: RoleEnum.state, value: 2 });
+	expect(game.data.roles.state.data.legitimacy.workingClass).toBe(legitimacy + 2);
+});
+
 test('resolves event resource purchases split across source classes', () => {
 	const game = setupGame();
 	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-3-1';

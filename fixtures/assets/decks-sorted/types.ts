@@ -193,6 +193,7 @@ export type StateEffect =
 			value?: PolicyValue | PolicyString;
 			placement?: 'normal' | 'any-section';
 			immediateVoteAllowed?: boolean;
+			chosenBy?: PlayerClass;
 			condition?: CardRequirement;
 	  }
 	| {

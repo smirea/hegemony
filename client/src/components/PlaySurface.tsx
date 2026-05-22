@@ -937,6 +937,7 @@ type PendingPolicyEffect = {
 	policy?: PolicyName;
 	value?: PolicyValue | string;
 	placement?: string;
+	chosenBy?: PlayerClassRole;
 };
 
 type PendingChoiceEffect = {
@@ -2435,6 +2436,7 @@ const CardEffectDecision: React.FC<{
 	return (
 		<CardDecisionRoot data-testid='card-effect-decision'>
 			<strong>Resolve policy effect</strong>
+			{policySource?.chosenBy ? <small>{roleLabels[policySource.chosenBy]} chooses the bill.</small> : null}
 			<CardDecisionRow>
 				<select
 					value={policyChoice?.policy ?? ''}
@@ -2608,6 +2610,7 @@ function pendingPolicyEffect(effect: CardEffectResultPayload): PendingPolicyEffe
 		policy: isPolicyName(source.policy) ? source.policy : undefined,
 		value: isPolicyValue(source.value) || typeof source.value === 'string' ? source.value : undefined,
 		placement: typeof source.placement === 'string' ? source.placement : undefined,
+		chosenBy: isPlayerClassRole(source.chosenBy) ? source.chosenBy : undefined,
 	};
 }
 
@@ -3577,8 +3580,8 @@ function isResourceName(value: unknown): value is Resource {
 	return Object.values(ResourceEnum).includes(value as Resource);
 }
 
-function isPlayerClassRole(role: RoleName): role is PlayerClassRole {
-	return role !== RoleEnum.state;
+function isPlayerClassRole(role: unknown): role is PlayerClassRole {
+	return isRoleName(role) && role !== RoleEnum.state;
 }
 
 function isRoleName(value: unknown): value is RoleName {

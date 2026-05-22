@@ -2042,9 +2042,36 @@ const eventCards = [
 			"Civil Unrest\nPropose a bill of another player's choice.\nNo Action: Working Class and Capitalist Class lose 1 Legitimacy.\nChoices: Working Class (Gain 2 Working Class Legitimacy.); Capitalist Class (Gain 2 Capitalist Class Legitimacy.)",
 		stateEffects: [
 			{
-				type: 'policy',
-				action: 'propose',
-				placement: 'normal',
+				type: 'choice',
+				options: ['Working Class', 'Capitalist Class'],
+				branches: [
+					[
+						{
+							type: 'policy',
+							action: 'propose',
+							placement: 'normal',
+							chosenBy: 'workingClass',
+						},
+						{
+							type: 'state:legitimacy-increment',
+							className: 'workingClass',
+							value: 2,
+						},
+					],
+					[
+						{
+							type: 'policy',
+							action: 'propose',
+							placement: 'normal',
+							chosenBy: 'capitalist',
+						},
+						{
+							type: 'state:legitimacy-increment',
+							className: 'capitalist',
+							value: 2,
+						},
+					],
+				],
 			},
 		],
 		task: "Propose a bill of another player's choice.",
@@ -2087,7 +2114,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-3-5',
