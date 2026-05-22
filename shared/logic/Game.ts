@@ -476,6 +476,12 @@ export default class Game {
 		}
 	}
 
+	produceCompanyById(id: Company['id']) {
+		const { roleName, company } = this.getCompanyById(id);
+		this.produceCompany(roleName, company);
+		return { roleName, company };
+	}
+
 	coverNeeds() {
 		for (const roleName of [RoleEnum.middleClass, RoleEnum.workingClass] as const) {
 			const role = this.data.roles[roleName];

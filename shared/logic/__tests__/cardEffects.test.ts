@@ -374,6 +374,34 @@ test('resolves storage resource choices', () => {
 	expect(game.data.roles.middleClass.data.storage.food).toBe(true);
 });
 
+test('resolves company production choices', () => {
+	const game = setupGame();
+	const company = game.data.roles.state.data.companies.find(item => item.id === 's-technical-university-1');
+	if (!company) throw new Error('Expected setup state company');
+	const def = game.getCompanyDefinition(company.id);
+	const before = game.data.roles.state.data.resources[def.industry].value;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.middleClass,
+		testCard([{ type: 'company', action: 'produce', target: RoleEnum.state }]),
+	);
+
+	expect(pending).toMatchObject({
+		applied: false,
+		note: 'company choice needs table input',
+		targets: [RoleEnum.state],
+	});
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.middleClass, pending.effect, {
+		type: 'company',
+		companyId: company.id,
+	});
+
+	expect(resolved).toMatchObject({ applied: true, targets: [company.id], amount: 1 });
+	expect(game.data.roles.state.data.resources[def.industry].value).toBe(before + def.production);
+});
+
 test('adds voting cubes, legitimacy, storage, and drawn cards', () => {
 	const game = setupGame();
 	const capitalistHand = game.data.roles.capitalist.data.actionHand.length;

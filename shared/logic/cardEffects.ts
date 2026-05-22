@@ -24,7 +24,8 @@ export type CardEffectResolution =
 	| { type: 'policy'; policy: PolicyName; value: PolicyValue }
 	| { type: 'choice'; optionIndex: number }
 	| { type: 'target-role'; role: PlayerClass }
-	| { type: 'storage-resource'; resource: Resource };
+	| { type: 'storage-resource'; resource: Resource }
+	| { type: 'company'; companyId: string };
 
 interface EffectRuntime {
 	lastCost: number;
@@ -115,6 +116,9 @@ export function resolvePendingCardEffect(
 	if (resolution.type === 'storage-resource') {
 		return resolveStorageResourceEffect(game, roleName, effect, resolution);
 	}
+	if (resolution.type === 'company') {
+		return resolveCompanyEffect(game, roleName, effect, resolution);
+	}
 	return [result(effect, [], 0, false, 'resolution not supported')];
 }
 
@@ -142,6 +146,7 @@ function applyStateEffect(
 	if (effect.type === 'card') return applyCardDrawEffect(game, roleName, effect);
 	if (effect.type === 'storage') return applyStorageEffect(game, roleName, effect);
 	if (effect.type === 'worker') return applyWorkerEffect(game, roleName, effect);
+	if (effect.type === 'company') return applyCompanyEffect(game, roleName, effect);
 	return [result(effect, [], 0, false, 'effect needs table input')];
 }
 
@@ -435,6 +440,24 @@ function resolveStorageResourceEffect(
 	return applyStorageEffect(game, roleName, { ...effect, resource: resolution.resource });
 }
 
+function resolveCompanyEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: StateEffect,
+	resolution: Extract<CardEffectResolution, { type: 'company' }>,
+) {
+	if (effect.type !== 'company' || effect.action !== 'produce') {
+		return [result(effect, [resolution.companyId], 0, false, 'company action not applicable')];
+	}
+	const { roleName: owner } = game.getCompanyById(resolution.companyId);
+	if (!isCompanyEffectTarget(game, roleName, effect.target, owner)) {
+		return [result(effect, [resolution.companyId], 0, false, 'wrong company owner')];
+	}
+	const amount = resolveAmount(game, roleName, effect.amount ?? 1, { target: effect.target });
+	for (let i = 0; i < amount; ++i) game.produceCompanyById(resolution.companyId);
+	return [result(effect, [resolution.companyId], amount, true)];
+}
+
 function applyLegitimacyEffect(
 	game: Game,
 	roleName: RoleName,
@@ -499,6 +522,15 @@ function applyWorkerEffect(game: Game, roleName: RoleName, effect: Extract<State
 		for (let i = 0; i < amount; ++i) game.data.roles[target].newWorker(effect.workerType);
 	}
 	return [result(effect, targets, amount, targets.length > 0)];
+}
+
+function applyCompanyEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'company' }>) {
+	if (effect.action === 'produce') {
+		return [
+			result(effect, companyEffectTargets(game, roleName, effect.target), 0, false, 'company choice needs table input'),
+		];
+	}
+	return [result(effect, [], 0, false, 'company effect needs table input')];
 }
 
 function resolveAmount(
@@ -601,6 +633,25 @@ function resolveRequirementRoles(game: Game, roleName: RoleName, target: TargetR
 
 function companyOwnerRoles(game: Game) {
 	return game.activeRoleNames.filter(role => role !== RoleEnum.workingClass);
+}
+
+function companyEffectTargets(game: Game, roleName: RoleName, target: TargetRole | string | undefined) {
+	if (target === 'company') return companyOwnerRoles(game);
+	return resolveTargetRoles(game, roleName, target).filter(isCompanyOwnerRole);
+}
+
+function isCompanyEffectTarget(
+	game: Game,
+	roleName: RoleName,
+	target: TargetRole | string | undefined,
+	owner: RoleName,
+) {
+	if (!isCompanyOwnerRole(owner)) return false;
+	return companyEffectTargets(game, roleName, target).includes(owner);
+}
+
+function isCompanyOwnerRole(role: RoleName): role is Exclude<RoleName, typeof RoleEnum.workingClass> {
+	return role !== RoleEnum.workingClass;
 }
 
 function population(game: Game, roleName: RoleName) {

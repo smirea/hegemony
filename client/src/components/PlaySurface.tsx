@@ -889,6 +889,11 @@ type PendingStorageResourceEffect = {
 	resources: readonly TradeableResource[];
 };
 
+type PendingCompanyEffect = {
+	type: 'company';
+	companies: Array<{ id: string; label: string }>;
+};
+
 const CardEffectStatus: React.FC<{ role: RoleName; canResolve: boolean }> = ({ role, canResolve }) => {
 	const { actionLog, game } = useGameController();
 	const action = actionLog
@@ -908,7 +913,8 @@ const CardEffectStatus: React.FC<{ role: RoleName; canResolve: boolean }> = ({ r
 			!!pendingPolicyEffect(effects[index]) ||
 			!!pendingChoiceEffect(effects[index]) ||
 			!!pendingTargetRoleEffect(effects[index], game) ||
-			!!pendingStorageResourceEffect(effects[index]),
+			!!pendingStorageResourceEffect(effects[index]) ||
+			!!pendingCompanyEffect(effects[index], game, role),
 	);
 	return (
 		<CardEffectResult data-pending={pending.length > 0}>
@@ -931,7 +937,12 @@ const CardEffectStatus: React.FC<{ role: RoleName; canResolve: boolean }> = ({ r
 				))}
 			</EffectChipList>
 			{playId && canResolve && resolvableIndex != null ? (
-				<CardEffectDecision playId={playId} effectIndex={resolvableIndex} effect={effects[resolvableIndex]} />
+				<CardEffectDecision
+					role={role}
+					playId={playId}
+					effectIndex={resolvableIndex}
+					effect={effects[resolvableIndex]}
+				/>
 			) : pending.length ? (
 				<CardDecisionRoot data-testid='card-effect-decision'>
 					<small>Manual table input still needed.</small>
@@ -942,16 +953,18 @@ const CardEffectStatus: React.FC<{ role: RoleName; canResolve: boolean }> = ({ r
 };
 
 const CardEffectDecision: React.FC<{
+	role: RoleName;
 	playId: string;
 	effectIndex: number;
 	effect: CardEffectResultPayload;
-}> = ({ playId, effectIndex, effect }) => {
+}> = ({ role, playId, effectIndex, effect }) => {
 	const controller = useGameController();
 	const { game } = controller;
 	const policySource = pendingPolicyEffect(effect);
 	const choiceSource = pendingChoiceEffect(effect);
 	const targetRoleSource = pendingTargetRoleEffect(effect, game);
 	const storageResourceSource = pendingStorageResourceEffect(effect);
+	const companySource = pendingCompanyEffect(effect, game, role);
 	const policyOptions = policySource ? policyChoices(game, policySource) : [];
 	const [policy, setPolicy] = React.useState<PolicyName>(policyOptions[0]?.policy ?? PolicyEnum.fiscalPolicy);
 	const [value, setValue] = React.useState<PolicyValue>(policyOptions[0]?.values[0] ?? 0);
@@ -962,6 +975,7 @@ const CardEffectDecision: React.FC<{
 	const [storageResource, setStorageResource] = React.useState<TradeableResource>(
 		storageResourceSource?.resources[0] ?? ResourceEnum.food,
 	);
+	const [companyId, setCompanyId] = React.useState(companySource?.companies[0]?.id ?? '');
 	const [error, setError] = React.useState<string | null>(null);
 	const policyChoice = policyOptions.find(item => item.policy === policy) ?? policyOptions[0];
 	const selectedValue = policyChoice?.values.includes(value) ? value : policyChoice?.values[0];
@@ -991,7 +1005,14 @@ const CardEffectDecision: React.FC<{
 		}
 	}, [storageResourceSource, storageResource]);
 
-	if (!policySource && !choiceSource && !targetRoleSource && !storageResourceSource) {
+	React.useEffect(() => {
+		if (!companySource?.companies.length) return;
+		if (!companySource.companies.some(company => company.id === companyId)) {
+			setCompanyId(companySource.companies[0].id);
+		}
+	}, [companySource, companyId]);
+
+	if (!policySource && !choiceSource && !targetRoleSource && !storageResourceSource && !companySource) {
 		return (
 			<CardDecisionRoot data-testid='card-effect-decision'>
 				<small>Manual table input still needed.</small>
@@ -1107,6 +1128,44 @@ const CardEffectDecision: React.FC<{
 					</button>
 				</CardDecisionRow>
 				{error ? <small>{error}</small> : null}
+			</CardDecisionRoot>
+		);
+	}
+
+	if (companySource) {
+		const selectedCompany = companySource.companies.find(company => company.id === companyId);
+		return (
+			<CardDecisionRoot data-testid='card-effect-decision'>
+				<strong>Resolve company</strong>
+				<CardDecisionRow>
+					<select value={companyId} onChange={event => setCompanyId(event.target.value)}>
+						{companySource.companies.map(company => (
+							<option key={company.id} value={company.id}>
+								{company.label}
+							</option>
+						))}
+					</select>
+					<button
+						type='button'
+						data-testid='card-effect-decision:apply'
+						disabled={!selectedCompany}
+						onClick={() => {
+							try {
+								if (!selectedCompany) return;
+								controller.resolveCardEffect(playId, effectIndex, {
+									type: 'company',
+									companyId: selectedCompany.id,
+								});
+								setError(null);
+							} catch (e) {
+								setError(e instanceof Error ? e.message : String(e));
+							}
+						}}
+					>
+						Apply
+					</button>
+				</CardDecisionRow>
+				{error ? <small>{error}</small> : companySource.companies.length ? null : <small>No valid company.</small>}
 			</CardDecisionRoot>
 		);
 	}
@@ -1256,8 +1315,44 @@ function pendingStorageResourceEffect(effect: CardEffectResultPayload): PendingS
 	return { type: 'storage-resource', resources: tradeableResources };
 }
 
+function pendingCompanyEffect(
+	effect: CardEffectResultPayload,
+	game: ReturnType<typeof useGameController>['game'],
+	role: RoleName,
+): PendingCompanyEffect | null {
+	if (!effectNeedsInput(effect) || !effect.effect || typeof effect.effect !== 'object') return null;
+	const source = effect.effect as Record<string, unknown>;
+	if (source.type !== 'company' || source.action !== 'produce') return null;
+	const owners = companyEffectOwnerRoles(game, role, source.target);
+	const companies = owners.flatMap(owner =>
+		game.data.roles[owner].data.companies
+			.filter(company => game.isCompanyOperationalFor(company))
+			.map(company => ({
+				id: company.id,
+				label: `${roleLabels[owner]} / ${game.getCompanyDefinition(company.id).name}`,
+			})),
+	);
+	return companies.length ? { type: 'company', companies } : null;
+}
+
+function companyEffectOwnerRoles(game: ReturnType<typeof useGameController>['game'], role: RoleName, target: unknown) {
+	if (target === 'company')
+		return ownerRoles.filter(owner => game.data.roles[owner].active || owner === RoleEnum.state);
+	if (target === 'self' || target == null)
+		return ownerRoles.includes(role as CompanyOwnerRole) ? [role as CompanyOwnerRole] : [];
+	if (target === 'all') return ownerRoles.filter(owner => game.data.roles[owner].active || owner === RoleEnum.state);
+	if (target === 'other')
+		return ownerRoles.filter(owner => owner !== role && (game.data.roles[owner].active || owner === RoleEnum.state));
+	if (isRoleName(target) && target !== RoleEnum.workingClass) return [target];
+	return [];
+}
+
 function isPlayerClassRole(role: RoleName): role is PlayerClassRole {
 	return role !== RoleEnum.state;
+}
+
+function isRoleName(value: unknown): value is RoleName {
+	return Object.values(RoleEnum).includes(value as RoleName);
 }
 
 function isAmbiguousSingleOptionChoice(options: string[], stateEffects: Array<{ type?: string; action?: string }>) {
