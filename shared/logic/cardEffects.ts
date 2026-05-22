@@ -4,6 +4,7 @@ import { PolicyEnum, RoleEnum, type PolicyName, type PolicyValue, type Resource,
 import type { ActionCard } from './cards/actionCards';
 import type {
 	CardRequirement,
+	PlayerClass,
 	StateEffect,
 	StateEffectAmount,
 	TargetRole,
@@ -21,7 +22,8 @@ export interface AppliedCardEffect {
 
 export type CardEffectResolution =
 	| { type: 'policy'; policy: PolicyName; value: PolicyValue }
-	| { type: 'choice'; optionIndex: number };
+	| { type: 'choice'; optionIndex: number }
+	| { type: 'target-role'; role: PlayerClass };
 
 interface EffectRuntime {
 	lastCost: number;
@@ -106,6 +108,9 @@ export function resolvePendingCardEffect(
 	if (effect.type === 'choice' && resolution.type === 'choice') {
 		return resolveChoiceEffect(game, roleName, effect, resolution);
 	}
+	if (resolution.type === 'target-role') {
+		return resolveTargetRoleEffect(game, roleName, effect, resolution);
+	}
 	return [result(effect, [], 0, false, 'resolution not supported')];
 }
 
@@ -146,12 +151,12 @@ function applyMoneyEffect(
 	const targetRoles = targets.length ? targets : isExternalTarget(effect.target) ? [roleName] : [];
 	const sources = resolveSourceRoles(game, roleName, effect.source);
 	const amount = resolveAmount(game, roleName, effect.amount, { target: effect.target, cost: runtime.lastCost });
-	if (!amount && effect.action !== 'take-loan') return [result(effect, targets, amount, false, 'zero amount')];
 
 	if (effect.action === 'provide' || effect.action === 'pay' || effect.action === 'tax') {
 		if (!targets.length && !isExternalTarget(effect.target)) {
 			return [result(effect, [], amount, false, 'target needs table input')];
 		}
+		if (!amount) return [result(effect, targets, amount, false, 'zero amount')];
 		for (const target of targets) game.data.roles[target].data.resources.money.add(amount);
 		for (const source of sources) {
 			game.data.roles[source].data.resources.money.remove(amount * Math.max(1, targets.length), {
@@ -161,6 +166,7 @@ function applyMoneyEffect(
 		return [result(effect, targets.length ? targets : sources, amount, true)];
 	}
 
+	if (!amount && effect.action !== 'take-loan') return [result(effect, targets, amount, false, 'zero amount')];
 	for (const target of targetRoles) {
 		const money = game.data.roles[target].data.resources.money;
 		if (effect.action === 'gain' || effect.action === 'receive') money.add(amount);
@@ -191,7 +197,6 @@ function applyResourceEffect(
 		target: effect.target,
 		source: effect.source,
 	});
-	if (!amount) return [result(effect, targets, amount, false, 'zero amount')];
 
 	if (
 		effect.action === 'provide' ||
@@ -202,6 +207,7 @@ function applyResourceEffect(
 		if (!targets.length && !isExternalTarget(effect.target)) {
 			return [result(effect, [], amount, false, 'target needs table input')];
 		}
+		if (!amount) return [result(effect, targets, amount, false, 'zero amount')];
 		for (const target of targets) game.data.roles[target].data.resources[resource]?.add(amount);
 		if (effect.source && !isExternalTarget(effect.source)) {
 			for (const source of sources) game.data.roles[source].data.resources[resource]?.remove(amount * targets.length);
@@ -210,6 +216,7 @@ function applyResourceEffect(
 		return [result(effect, targets, amount, targets.length > 0)];
 	}
 
+	if (!amount) return [result(effect, targets, amount, false, 'zero amount')];
 	for (const target of targetRoles) {
 		const manager = game.data.roles[target].data.resources[resource];
 		if (!manager) continue;
@@ -256,6 +263,8 @@ function applyVoteEffect(game: Game, roleName: RoleName, effect: Extract<StateEf
 	if (effect.action !== 'add-cubes' && effect.action !== 'remove-cubes') {
 		return [result(effect, targets, amount, false, 'vote effect needs table input')];
 	}
+	if (!targets.length && effect.target === 'any')
+		return [result(effect, [], amount, false, 'target needs table input')];
 	for (const target of targets) {
 		if (target === RoleEnum.state) continue;
 		const role = game.data.roles[target] as typeof game.data.roles.workingClass;
@@ -356,6 +365,60 @@ function effectFamily(effect: StateEffect) {
 	return `${effect.type}:${'action' in effect ? effect.action : ''}`;
 }
 
+function resolveTargetRoleEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: StateEffect,
+	resolution: Extract<CardEffectResolution, { type: 'target-role' }>,
+) {
+	if (!isActivePlayerClass(game, resolution.role)) {
+		return [result(effect, [resolution.role], 0, false, 'target class not active')];
+	}
+
+	const runtime: EffectRuntime = { lastCost: 0 };
+	if (effect.type === 'state:legitimacy-increment' || effect.type === 'state:legitimacy-decrement') {
+		if (effect.className !== 'chosen')
+			return [result(effect, [resolution.role], 0, false, 'target class not applicable')];
+		return applyLegitimacyEffect(game, roleName, {
+			...effect,
+			className: resolution.role,
+			value: resolveChosenAmountTarget(effect.value, resolution.role),
+		});
+	}
+	if (effect.type === 'money' && effect.target === 'any') {
+		return applyMoneyEffect(
+			game,
+			roleName,
+			{
+				...effect,
+				target: resolution.role,
+				amount: resolveChosenAmountTarget(effect.amount, resolution.role),
+			},
+			runtime,
+		);
+	}
+	if (effect.type === 'resource' && effect.target === 'any') {
+		return applyResourceEffect(
+			game,
+			roleName,
+			{
+				...effect,
+				target: resolution.role,
+				amount: resolveChosenAmountTarget(effect.amount, resolution.role),
+			},
+			runtime,
+		);
+	}
+	if (effect.type === 'vote' && effect.target === 'any') {
+		return applyVoteEffect(game, roleName, {
+			...effect,
+			target: resolution.role,
+			amount: effect.amount ? resolveChosenAmountTarget(effect.amount, resolution.role) : effect.amount,
+		});
+	}
+	return [result(effect, [resolution.role], 0, false, 'target class not applicable')];
+}
+
 function applyLegitimacyEffect(
 	game: Game,
 	roleName: RoleName,
@@ -450,6 +513,12 @@ function resolveAmount(
 		return Math.round(value);
 	}
 	return 0;
+}
+
+function resolveChosenAmountTarget(amount: StateEffectAmount, role: PlayerClass): StateEffectAmount {
+	if (!amount || typeof amount !== 'object') return amount;
+	if (amount.type === 'per' && amount.target === 'chosen') return { ...amount, target: role };
+	return amount;
 }
 
 function amountValue(
@@ -570,6 +639,10 @@ function isRoleName(value: string): value is RoleName {
 		value === RoleEnum.capitalist ||
 		value === RoleEnum.state
 	);
+}
+
+function isActivePlayerClass(game: Game, role: RoleName): role is PlayerClass {
+	return role !== RoleEnum.state && game.data.roles[role].active;
 }
 
 function isExternalTarget(value: string | undefined) {

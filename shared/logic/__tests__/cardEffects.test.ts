@@ -274,6 +274,86 @@ test('leaves ambiguous single-option choices unresolved', () => {
 	expect(game.data.roles.middleClass.data.resources.luxury.value).toBe(luxury);
 });
 
+test('resolves chosen legitimacy effects', () => {
+	const game = setupGame();
+	const legitimacy = game.data.roles.state.data.legitimacy.workingClass;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([{ type: 'state:legitimacy-increment', className: 'chosen', value: 1 }]),
+	);
+
+	expect(pending).toMatchObject({
+		applied: false,
+		note: 'legitimacy choice needs table input',
+	});
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
+		type: 'target-role',
+		role: RoleEnum.workingClass,
+	});
+
+	expect(resolved).toMatchObject({ applied: true, targets: [RoleEnum.workingClass], amount: 1 });
+	expect(game.data.roles.state.data.legitimacy.workingClass).toBe(legitimacy + 1);
+});
+
+test('resolves target class resource effects with chosen per amounts', () => {
+	const game = setupGame();
+	const population = game.data.roles.workingClass.getPopulation();
+	const stateHealthcare = game.data.roles.state.data.resources.healthcare.value;
+	const workingHealthcare = game.data.roles.workingClass.data.resources.healthcare.value;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([
+			{
+				type: 'resource',
+				action: 'provide',
+				resource: 'healthcare',
+				amount: { type: 'per', amount: 1, per: 'population', target: 'chosen' },
+				source: 'self',
+				target: 'any',
+			},
+		]),
+	);
+
+	expect(pending).toMatchObject({ applied: false, note: 'target needs table input' });
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
+		type: 'target-role',
+		role: RoleEnum.workingClass,
+	});
+
+	expect(resolved).toMatchObject({ applied: true, targets: [RoleEnum.workingClass], amount: population });
+	expect(game.data.roles.workingClass.data.resources.healthcare.value).toBe(workingHealthcare + population);
+	expect(game.data.roles.state.data.resources.healthcare.value).toBe(stateHealthcare - population);
+});
+
+test('resolves target class vote effects', () => {
+	const game = setupGame();
+	const bag = game.data.board.votingCubeBag.workingClass;
+	const available = game.data.roles.workingClass.data.availableVotingCubes;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([{ type: 'vote', action: 'add-cubes', amount: 2, target: 'any' }]),
+	);
+
+	expect(pending).toMatchObject({ applied: false, note: 'target needs table input' });
+
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
+		type: 'target-role',
+		role: RoleEnum.workingClass,
+	});
+
+	expect(resolved).toMatchObject({ applied: true, targets: [RoleEnum.workingClass], amount: 2 });
+	expect(game.data.board.votingCubeBag.workingClass).toBe(bag + 2);
+	expect(game.data.roles.workingClass.data.availableVotingCubes).toBe(available - 2);
+});
+
 test('adds voting cubes, legitimacy, storage, and drawn cards', () => {
 	const game = setupGame();
 	const capitalistHand = game.data.roles.capitalist.data.actionHand.length;

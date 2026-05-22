@@ -51,6 +51,7 @@ import WorkerIcon from './icons/WorkerIcon';
 
 type WorkingMiddleRole = typeof RoleEnum.workingClass | typeof RoleEnum.middleClass;
 type CompanyOwnerRole = typeof RoleEnum.middleClass | typeof RoleEnum.capitalist | typeof RoleEnum.state;
+type PlayerClassRole = Exclude<RoleName, typeof RoleEnum.state>;
 
 const tradeableResources = [
 	ResourceEnum.food,
@@ -878,8 +879,13 @@ type PendingChoiceEffect = {
 	stateEffects: Array<{ type?: string; action?: string }>;
 };
 
+type PendingTargetRoleEffect = {
+	type: 'target-role';
+	roles: PlayerClassRole[];
+};
+
 const CardEffectStatus: React.FC<{ role: RoleName; canResolve: boolean }> = ({ role, canResolve }) => {
-	const { actionLog } = useGameController();
+	const { actionLog, game } = useGameController();
 	const action = actionLog
 		.toReversed()
 		.find(entry => entry.role === role && entry.type === `${role}:playCard` && cardEffectResults(entry.payload).length);
@@ -893,7 +899,10 @@ const CardEffectStatus: React.FC<{ role: RoleName; canResolve: boolean }> = ({ r
 		.map(item => item.index);
 	const pending = pendingIndexes.map(index => effects[index]);
 	const resolvableIndex = pendingIndexes.find(
-		index => !!pendingPolicyEffect(effects[index]) || !!pendingChoiceEffect(effects[index]),
+		index =>
+			!!pendingPolicyEffect(effects[index]) ||
+			!!pendingChoiceEffect(effects[index]) ||
+			!!pendingTargetRoleEffect(effects[index], game),
 	);
 	return (
 		<CardEffectResult data-pending={pending.length > 0}>
@@ -935,10 +944,14 @@ const CardEffectDecision: React.FC<{
 	const { game } = controller;
 	const policySource = pendingPolicyEffect(effect);
 	const choiceSource = pendingChoiceEffect(effect);
+	const targetRoleSource = pendingTargetRoleEffect(effect, game);
 	const policyOptions = policySource ? policyChoices(game, policySource) : [];
 	const [policy, setPolicy] = React.useState<PolicyName>(policyOptions[0]?.policy ?? PolicyEnum.fiscalPolicy);
 	const [value, setValue] = React.useState<PolicyValue>(policyOptions[0]?.values[0] ?? 0);
 	const [optionIndex, setOptionIndex] = React.useState(0);
+	const [targetRole, setTargetRole] = React.useState<PlayerClassRole>(
+		targetRoleSource?.roles[0] ?? RoleEnum.workingClass,
+	);
 	const [error, setError] = React.useState<string | null>(null);
 	const policyChoice = policyOptions.find(item => item.policy === policy) ?? policyOptions[0];
 	const selectedValue = policyChoice?.values.includes(value) ? value : policyChoice?.values[0];
@@ -956,7 +969,12 @@ const CardEffectDecision: React.FC<{
 		setOptionIndex(0);
 	}, [choiceSource, optionIndex]);
 
-	if (!policySource && !choiceSource) {
+	React.useEffect(() => {
+		if (!targetRoleSource?.roles.length) return;
+		if (!targetRoleSource.roles.includes(targetRole)) setTargetRole(targetRoleSource.roles[0]);
+	}, [targetRoleSource, targetRole]);
+
+	if (!policySource && !choiceSource && !targetRoleSource) {
 		return (
 			<CardDecisionRoot data-testid='card-effect-decision'>
 				<small>Manual table input still needed.</small>
@@ -984,6 +1002,43 @@ const CardEffectDecision: React.FC<{
 								controller.resolveCardEffect(playId, effectIndex, {
 									type: 'choice',
 									optionIndex,
+								});
+								setError(null);
+							} catch (e) {
+								setError(e instanceof Error ? e.message : String(e));
+							}
+						}}
+					>
+						Apply
+					</button>
+				</CardDecisionRow>
+				{error ? <small>{error}</small> : null}
+			</CardDecisionRoot>
+		);
+	}
+
+	if (targetRoleSource) {
+		return (
+			<CardDecisionRoot data-testid='card-effect-decision'>
+				<strong>Resolve target class</strong>
+				<CardDecisionRow>
+					<select value={targetRole} onChange={event => setTargetRole(event.target.value as PlayerClassRole)}>
+						{targetRoleSource.roles.map(role => (
+							<option key={role} value={role}>
+								{roleLabels[role]}
+							</option>
+						))}
+					</select>
+					<button
+						type='button'
+						data-testid='card-effect-decision:apply'
+						disabled={!targetRoleSource.roles.includes(targetRole)}
+						onClick={() => {
+							try {
+								if (!targetRoleSource.roles.includes(targetRole)) return;
+								controller.resolveCardEffect(playId, effectIndex, {
+									type: 'target-role',
+									role: targetRole,
 								});
 								setError(null);
 							} catch (e) {
@@ -1115,6 +1170,30 @@ function pendingChoiceEffect(effect: CardEffectResultPayload): PendingChoiceEffe
 		: [];
 	if (!options.length || isAmbiguousSingleOptionChoice(options, stateEffects)) return null;
 	return { type: 'choice', options, stateEffects };
+}
+
+function pendingTargetRoleEffect(
+	effect: CardEffectResultPayload,
+	game: ReturnType<typeof useGameController>['game'],
+): PendingTargetRoleEffect | null {
+	if (!effectNeedsInput(effect) || !effect.effect || typeof effect.effect !== 'object') return null;
+	const source = effect.effect as Record<string, unknown>;
+	const roles = game.activeRoleNames.filter(isPlayerClassRole);
+	if (!roles.length) return null;
+	if (
+		(source.type === 'state:legitimacy-increment' || source.type === 'state:legitimacy-decrement') &&
+		source.className === 'chosen'
+	) {
+		return { type: 'target-role', roles };
+	}
+	if ((source.type === 'money' || source.type === 'resource' || source.type === 'vote') && source.target === 'any') {
+		return { type: 'target-role', roles };
+	}
+	return null;
+}
+
+function isPlayerClassRole(role: RoleName): role is PlayerClassRole {
+	return role !== RoleEnum.state;
 }
 
 function isAmbiguousSingleOptionChoice(options: string[], stateEffects: Array<{ type?: string; action?: string }>) {
