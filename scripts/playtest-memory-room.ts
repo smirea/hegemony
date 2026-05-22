@@ -1,0 +1,298 @@
+#!/usr/bin/env bun
+import Game from 'shared/logic/Game';
+import {
+	applyCardEffects,
+	resolvePendingCardEffect,
+	type AppliedCardEffect,
+	type CardEffectResolution,
+} from 'shared/logic/cardEffects';
+import { actionCardsByRole, type ActionCard } from 'shared/logic/cards/actionCards';
+import { createGameFromSnapshot, serializeGame, type SerializedGameSnapshot } from 'shared/logic/gameSnapshot';
+import {
+	GamePhaseEnum,
+	PolicyEnum,
+	RoleEnum,
+	type PolicyName,
+	type PolicyValue,
+	type RoleName,
+} from 'shared/logic/types';
+
+type LoggedAction = {
+	id: number;
+	at: string;
+	role?: string;
+	type: string;
+	label: string;
+	payload?: unknown;
+};
+
+type Room = {
+	id: string;
+	playerCount: number;
+	sessionId: string;
+	revision: number;
+	updatedBy: string | null;
+	gameSnapshot: SerializedGameSnapshot | null;
+	session: { id: string; actions: LoggedAction[] };
+};
+
+const apiBase = (Bun.env.PLAYTEST_API_BASE ?? `http://localhost:${Bun.env.API_PORT ?? 6041}`).replace(/\/$/, '');
+const roomId = `playtest-${Date.now().toString(36)}`;
+const playerCount = 3;
+const playerId = 'memory-playtest';
+
+async function main() {
+	await status();
+	let room = await joinRoom(RoleEnum.workingClass);
+	await joinRoom(RoleEnum.middleClass);
+	await joinRoom(RoleEnum.capitalist);
+
+	const game = createGame(playerCount);
+	await publish(game);
+
+	const playId = crypto.randomUUID();
+	const effects = playCard(game, RoleEnum.workingClass, 'working-class-action-immigration-reform-1');
+	await logAction(room.sessionId, {
+		type: 'workingClass:playCard',
+		role: RoleEnum.workingClass,
+		label: 'Played IMMIGRATION REFORM',
+		payload: {
+			playId,
+			cardId: 'working-class-action-immigration-reform-1',
+			effects,
+		},
+	});
+	await publish(game);
+
+	const pendingIndex = effects.findIndex(effect => pendingPolicyEffect(effect));
+	if (pendingIndex === -1) throw new Error('Expected IMMIGRATION REFORM to need a policy decision');
+	const resolution = choosePolicyResolution(game, pendingPolicyEffect(effects[pendingIndex])!);
+	const resolved = resolvePendingCardEffect(game, RoleEnum.workingClass, effects[pendingIndex].effect, resolution);
+	await logAction(room.sessionId, {
+		type: 'workingClass:resolveCardEffect',
+		role: RoleEnum.workingClass,
+		label: 'Resolved policy effect',
+		payload: {
+			playId,
+			effectIndex: pendingIndex,
+			resolution,
+			effects: resolved,
+		},
+	});
+	await publish(game);
+
+	finishRole(game, RoleEnum.workingClass);
+	await logAction(room.sessionId, { type: 'workingClass:finish', role: RoleEnum.workingClass, label: 'Finish role' });
+	await publish(game);
+
+	for (const role of [RoleEnum.middleClass, RoleEnum.capitalist] as const) {
+		const discardedCard = passMain(game, role);
+		await logAction(room.sessionId, {
+			type: `${role}:pass`,
+			role,
+			label: 'Pass main',
+			payload: { discardedCard },
+		});
+		skipFree(game, role);
+		await logAction(room.sessionId, { type: `${role}:skip`, role, label: 'Skip free' });
+		finishRole(game, role);
+		await logAction(room.sessionId, { type: `${role}:finish`, role, label: 'Finish role' });
+		await publish(game);
+	}
+
+	room = await getRoom(roomId);
+	verifyRoom(room);
+	console.log(
+		[
+			`memory playtest ok`,
+			`room=${room.id}`,
+			`revision=${room.revision}`,
+			`actions=${room.session.actions.length}`,
+			`turn=${room.gameSnapshot?.turn}`,
+			`current=${room.gameSnapshot?.currentRoleName}`,
+		].join(' '),
+	);
+}
+
+function createGame(count: number) {
+	const players = [
+		{ name: 'Working Class', role: RoleEnum.workingClass },
+		{ name: 'Middle Class', role: RoleEnum.middleClass },
+		{ name: 'Capitalist Class', role: RoleEnum.capitalist },
+		{ name: 'State', role: RoleEnum.state },
+	].slice(0, count);
+	const game = new Game({ players });
+	game.setupBoard();
+	game.setupRound();
+	game.data.turn = 1;
+	game.data.currentRoleName = game.activeRoleNames[0] ?? null;
+	return game;
+}
+
+function playCard(game: Game, role: RoleName, cardId: ActionCard['id']) {
+	game.data.currentRoleName = role;
+	const roleData = game.data.roles[role].data;
+	ensureCardInHand(game, role, cardId);
+	const card = actionCardsByRole[role].find(item => item.id === cardId);
+	if (!card) throw new Error(`Unknown card: ${cardId}`);
+	roleData.actionHand = roleData.actionHand.filter(id => id !== cardId);
+	roleData.actionDiscard.push(cardId);
+	roleData.usedActions.push('basic');
+	return applyCardEffects(game, role, card);
+}
+
+function ensureCardInHand(game: Game, role: RoleName, cardId: ActionCard['id']) {
+	const roleData = game.data.roles[role].data;
+	if (roleData.actionHand.includes(cardId)) return;
+	const deck = roleData.actionDeck;
+	if (deck.seek(cardId, { safe: true })) deck.drawById(cardId);
+	roleData.actionHand = [cardId, ...roleData.actionHand.filter(id => id !== cardId)].slice(0, 7);
+}
+
+function pendingPolicyEffect(effect: AppliedCardEffect) {
+	if (effect.applied || effect.effect.type !== 'policy') return null;
+	if (!effect.note?.includes('policy choice')) return null;
+	return effect.effect;
+}
+
+function choosePolicyResolution(
+	game: Game,
+	effect: Extract<ActionCard['stateEffects'][number], { type: 'policy' }>,
+): CardEffectResolution {
+	const policy = effect.policy ?? PolicyEnum.immigration;
+	const values = policyValuesForEffect(game, effect, policy);
+	if (!values.length) throw new Error(`No legal policy values for ${policy}`);
+	return { type: 'policy', policy, value: values[0] };
+}
+
+function policyValuesForEffect(
+	game: Game,
+	effect: Extract<ActionCard['stateEffects'][number], { type: 'policy' }>,
+	policy: PolicyName,
+) {
+	if (effect.action === 'propose' && game.data.board.policyProposals[policy]) return [];
+	const current = game.data.board.policies[policy];
+	const values =
+		effect.placement === 'any-section'
+			? ([0, 1, 2] as PolicyValue[])
+			: ([current - 1, current + 1].filter(item => item >= 0 && item <= 2) as PolicyValue[]);
+	return values.filter(value => value !== current);
+}
+
+function passMain(game: Game, role: RoleName) {
+	game.data.currentRoleName = role;
+	game.runActionNow(`${role}:pass` as any);
+	const roleData = game.data.roles[role].data;
+	roleData.usedActions.push('basic');
+	return discardActionCard(game, role);
+}
+
+function skipFree(game: Game, role: RoleName) {
+	game.data.currentRoleName = role;
+	game.runActionNow(`${role}:skip` as any);
+	game.data.roles[role].data.usedActions.push('free');
+}
+
+function finishRole(game: Game, role: RoleName) {
+	if (!game.data.roles[role].data.usedActions.includes('basic')) game.data.roles[role].data.usedActions.push('basic');
+	if (!game.data.roles[role].data.usedActions.includes('free')) game.data.roles[role].data.usedActions.push('free');
+	const activeRoles = game.activeRoleNames;
+	const index = activeRoles.indexOf(role);
+	if (index < activeRoles.length - 1) {
+		game.data.currentRoleName = activeRoles[index + 1];
+		return;
+	}
+	for (const roleData of Object.values(game.data.roles)) roleData.data.usedActions = [];
+	game.data.phase = GamePhaseEnum.action;
+	game.data.currentRoleName = activeRoles[0] ?? null;
+	game.data.turn += 1;
+}
+
+function discardActionCard(game: Game, role: RoleName) {
+	const roleData = game.data.roles[role].data;
+	const [cardId] = roleData.actionHand;
+	if (!cardId) return null;
+	roleData.actionHand = roleData.actionHand.slice(1);
+	roleData.actionDiscard.push(cardId);
+	const card = actionCardsByRole[role].find(item => item.id === cardId);
+	return card ? { id: card.id, name: card.name } : { id: cardId };
+}
+
+function verifyRoom(room: Room) {
+	if (!room.gameSnapshot) throw new Error('Room has no game snapshot');
+	if (room.revision < 6) throw new Error(`Expected at least 6 room revisions, got ${room.revision}`);
+	if (!room.session.actions.some(action => action.type === 'workingClass:resolveCardEffect')) {
+		throw new Error('Missing resolved card effect action');
+	}
+	const proposal = room.gameSnapshot.board.policyProposals.immigration;
+	if (proposal?.role !== RoleEnum.workingClass || proposal.value !== 1) {
+		throw new Error('Expected Working Class immigration proposal at B');
+	}
+	const hydrated = createGameFromSnapshot(room.gameSnapshot);
+	if (hydrated.data.turn !== 2 || hydrated.data.currentRoleName !== RoleEnum.workingClass) {
+		throw new Error(`Expected turn 2 Working Class, got turn ${hydrated.data.turn} ${hydrated.data.currentRoleName}`);
+	}
+}
+
+async function status() {
+	try {
+		await apiJson('/status');
+	} catch (error) {
+		throw new Error(
+			`Memory server is not reachable at ${apiBase}. Start it with bun run dev:server or bun run dev.\n${String(error)}`,
+		);
+	}
+}
+
+async function joinRoom(role: RoleName) {
+	const data = await apiJson<{ room: Room }>(`/rooms/${roomId}/join`, {
+		method: 'POST',
+		body: JSON.stringify({
+			playerId: `${playerId}-${role}`,
+			playerName: role,
+			role,
+			playerCount,
+		}),
+	});
+	return data.room;
+}
+
+async function getRoom(id: string) {
+	const data = await apiJson<{ room: Room }>(`/rooms/${id}`);
+	return data.room;
+}
+
+async function publish(game: Game) {
+	const data = await apiJson<{ room: Room }>(`/rooms/${roomId}/state`, {
+		method: 'PUT',
+		body: JSON.stringify({
+			playerId,
+			gameSnapshot: serializeGame(game),
+			phaseEvents: [],
+		}),
+	});
+	return data.room;
+}
+
+async function logAction(sessionId: string, action: Omit<LoggedAction, 'id' | 'at'>) {
+	const data = await apiJson<{ action: LoggedAction }>(`/sessions/${sessionId}/actions`, {
+		method: 'POST',
+		body: JSON.stringify(action),
+	});
+	return data.action;
+}
+
+async function apiJson<T = unknown>(path: string, init?: RequestInit): Promise<T> {
+	const response = await fetch(apiBase + path, {
+		...init,
+		headers: {
+			'content-type': 'application/json',
+			...init?.headers,
+		},
+	});
+	const data = await response.json();
+	if (!response.ok || data.ok === false) throw new Error(data.error ?? `Request failed: ${response.status}`);
+	return data as T;
+}
+
+await main();

@@ -16,6 +16,7 @@
 		"lint:report": "oxlint",
 		"lint:types": "tsgo --noEmit",
 		"lint": "oxlint --fix && oxfmt",
+		"playtest:memory": "bun run --env-file .env --env-file .env.local scripts/playtest-memory-room.ts",
 		"preview:client": "bun run --filter client preview",
 		"test": "vitest run",
 		"validate:deck-fixtures": "bun run scripts/validate-deck-fixtures.ts"
