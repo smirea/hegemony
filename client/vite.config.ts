@@ -28,6 +28,7 @@ export default defineConfig({
 			packages: path.join(clientDir, '../packages'),
 			shared: path.join(clientDir, '../shared'),
 		},
+		dedupe: ['react', 'react-dom'],
 	},
 	server: {
 		allowedHosts,

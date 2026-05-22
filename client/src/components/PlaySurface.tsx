@@ -1,6 +1,7 @@
 import React from 'react';
 import styled from '@emotion/styled';
 import _ from 'lodash';
+import { useHotkeys } from 'react-hotkeys-hook';
 import {
 	GamePhaseEnum,
 	PolicyEnum,
@@ -22,6 +23,7 @@ import { actionCardsByRole, type ActionCard } from 'shared/logic/cards/actionCar
 
 import { assetUrl } from 'client/utils/api';
 import colors, { colorsRGBA } from 'client/utils/colors';
+import { DEBUG_ID, type PlayerView, useLocalStorage } from 'client/utils/storage';
 import { useGameController } from 'client/utils/useGame';
 import {
 	companyCapacity,
@@ -44,6 +46,7 @@ import {
 import ResourceIcon from './ResourceIcon';
 import RoleIcon from './RoleIcon';
 import MoneyResourceIcon from './icons/MoneyResourceIcon';
+import WorkerIcon from './icons/WorkerIcon';
 
 type WorkingMiddleRole = typeof RoleEnum.workingClass | typeof RoleEnum.middleClass;
 type CompanyOwnerRole = typeof RoleEnum.middleClass | typeof RoleEnum.capitalist | typeof RoleEnum.state;
@@ -67,13 +70,64 @@ const ownerRoles = [RoleEnum.capitalist, RoleEnum.middleClass, RoleEnum.state] a
 const PlaySurface: React.FC = () => {
 	const controller = useGameController();
 	const { game } = controller;
+	const [roomId, setRoomId] = useLocalStorage('room-id', 'local-table');
+	const [playerName, setPlayerName] = useLocalStorage('player-name', DEBUG_ID ? `Tester ${DEBUG_ID}` : 'Player');
+	const [selectedView, setSelectedView] = useLocalStorage('selected-role', RoleEnum.workingClass as PlayerView);
+	const [testingMode, setTestingMode] = useLocalStorage('testing-mode', false);
+	const [hoveredCard, setHoveredCard] = React.useState<ActionCard | null>(null);
+	const [altZoom, setAltZoom] = React.useState(false);
+	const effectiveView =
+		selectedView && (selectedView === 'table' || game.activeRoleNames.includes(selectedView)) ? selectedView : 'table';
+	const canControlRole = React.useCallback(
+		(role: RoleName) => !!testingMode || effectiveView === role,
+		[effectiveView, testingMode],
+	);
+	const handRole =
+		game.data.currentRoleName && canControlRole(game.data.currentRoleName)
+			? game.data.currentRoleName
+			: effectiveView !== 'table'
+				? effectiveView
+				: (game.data.currentRoleName ?? game.activeRoleNames[0]);
+
+	useHotkeys(
+		't',
+		event => {
+			event.preventDefault();
+			setTestingMode(current => !current);
+		},
+		{ enableOnFormTags: true, preventDefault: true },
+		[setTestingMode],
+	);
+
+	useHotkeys(
+		'alt',
+		event => {
+			event.preventDefault();
+			setAltZoom(true);
+		},
+		{ enableOnFormTags: true, keydown: true, keyup: false, preventDefault: true },
+		[],
+	);
+
+	useHotkeys('alt', () => setAltZoom(false), { enableOnFormTags: true, keydown: false, keyup: true }, []);
+
+	React.useEffect(() => {
+		const reset = () => setAltZoom(false);
+		window.addEventListener('blur', reset);
+		return () => {
+			window.removeEventListener('blur', reset);
+		};
+	}, []);
 
 	return (
 		<Root>
+			<PhaseBanner phase={game.data.phase} round={game.data.round} turn={game.data.turn} />
 			<TopBar>
 				<BrandBlock>
 					<Title>Hegemony</Title>
-					<Subtitle>Round {game.data.round} / 5</Subtitle>
+					<Subtitle>
+						{roomId} {DEBUG_ID ? `DEBUG_ID ${DEBUG_ID}` : ''}
+					</Subtitle>
 				</BrandBlock>
 				<PhaseStrip>
 					{Object.values(GamePhaseEnum)
@@ -89,8 +143,8 @@ const PlaySurface: React.FC = () => {
 					<b>{game.data.turn || 1} / 5</b>
 				</HeaderMetric>
 				<HeaderMetric>
-					<span>Current</span>
-					<b>{game.data.currentRoleName ? roleLabels[game.data.currentRoleName] : 'System'}</b>
+					<span>You</span>
+					<b>{effectiveView === 'table' ? 'Table' : roleLabels[effectiveView]}</b>
 				</HeaderMetric>
 				<PrimaryButton type='button' data-testid='solo-run' onClick={controller.autoPlayFullGame}>
 					Solo Run
@@ -120,12 +174,33 @@ const PlaySurface: React.FC = () => {
 					</BottomGrid>
 				</MainColumn>
 				<SideColumn>
-					<CurrentPlayerPanel />
+					<LobbyPanel
+						roomId={roomId ?? 'local-table'}
+						playerName={playerName ?? 'Player'}
+						selectedView={effectiveView}
+						testingMode={!!testingMode}
+						onRoomIdChange={setRoomId}
+						onPlayerNameChange={setPlayerName}
+						onSelectedViewChange={setSelectedView}
+						onTestingModeChange={setTestingMode}
+					/>
+					<CurrentPlayerPanel
+						canControlRole={canControlRole}
+						selectedView={effectiveView}
+						testingMode={!!testingMode}
+					/>
 					<ElectionsPanel />
 					<ManualAdjustmentPanel />
-					<ActionLogPanel />
+					<TableMenuPanel />
 				</SideColumn>
 			</Layout>
+			<PersistentHandDock
+				role={handRole}
+				canPlay={!!handRole && game.data.currentRoleName === handRole && canControlRole(handRole)}
+				onHover={setHoveredCard}
+				onLeave={() => setHoveredCard(null)}
+			/>
+			<CardZoomOverlay card={hoveredCard} open={altZoom && !!hoveredCard} />
 		</Root>
 	);
 };
@@ -270,7 +345,16 @@ const WorkerSlot: React.FC<{ slotType: CompanyWorkerType; worker: CompanyWorker 
 	const emptyLabel = slotType === WorkerTypeEnum.unskilled ? '+' : slotType.slice(0, 1).toUpperCase();
 	return (
 		<WorkerDot type={type} data-filled={!!worker} data-optional={optional} data-committed={!!worker?.committed}>
-			{worker ? (worker.role === RoleEnum.workingClass ? 'W' : 'M') : emptyLabel}
+			{worker ? (
+				<WorkerIcon
+					role={worker.role}
+					type={worker.type}
+					status={worker.committed ? 'committed' : 'uncommitted'}
+					height={0.9}
+				/>
+			) : (
+				emptyLabel
+			)}
 		</WorkerDot>
 	);
 };
@@ -394,7 +478,75 @@ const MiniCompany: React.FC<{ company: Company }> = ({ company }) => {
 	);
 };
 
-const CurrentPlayerPanel: React.FC = () => {
+const PhaseBanner: React.FC<{ phase: string; round: number; turn: number }> = ({ phase, round, turn }) => {
+	return (
+		<PhaseBannerRoot key={`${phase}:${round}:${phase === GamePhaseEnum.action ? turn : 0}`}>
+			<strong>{phase}</strong>
+			<span>
+				Round {round} / 5 {phase === GamePhaseEnum.action ? `- Turn ${turn || 1}` : ''}
+			</span>
+		</PhaseBannerRoot>
+	);
+};
+
+const LobbyPanel: React.FC<{
+	roomId: string;
+	playerName: string;
+	selectedView: PlayerView;
+	testingMode: boolean;
+	onRoomIdChange: (value: string) => void;
+	onPlayerNameChange: (value: string) => void;
+	onSelectedViewChange: (value: PlayerView) => void;
+	onTestingModeChange: (value: boolean) => void;
+}> = ({
+	roomId,
+	playerName,
+	selectedView,
+	testingMode,
+	onRoomIdChange,
+	onPlayerNameChange,
+	onSelectedViewChange,
+	onTestingModeChange,
+}) => {
+	const { game } = useGameController();
+	return (
+		<LobbyRoot>
+			<LobbyFields>
+				<input value={roomId} aria-label='Room' onChange={event => onRoomIdChange(event.target.value)} />
+				<input value={playerName} aria-label='Player' onChange={event => onPlayerNameChange(event.target.value)} />
+			</LobbyFields>
+			<RolePicker>
+				<button type='button' data-active={selectedView === 'table'} onClick={() => onSelectedViewChange('table')}>
+					Table
+				</button>
+				{game.activeRoleNames.map(role => (
+					<button
+						key={role}
+						type='button'
+						data-active={selectedView === role}
+						onClick={() => onSelectedViewChange(role)}
+					>
+						<RoleIcon role={role} size={1} />
+						{roleLabels[role]}
+					</button>
+				))}
+			</RolePicker>
+			<LobbyFooter>
+				<label>
+					<input type='checkbox' checked={testingMode} onChange={event => onTestingModeChange(event.target.checked)} />
+					Testing mode
+				</label>
+				<span>{DEBUG_ID ? `Scoped to ${DEBUG_ID}` : 'Shared browser profile'}</span>
+			</LobbyFooter>
+		</LobbyRoot>
+	);
+};
+
+const CurrentPlayerPanel: React.FC<{
+	canControlRole: (role: RoleName) => boolean;
+	selectedView: PlayerView;
+	testingMode: boolean;
+}> = ({ canControlRole, selectedView, testingMode }) => {
 	const controller = useGameController();
 	const { game } = controller;
 	const role = game.data.currentRoleName;
@@ -422,6 +574,8 @@ const CurrentPlayerPanel: React.FC = () => {
 		);
 	}
 
+	const canControl = canControlRole(role);
+
 	return (
 		<CurrentPanel>
 			<PanelHeader>
@@ -434,15 +588,26 @@ const CurrentPlayerPanel: React.FC = () => {
 				</div>
 				<PrimaryButton
 					type='button'
-					disabled={!currentRoleDone(game)}
+					disabled={!canControl || !currentRoleDone(game)}
 					onClick={() => safe(controller.finishCurrentRole)}
 				>
 					Next
 				</PrimaryButton>
 			</PanelHeader>
 			<RoleResources role={role} />
-			<CardHand role={role} onPlay={cardId => safe(() => controller.playCard(cardId))} />
-			<ActionControls role={role} safe={safe} />
+			{canControl ? (
+				<ActionControls role={role} safe={safe} />
+			) : (
+				<WaitingPanel>
+					<strong>{roleLabels[role]} is taking this turn.</strong>
+					<span>
+						{selectedView === 'table'
+							? 'Choose a role in the lobby, or enable testing mode to control every role.'
+							: `You are seated as ${roleLabels[selectedView as RoleName]}.`}
+					</span>
+					{testingMode ? <span>Testing mode can control all roles.</span> : null}
+				</WaitingPanel>
+			)}
 			{error ? <ErrorText>{error}</ErrorText> : null}
 		</CurrentPanel>
 	);
@@ -498,7 +663,13 @@ const RoleResources: React.FC<{ role: RoleName }> = ({ role }) => {
 	);
 };
 
-const CardHand: React.FC<{ role: RoleName; onPlay: (cardId: ActionCard['id']) => void }> = ({ role, onPlay }) => {
+const CardHand: React.FC<{
+	role: RoleName;
+	canPlay?: boolean;
+	onPlay: (cardId: ActionCard['id']) => void;
+	onHover?: (card: ActionCard) => void;
+	onLeave?: () => void;
+}> = ({ role, canPlay = true, onPlay, onHover, onLeave }) => {
 	const { game } = useGameController();
 	const hand = game.data.roles[role].data.actionHand
 		.map(cardId => actionCardsByRole[role].find(card => card.id === cardId))
@@ -511,7 +682,17 @@ const CardHand: React.FC<{ role: RoleName; onPlay: (cardId: ActionCard['id']) =>
 					?.map(requirement => (requirement.type === 'policy' ? requirement.policies.join('/') : requirement.type))
 					.join(', ');
 				return (
-					<ActionCardButton key={card.id} type='button' onClick={() => onPlay(card.id)}>
+					<ActionCardButton
+						key={card.id}
+						type='button'
+						data-testid={`action-card:${card.id}`}
+						disabled={!canPlay}
+						onMouseEnter={() => onHover?.(card)}
+						onMouseLeave={onLeave}
+						onFocus={() => onHover?.(card)}
+						onBlur={onLeave}
+						onClick={() => onPlay(card.id)}
+					>
 						{image ? <img src={image} alt='' /> : null}
 						<strong>{_.startCase(card.name.toLowerCase())}</strong>
 						<span>{requirements || 'No requirement'}</span>
@@ -1291,7 +1472,94 @@ const ActionLogPanel: React.FC = () => {
 	);
 };
 
+const TableMenuPanel: React.FC = () => {
+	const { actionLog } = useGameController();
+	const [open, setOpen] = React.useState(false);
+	return (
+		<MenuRoot>
+			<button type='button' onClick={() => setOpen(current => !current)}>
+				Menu
+			</button>
+			<MenuCount>{actionLog.length}</MenuCount>
+			{open ? (
+				<MenuOverlay>
+					<ActionLogPanel />
+				</MenuOverlay>
+			) : null}
+		</MenuRoot>
+	);
+};
+
+const PersistentHandDock: React.FC<{
+	role: RoleName | null;
+	canPlay: boolean;
+	onHover: (card: ActionCard) => void;
+	onLeave: () => void;
+}> = ({ role, canPlay, onHover, onLeave }) => {
+	const controller = useGameController();
+	const [error, setError] = React.useState<string | null>(null);
+	if (!role) return null;
+	return (
+		<HandDock>
+			<HandDockLabel role={role}>
+				<RoleIcon role={role} size={1.05} />
+				<span>{roleLabels[role]}</span>
+				<small>{canPlay ? 'Playable' : 'View only'}</small>
+			</HandDockLabel>
+			<CardHand
+				role={role}
+				canPlay={canPlay}
+				onHover={onHover}
+				onLeave={onLeave}
+				onPlay={cardId => {
+					try {
+						controller.playCard(cardId);
+						setError(null);
+					} catch (e) {
+						setError(e instanceof Error ? e.message : String(e));
+					}
+				}}
+			/>
+			{error ? <HandError>{error}</HandError> : null}
+		</HandDock>
+	);
+};
+
+const CardZoomOverlay: React.FC<{ card: ActionCard | null; open: boolean }> = ({ card, open }) => {
+	if (!card) return null;
+	const image = assetUrl(card.frontImage);
+	return open ? (
+		<CardZoomRoot>
+			{image ? <img src={image} alt='' /> : null}
+			<div>
+				<strong>{_.startCase(card.name.toLowerCase())}</strong>
+				<span>{describeCardRequirements(card)}</span>
+				<small>{describeCardEffects(card)}</small>
+			</div>
+		</CardZoomRoot>
+	) : null;
+};
+
+function describeCardRequirements(card: ActionCard) {
+	const requirements = card.requirements
+		?.map(requirement => (requirement.type === 'policy' ? requirement.policies.join(' / ') : requirement.type))
+		.join(', ');
+	return requirements || 'No requirement';
+}
+
+function describeCardEffects(card: ActionCard) {
+	return card.stateEffects
+		.slice(0, 4)
+		.map(effect => {
+			if ('resource' in effect && typeof effect.resource === 'string') return `${effect.action} ${effect.resource}`;
+			if ('amount' in effect && typeof effect.amount === 'number') return `${effect.action} ${effect.amount}`;
+			return effect.type;
+		})
+		.join(' - ');
+}
+
 const Root = styled.div`
+	position: relative;
 	width: 100vw;
 	height: 100vh;
 	display: grid;
@@ -1444,7 +1712,7 @@ const MainColumn = styled.main`
 const SideColumn = styled.aside`
 	display: grid;
 	grid-auto-rows: minmax(0, auto);
-	grid-template-rows: minmax(0, 1fr);
+	grid-template-rows: auto minmax(0, 1fr) auto auto;
 	align-content: stretch;
 	gap: 0.5rem;
 	min-height: 0;
@@ -1461,6 +1729,92 @@ const Panel = styled.section`
 	box-shadow: 0 10px 35px rgba(0, 0, 0, 0.16);
 `;
 
+const PhaseBannerRoot = styled.div`
+	position: absolute;
+	top: 3.35rem;
+	left: 50%;
+	z-index: 20;
+	display: flex;
+	align-items: center;
+	gap: 0.55rem;
+	padding: 0.45rem 0.7rem;
+	border: 1px solid rgba(255, 255, 255, 0.14);
+	border-radius: 6px;
+	background: rgba(10, 12, 18, 0.86);
+	box-shadow: 0 18px 45px rgba(0, 0, 0, 0.28);
+	pointer-events: none;
+	transform: translateX(-50%);
+	text-transform: uppercase;
+	animation: phaseBannerIn 520ms cubic-bezier(0.2, 0.8, 0.2, 1);
+
+	strong {
+		font-size: 0.72rem;
+	}
+
+	span {
+		color: ${colors.textMuted};
+		font-size: 0.62rem;
+	}
+
+	@keyframes phaseBannerIn {
+		from {
+			opacity: 0;
+			transform: translateX(-50%) translateY(-12px) scale(0.97);
+		}
+		to {
+			opacity: 1;
+			transform: translateX(-50%) translateY(0) scale(1);
+		}
+	}
+`;
+
+const LobbyRoot = styled(Panel)`
+	display: grid;
+	gap: 0.4rem;
+`;
+
+const LobbyFields = styled.div`
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 0.35rem;
+`;
+
+const RolePicker = styled.div`
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 0.3rem;
+
+	button {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.25rem;
+		min-width: 0;
+	}
+
+	button[data-active='true'] {
+		background: rgba(255, 255, 255, 0.2);
+		border-color: rgba(255, 255, 255, 0.38);
+	}
+`;
+
+const LobbyFooter = styled.div`
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	color: ${colors.textMuted};
+	font-size: 0.58rem;
+
+	label {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+		color: ${colors.text};
+		font-weight: 700;
+	}
+`;
+
 const CurrentPanel = styled(Panel)`
 	display: grid;
 	grid-template-rows: auto auto auto minmax(0, 1fr) auto;
@@ -1474,7 +1828,22 @@ const ElectionPanel = styled(Panel)`
 const LogPanel = styled(Panel)`
 	display: grid;
 	grid-template-rows: auto minmax(0, 1fr);
-	max-height: 8.5rem;
+	max-height: 20rem;
+`;
+
+const WaitingPanel = styled.div`
+	display: flex;
+	flex-direction: column;
+	gap: 0.35rem;
+	padding: 0.55rem;
+	border-radius: 5px;
+	background: rgba(255, 255, 255, 0.05);
+	color: ${colors.textMuted};
+	font-size: 0.7rem;
+
+	strong {
+		color: ${colors.text};
+	}
 `;
 
 const PanelHeader = styled.div`
@@ -1754,6 +2123,7 @@ const WorkerDot = styled.span<{ type: CompanyWorkerType }>`
 		border-color: rgba(255, 255, 255, 0.86);
 		background: ${p => colors.worker[p.type]};
 		color: #111;
+		animation: workerDrop 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
 	}
 
 	&[data-optional='true'] {
@@ -1762,6 +2132,17 @@ const WorkerDot = styled.span<{ type: CompanyWorkerType }>`
 
 	&[data-committed='true'] {
 		transform: rotate(90deg);
+	}
+
+	@keyframes workerDrop {
+		from {
+			transform: translateY(-8px) scale(0.8);
+			opacity: 0.2;
+		}
+		to {
+			transform: translateY(0) scale(1);
+			opacity: 1;
+		}
 	}
 `;
 
@@ -2045,7 +2426,7 @@ const ResourceMetric = styled.div`
 const HandStrip = styled.div`
 	display: flex;
 	gap: 0.3rem;
-	margin-bottom: 0.45rem;
+	margin-bottom: 0;
 	overflow-x: auto;
 	padding-bottom: 0.12rem;
 `;
@@ -2069,7 +2450,7 @@ const ActionCardButton = styled.button`
 		border-color 150ms ease;
 
 	&:hover {
-		transform: translateY(-1px);
+		transform: translateY(-8px) scale(1.04);
 		border-color: rgba(255, 255, 255, 0.35);
 	}
 
@@ -2317,6 +2698,162 @@ const LogItem = styled.div`
 		to {
 			opacity: 1;
 			transform: translateY(0);
+		}
+	}
+`;
+
+const MenuRoot = styled(Panel)`
+	position: relative;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	overflow: visible;
+`;
+
+const MenuCount = styled.div`
+	min-width: 2rem;
+	height: 2rem;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 999px;
+	background: rgba(255, 255, 255, 0.14);
+	font-weight: 800;
+`;
+
+const MenuOverlay = styled.div`
+	position: absolute;
+	right: 0;
+	bottom: calc(100% + 0.45rem);
+	z-index: 30;
+	width: 22rem;
+	max-width: calc(100vw - 1rem);
+	animation: menuIn 160ms ease;
+
+	@keyframes menuIn {
+		from {
+			opacity: 0;
+			transform: translateY(8px) scale(0.98);
+		}
+		to {
+			opacity: 1;
+			transform: translateY(0) scale(1);
+		}
+	}
+`;
+
+const HandDock = styled.div`
+	position: absolute;
+	left: calc((100vw - 23rem) / 2);
+	bottom: 0.55rem;
+	z-index: 18;
+	width: min(52rem, calc(100vw - 25rem));
+	min-width: 34rem;
+	display: grid;
+	grid-template-columns: 7.8rem minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 0.55rem;
+	padding: 0.42rem;
+	border: 1px solid rgba(255, 255, 255, 0.14);
+	border-radius: 7px;
+	background: rgba(12, 14, 20, 0.92);
+	box-shadow: 0 18px 60px rgba(0, 0, 0, 0.38);
+	transform: translateX(-50%);
+	animation: dockIn 260ms ease;
+
+	@keyframes dockIn {
+		from {
+			opacity: 0;
+			transform: translateX(-50%) translateY(16px);
+		}
+		to {
+			opacity: 1;
+			transform: translateX(-50%) translateY(0);
+		}
+	}
+`;
+
+const HandDockLabel = styled.div<{ role: RoleName }>`
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	align-items: center;
+	column-gap: 0.35rem;
+	padding: 0.35rem;
+	border-radius: 5px;
+	background: rgba(255, 255, 255, 0.06);
+	box-shadow: inset 0 0 0 2px ${p => colors.role[p.role]};
+
+	span,
+	small {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	span {
+		font-size: 0.68rem;
+		font-weight: 800;
+	}
+
+	small {
+		grid-column: 2;
+		color: ${colors.textMuted};
+		font-size: 0.54rem;
+	}
+`;
+
+const HandError = styled.div`
+	max-width: 12rem;
+	color: #ffb4b4;
+	font-size: 0.62rem;
+`;
+
+const CardZoomRoot = styled.div`
+	position: absolute;
+	right: 24rem;
+	bottom: 6.35rem;
+	z-index: 40;
+	width: 24rem;
+	display: grid;
+	grid-template-columns: 8.2rem minmax(0, 1fr);
+	gap: 0.75rem;
+	padding: 0.65rem;
+	border: 1px solid rgba(255, 255, 255, 0.18);
+	border-radius: 7px;
+	background: rgba(10, 12, 18, 0.96);
+	box-shadow: 0 22px 70px rgba(0, 0, 0, 0.5);
+	animation: zoomIn 160ms ease;
+
+	img {
+		width: 100%;
+		border-radius: 4px;
+	}
+
+	div {
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+	}
+
+	strong {
+		font-size: 1rem;
+	}
+
+	span,
+	small {
+		color: ${colors.textMuted};
+		line-height: 1.35;
+	}
+
+	@keyframes zoomIn {
+		from {
+			opacity: 0;
+			transform: translateY(18px) scale(0.94);
+		}
+		to {
+			opacity: 1;
+			transform: translateY(0) scale(1);
 		}
 	}
 `;
