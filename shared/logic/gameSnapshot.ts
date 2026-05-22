@@ -106,6 +106,7 @@ export interface SerializedGameSnapshot {
 			companyDeck: SerializedDeck;
 			companies: unknown[];
 			benefits: AnyRecord;
+			benefitTurns: Record<RoleNameNoState, number | null>;
 			eventDeck: SerializedDeck;
 			eventCards: string[];
 			eventDiscard: string[];
@@ -268,6 +269,7 @@ function serializeState(role: AnyRecord): SerializedGameSnapshot['roles']['state
 			companyDeck: serializeDeck(data.companyDeck),
 			companies: clonePlain(data.companies),
 			benefits: clonePlain(data.benefits),
+			benefitTurns: clonePlain(data.benefitTurns),
 			eventDeck: serializeDeck(data.eventDeck),
 			eventCards: clonePlain(data.eventCards),
 			eventDiscard: clonePlain(data.eventDiscard),
@@ -341,6 +343,13 @@ function hydrateState(role: AnyRecord, snapshot: SerializedGameSnapshot['roles']
 	hydrateDeck(data.companyDeck, snapshot.data.companyDeck);
 	data.companies = clonePlain(snapshot.data.companies);
 	data.benefits = clonePlain(snapshot.data.benefits);
+	data.benefitTurns = clonePlain(
+		snapshot.data.benefitTurns ?? {
+			[RoleEnum.workingClass]: null,
+			[RoleEnum.middleClass]: null,
+			[RoleEnum.capitalist]: null,
+		},
+	);
 	hydrateDeck(data.eventDeck, snapshot.data.eventDeck);
 	data.eventCards = clonePlain(snapshot.data.eventCards);
 	data.eventDiscard = clonePlain(snapshot.data.eventDiscard);

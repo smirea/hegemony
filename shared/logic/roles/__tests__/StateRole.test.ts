@@ -119,15 +119,19 @@ describe('receiveBenefits', () => {
 			{ type: 'resource', resource: 'food', amount: 5 },
 			{ type: 'resource', resource: 'healthcare', amount: 3 },
 		];
+		st.data.benefitTurns.workingClass = game.data.turn;
 		st.receiveBenefits('workingClass');
 		expect(game.data.roles.workingClass.data.resources.food.value).toBe(5);
 		expect(game.data.roles.workingClass.data.resources.healthcare.value).toBe(3);
+		expect(st.data.benefitTurns.workingClass).toBe(null);
 		expect(st.data.score).toBe(1);
 	});
 	test('voting-cube', () => {
 		st.data.benefits.workingClass = [{ type: 'voting-cube', amount: 3 }];
+		st.data.benefitTurns.workingClass = game.data.turn;
 		st.receiveBenefits('workingClass');
 		expect(game.data.board.votingCubeBag.workingClass).toBe(11);
+		expect(st.data.benefitTurns.workingClass).toBe(null);
 		expect(st.data.score).toBe(1);
 	});
 });

@@ -35,6 +35,8 @@ function testCard(stateEffects: ActionCard['stateEffects']): ActionCard {
 
 test('transfers explicit money and resources to target roles', () => {
 	const game = setupGame();
+	game.data.roles.state.data.benefits.workingClass = [{ type: 'resource', resource: ResourceEnum.food, amount: 99 }];
+	game.data.roles.state.data.benefitTurns.workingClass = game.data.turn - 1;
 	const stateMoney = game.data.roles.state.data.resources.money.value;
 	const stateHealthcare = game.data.roles.state.data.resources.healthcare.value;
 	const workingMoney = game.data.roles.workingClass.data.resources.money.value;
@@ -453,8 +455,67 @@ test('resolves target class vote effects', () => {
 	});
 
 	expect(resolved).toMatchObject({ applied: true, targets: [RoleEnum.workingClass], amount: 2 });
-	expect(game.data.board.votingCubeBag.workingClass).toBe(bag + 2);
+	expect(game.data.board.votingCubeBag.workingClass).toBe(bag);
 	expect(game.data.roles.workingClass.data.availableVotingCubes).toBe(available - 2);
+	expect(game.data.roles.state.data.benefits.workingClass).toEqual([{ type: 'voting-cube', amount: 2 }]);
+	expect(game.data.roles.state.data.benefitTurns.workingClass).toBe(game.data.turn);
+
+	game.data.roles.state.receiveBenefits(RoleEnum.workingClass);
+	expect(game.data.board.votingCubeBag.workingClass).toBe(bag + 2);
+	expect(game.data.roles.state.data.benefits.workingClass).toEqual([]);
+	expect(game.data.roles.state.data.benefitTurns.workingClass).toBe(null);
+});
+
+test('stacks state resource and voting cube benefits resolved during the same turn', () => {
+	const game = setupGame();
+	const available = game.data.roles.workingClass.data.availableVotingCubes;
+
+	const effects = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([
+			{ type: 'resource', action: 'provide', resource: 'influence', amount: 1, target: 'any' },
+			{ type: 'vote', action: 'add-cubes', amount: 2, target: 'any' },
+		]),
+	);
+
+	const resourceEffect = effects.find(effect => effect.effect.type === 'resource');
+	const voteEffect = effects.find(effect => effect.effect.type === 'vote');
+	if (!resourceEffect || !voteEffect) throw new Error('Expected resource and vote effects');
+
+	resolvePendingCardEffect(game, RoleEnum.state, resourceEffect.effect, {
+		type: 'target-role',
+		role: RoleEnum.workingClass,
+	});
+	resolvePendingCardEffect(game, RoleEnum.state, voteEffect.effect, {
+		type: 'target-role',
+		role: RoleEnum.workingClass,
+	});
+
+	expect(game.data.roles.state.data.benefits.workingClass).toEqual([
+		{ type: 'resource', resource: ResourceEnum.influence, amount: 1 },
+		{ type: 'voting-cube', amount: 2 },
+	]);
+	expect(game.data.roles.workingClass.data.availableVotingCubes).toBe(available - 2);
+});
+
+test('returns replaced State Benefit voting cubes to the class supply', () => {
+	const game = setupGame();
+	const available = game.data.roles.workingClass.data.availableVotingCubes;
+	game.data.roles.workingClass.data.availableVotingCubes -= 2;
+	game.data.roles.state.data.benefits.workingClass = [{ type: 'voting-cube', amount: 2 }];
+	game.data.roles.state.data.benefitTurns.workingClass = game.data.turn - 1;
+
+	applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([{ type: 'money', action: 'provide', amount: 5, target: RoleEnum.workingClass }]),
+	);
+
+	expect(game.data.roles.workingClass.data.availableVotingCubes).toBe(available);
+	expect(game.data.roles.state.data.benefits.workingClass).toEqual([
+		{ type: 'resource', resource: ResourceEnum.money, amount: 5 },
+	]);
 });
 
 test('reveals and returns voting cubes for card effects', () => {

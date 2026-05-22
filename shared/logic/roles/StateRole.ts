@@ -38,6 +38,7 @@ interface StateData extends BaseData {
 	companyDeck: Deck<CompanyCard[]>;
 	companies: Company[];
 	benefits: Record<RoleNameNoState, Benefit[]>;
+	benefitTurns: Record<RoleNameNoState, number | null>;
 	resources: BaseData['resources'] & { personalInfluence: ResourceManager };
 	eventDeck: Deck<EventCard[]>;
 	eventCards: EventCard['id'][];
@@ -86,6 +87,11 @@ export default class StateRole extends AbstractRole<typeof RoleEnum.state, State
 				[RoleEnum.workingClass]: [],
 				[RoleEnum.middleClass]: [],
 				[RoleEnum.capitalist]: [],
+			},
+			benefitTurns: {
+				[RoleEnum.workingClass]: null,
+				[RoleEnum.middleClass]: null,
+				[RoleEnum.capitalist]: null,
 			},
 		};
 	}
@@ -218,6 +224,7 @@ export default class StateRole extends AbstractRole<typeof RoleEnum.state, State
 			}
 		}
 		this.data.benefits[id] = [];
+		this.data.benefitTurns[id] = null;
 		this.data.score += 1;
 	}
 

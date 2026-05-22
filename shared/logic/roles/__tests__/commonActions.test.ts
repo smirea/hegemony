@@ -241,8 +241,10 @@ describe('createReceiveBenefits', () => {
 		expect(st.data.benefits.workingClass).toEqual([]);
 		expect(st.data.score).toEqual(0);
 		st.data.benefits.workingClass = [{ type: 'resource', resource: 'money', amount: 5 }];
+		st.data.benefitTurns.workingClass = game.data.turn;
 		await nextAndTick('workingClass:receiveBenefits');
 		expect(st.data.benefits.workingClass).toEqual([]);
+		expect(st.data.benefitTurns.workingClass).toBe(null);
 		expect(wc.data.resources.money.value).toEqual(5);
 		expect(st.data.score).toEqual(1);
 	});
