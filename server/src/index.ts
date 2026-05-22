@@ -204,9 +204,15 @@ const server = Bun.serve({
 					playerId?: string;
 					gameSnapshot?: SerializedGameSnapshot;
 					phaseEvents?: unknown[];
+					resetSession?: boolean;
 				}>(request);
 				if (!input.playerId) return json({ ok: false, error: 'playerId is required' }, { status: 400 });
 				if (!input.gameSnapshot) return json({ ok: false, error: 'gameSnapshot is required' }, { status: 400 });
+				if (input.resetSession) {
+					const session = createSession(input.gameSnapshot.players.length);
+					room.sessionId = session.id;
+				}
+				room.playerCount = input.gameSnapshot.players.length;
 				room.gameSnapshot = input.gameSnapshot;
 				room.phaseEvents = input.phaseEvents ?? room.phaseEvents;
 				room.revision += 1;

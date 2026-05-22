@@ -100,6 +100,39 @@ async function main() {
 		await publish(game);
 	}
 
+	const choicePlayId = crypto.randomUUID();
+	const choiceEffects = playCard(game, RoleEnum.workingClass, 'working-class-action-affordable-housing-1');
+	await logAction(room.sessionId, {
+		type: 'workingClass:playCard',
+		role: RoleEnum.workingClass,
+		label: 'Played AFFORDABLE HOUSING',
+		payload: {
+			playId: choicePlayId,
+			cardId: 'working-class-action-affordable-housing-1',
+			effects: choiceEffects,
+		},
+	});
+	await publish(game);
+
+	const choiceIndex = choiceEffects.findIndex(effect => pendingChoiceEffect(effect));
+	if (choiceIndex === -1) throw new Error('Expected AFFORDABLE HOUSING to need a choice decision');
+	const choiceResolved = resolvePendingCardEffect(game, RoleEnum.workingClass, choiceEffects[choiceIndex].effect, {
+		type: 'choice',
+		optionIndex: 0,
+	});
+	await logAction(room.sessionId, {
+		type: 'workingClass:resolveCardEffect',
+		role: RoleEnum.workingClass,
+		label: 'Resolved choice effect',
+		payload: {
+			playId: choicePlayId,
+			effectIndex: choiceIndex,
+			resolution: { type: 'choice', optionIndex: 0 },
+			effects: choiceResolved,
+		},
+	});
+	await publish(game);
+
 	room = await getRoom(roomId);
 	verifyRoom(room);
 	console.log(
@@ -152,6 +185,12 @@ function ensureCardInHand(game: Game, role: RoleName, cardId: ActionCard['id']) 
 function pendingPolicyEffect(effect: AppliedCardEffect) {
 	if (effect.applied || effect.effect.type !== 'policy') return null;
 	if (!effect.note?.includes('policy choice')) return null;
+	return effect.effect;
+}
+
+function pendingChoiceEffect(effect: AppliedCardEffect) {
+	if (effect.applied || effect.effect.type !== 'choice') return null;
+	if (!effect.note?.includes('choice needs')) return null;
 	return effect.effect;
 }
 
@@ -224,9 +263,15 @@ function verifyRoom(room: Room) {
 	if (!room.session.actions.some(action => action.type === 'workingClass:resolveCardEffect')) {
 		throw new Error('Missing resolved card effect action');
 	}
+	if (!room.session.actions.some(action => action.label === 'Resolved choice effect')) {
+		throw new Error('Missing resolved choice effect action');
+	}
 	const proposal = room.gameSnapshot.board.policyProposals.immigration;
 	if (proposal?.role !== RoleEnum.workingClass || proposal.value !== 1) {
 		throw new Error('Expected Working Class immigration proposal at B');
+	}
+	if (room.gameSnapshot.roles.workingClass.data.score < 5) {
+		throw new Error('Expected Working Class to score the resolved choice reward');
 	}
 	const hydrated = createGameFromSnapshot(room.gameSnapshot);
 	if (hydrated.data.turn !== 2 || hydrated.data.currentRoleName !== RoleEnum.workingClass) {

@@ -19,7 +19,9 @@ export interface AppliedCardEffect {
 	note?: string;
 }
 
-export type CardEffectResolution = { type: 'policy'; policy: PolicyName; value: PolicyValue };
+export type CardEffectResolution =
+	| { type: 'policy'; policy: PolicyName; value: PolicyValue }
+	| { type: 'choice'; optionIndex: number };
 
 interface EffectRuntime {
 	lastCost: number;
@@ -100,6 +102,9 @@ export function resolvePendingCardEffect(
 	}
 	if (effect.type === 'policy' && resolution.type === 'policy') {
 		return resolvePolicyEffect(game, roleName, effect, resolution);
+	}
+	if (effect.type === 'choice' && resolution.type === 'choice') {
+		return resolveChoiceEffect(game, roleName, effect, resolution);
 	}
 	return [result(effect, [], 0, false, 'resolution not supported')];
 }
@@ -280,7 +285,7 @@ function resolvePolicyEffect(
 	game: Game,
 	roleName: RoleName,
 	effect: Extract<StateEffect, { type: 'policy' }>,
-	resolution: CardEffectResolution,
+	resolution: Extract<CardEffectResolution, { type: 'policy' }>,
 ) {
 	if (effect.policy && effect.policy !== resolution.policy) {
 		return [result(effect, [resolution.policy], resolution.value, false, 'wrong policy')];
@@ -312,6 +317,43 @@ function isPolicyMoveAllowed(
 	if (current === value) return false;
 	if (effect.placement === 'any-section') return true;
 	return Math.abs(current - value) === 1;
+}
+
+function resolveChoiceEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: Extract<StateEffect, { type: 'choice' }>,
+	resolution: Extract<CardEffectResolution, { type: 'choice' }>,
+) {
+	const option = effect.options[resolution.optionIndex];
+	if (!option) return [result(effect, [], resolution.optionIndex, false, 'choice option not found')];
+	if (isAmbiguousSingleOptionChoice(effect))
+		return [result(effect, [], resolution.optionIndex, false, 'choice needs more detail')];
+	const stateEffects = choiceStateEffects(effect, resolution.optionIndex);
+	const runtime: EffectRuntime = { lastCost: 0 };
+	return [
+		result(effect, [], resolution.optionIndex, true, option),
+		...stateEffects.flatMap(stateEffect => applyStateEffect(game, roleName, stateEffect, runtime)),
+	];
+}
+
+function choiceStateEffects(effect: Extract<StateEffect, { type: 'choice' }>, optionIndex: number) {
+	const stateEffects = effect.stateEffects ?? [];
+	if (effect.options.length === stateEffects.length)
+		return stateEffects[optionIndex] ? [stateEffects[optionIndex]] : [];
+	if (effect.options.length === 1) return stateEffects;
+	return stateEffects[optionIndex] ? [stateEffects[optionIndex]] : [];
+}
+
+function isAmbiguousSingleOptionChoice(effect: Extract<StateEffect, { type: 'choice' }>) {
+	const stateEffects = effect.stateEffects ?? [];
+	if (effect.options.length !== 1 || stateEffects.length < 2) return false;
+	const [first] = stateEffects;
+	return stateEffects.every(stateEffect => effectFamily(stateEffect) === effectFamily(first));
+}
+
+function effectFamily(effect: StateEffect) {
+	return `${effect.type}:${'action' in effect ? effect.action : ''}`;
 }
 
 function applyLegitimacyEffect(

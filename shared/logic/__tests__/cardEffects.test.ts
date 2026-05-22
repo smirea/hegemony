@@ -193,6 +193,87 @@ test('resolves pending policy choices', () => {
 	});
 });
 
+test('resolves selected choice branches', () => {
+	const game = setupGame();
+	const money = game.data.roles.workingClass.data.resources.money.value;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.workingClass,
+		testCard([
+			{
+				type: 'choice',
+				options: ['Take money', 'Gain points'],
+				stateEffects: [
+					{ type: 'money', action: 'gain', amount: 5, target: 'self' },
+					{ type: 'victory-points', action: 'gain', amount: 3, target: 'self' },
+				],
+			},
+		]),
+	);
+	const resolved = resolvePendingCardEffect(game, RoleEnum.workingClass, pending.effect, {
+		type: 'choice',
+		optionIndex: 1,
+	});
+
+	expect(resolved[0]).toMatchObject({ applied: true, note: 'Gain points' });
+	expect(game.data.roles.workingClass.data.score).toBe(3);
+	expect(game.data.roles.workingClass.data.resources.money.value).toBe(money);
+});
+
+test('resolves single-option choice bundles', () => {
+	const game = setupGame();
+	const money = game.data.roles.workingClass.data.resources.money.value;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.workingClass,
+		testCard([
+			{
+				type: 'choice',
+				options: ['Take both rewards'],
+				stateEffects: [
+					{ type: 'money', action: 'gain', amount: 5, target: 'self' },
+					{ type: 'victory-points', action: 'gain', amount: 3, target: 'self' },
+				],
+			},
+		]),
+	);
+	resolvePendingCardEffect(game, RoleEnum.workingClass, pending.effect, { type: 'choice', optionIndex: 0 });
+
+	expect(game.data.roles.workingClass.data.score).toBe(3);
+	expect(game.data.roles.workingClass.data.resources.money.value).toBe(money + 5);
+});
+
+test('leaves ambiguous single-option choices unresolved', () => {
+	const game = setupGame();
+	const food = game.data.roles.middleClass.data.resources.food.value;
+	const luxury = game.data.roles.middleClass.data.resources.luxury.value;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.middleClass,
+		testCard([
+			{
+				type: 'choice',
+				options: ['Buy food or luxury'],
+				stateEffects: [
+					{ type: 'resource', action: 'buy', resource: 'food', amount: 1, source: 'foreign-market', target: 'self' },
+					{ type: 'resource', action: 'buy', resource: 'luxury', amount: 1, source: 'foreign-market', target: 'self' },
+				],
+			},
+		]),
+	);
+	const [resolved] = resolvePendingCardEffect(game, RoleEnum.middleClass, pending.effect, {
+		type: 'choice',
+		optionIndex: 0,
+	});
+
+	expect(resolved).toMatchObject({ applied: false, note: 'choice needs more detail' });
+	expect(game.data.roles.middleClass.data.resources.food.value).toBe(food);
+	expect(game.data.roles.middleClass.data.resources.luxury.value).toBe(luxury);
+});
+
 test('adds voting cubes, legitimacy, storage, and drawn cards', () => {
 	const game = setupGame();
 	const capitalistHand = game.data.roles.capitalist.data.actionHand.length;

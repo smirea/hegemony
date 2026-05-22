@@ -107,6 +107,7 @@ export async function updateRoomState(input: {
 	playerId: string;
 	gameSnapshot: SerializedGameSnapshot;
 	phaseEvents: unknown[];
+	resetSession?: boolean;
 }) {
 	const data = await apiJson<{ room: GameRoom }>(`/rooms/${encodeURIComponent(input.roomId)}/state`, {
 		method: 'PUT',
@@ -114,6 +115,7 @@ export async function updateRoomState(input: {
 			playerId: input.playerId,
 			gameSnapshot: input.gameSnapshot,
 			phaseEvents: input.phaseEvents,
+			resetSession: input.resetSession,
 		}),
 	});
 	return data.room;

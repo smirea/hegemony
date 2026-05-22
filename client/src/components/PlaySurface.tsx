@@ -872,6 +872,12 @@ type PendingPolicyEffect = {
 	placement?: string;
 };
 
+type PendingChoiceEffect = {
+	type: 'choice';
+	options: string[];
+	stateEffects: Array<{ type?: string; action?: string }>;
+};
+
 const CardEffectStatus: React.FC<{ role: RoleName; canResolve: boolean }> = ({ role, canResolve }) => {
 	const { actionLog } = useGameController();
 	const action = actionLog
@@ -886,7 +892,9 @@ const CardEffectStatus: React.FC<{ role: RoleName; canResolve: boolean }> = ({ r
 		.filter(item => effectNeedsInput(item.effect) && !resolvedIndexes.has(item.index))
 		.map(item => item.index);
 	const pending = pendingIndexes.map(index => effects[index]);
-	const resolvableIndex = pendingIndexes.find(index => !!pendingPolicyEffect(effects[index]));
+	const resolvableIndex = pendingIndexes.find(
+		index => !!pendingPolicyEffect(effects[index]) || !!pendingChoiceEffect(effects[index]),
+	);
 	return (
 		<CardEffectResult data-pending={pending.length > 0}>
 			<div>
@@ -925,26 +933,68 @@ const CardEffectDecision: React.FC<{
 }> = ({ playId, effectIndex, effect }) => {
 	const controller = useGameController();
 	const { game } = controller;
-	const source = pendingPolicyEffect(effect);
-	const choices = source ? policyChoices(game, source) : [];
-	const [policy, setPolicy] = React.useState<PolicyName>(choices[0]?.policy ?? PolicyEnum.fiscalPolicy);
-	const [value, setValue] = React.useState<PolicyValue>(choices[0]?.values[0] ?? 0);
+	const policySource = pendingPolicyEffect(effect);
+	const choiceSource = pendingChoiceEffect(effect);
+	const policyOptions = policySource ? policyChoices(game, policySource) : [];
+	const [policy, setPolicy] = React.useState<PolicyName>(policyOptions[0]?.policy ?? PolicyEnum.fiscalPolicy);
+	const [value, setValue] = React.useState<PolicyValue>(policyOptions[0]?.values[0] ?? 0);
+	const [optionIndex, setOptionIndex] = React.useState(0);
 	const [error, setError] = React.useState<string | null>(null);
-	const choice = choices.find(item => item.policy === policy) ?? choices[0];
-	const selectedValue = choice?.values.includes(value) ? value : choice?.values[0];
+	const policyChoice = policyOptions.find(item => item.policy === policy) ?? policyOptions[0];
+	const selectedValue = policyChoice?.values.includes(value) ? value : policyChoice?.values[0];
 
 	React.useEffect(() => {
-		const next = choices[0];
+		const next = policyOptions[0];
 		if (!next) return;
-		if (!choices.some(item => item.policy === policy)) setPolicy(next.policy);
-		const active = choices.find(item => item.policy === policy) ?? next;
+		if (!policyOptions.some(item => item.policy === policy)) setPolicy(next.policy);
+		const active = policyOptions.find(item => item.policy === policy) ?? next;
 		if (!active.values.includes(value)) setValue(active.values[0]);
-	}, [choices, policy, value]);
+	}, [policyOptions, policy, value]);
 
-	if (!source) {
+	React.useEffect(() => {
+		if (!choiceSource || choiceSource.options[optionIndex]) return;
+		setOptionIndex(0);
+	}, [choiceSource, optionIndex]);
+
+	if (!policySource && !choiceSource) {
 		return (
 			<CardDecisionRoot data-testid='card-effect-decision'>
 				<small>Manual table input still needed.</small>
+			</CardDecisionRoot>
+		);
+	}
+
+	if (choiceSource) {
+		return (
+			<CardDecisionRoot data-testid='card-effect-decision'>
+				<strong>Resolve choice effect</strong>
+				<CardDecisionRow data-mode='choice'>
+					<select value={optionIndex} onChange={event => setOptionIndex(Number(event.target.value))}>
+						{choiceSource.options.map((option, index) => (
+							<option key={`${index}:${option}`} value={index}>
+								{option}
+							</option>
+						))}
+					</select>
+					<button
+						type='button'
+						data-testid='card-effect-decision:apply'
+						onClick={() => {
+							try {
+								controller.resolveCardEffect(playId, effectIndex, {
+									type: 'choice',
+									optionIndex,
+								});
+								setError(null);
+							} catch (e) {
+								setError(e instanceof Error ? e.message : String(e));
+							}
+						}}
+					>
+						Apply
+					</button>
+				</CardDecisionRow>
+				{error ? <small>{error}</small> : null}
 			</CardDecisionRoot>
 		);
 	}
@@ -954,16 +1004,16 @@ const CardEffectDecision: React.FC<{
 			<strong>Resolve policy effect</strong>
 			<CardDecisionRow>
 				<select
-					value={choice?.policy ?? ''}
-					disabled={choices.length < 2}
+					value={policyChoice?.policy ?? ''}
+					disabled={policyOptions.length < 2}
 					onChange={event => {
 						const nextPolicy = event.target.value as PolicyName;
-						const nextChoice = choices.find(item => item.policy === nextPolicy);
+						const nextChoice = policyOptions.find(item => item.policy === nextPolicy);
 						setPolicy(nextPolicy);
 						if (nextChoice?.values[0] != null) setValue(nextChoice.values[0]);
 					}}
 				>
-					{choices.map(item => (
+					{policyOptions.map(item => (
 						<option key={item.policy} value={item.policy}>
 							{policyLabels[item.policy]}
 						</option>
@@ -971,10 +1021,10 @@ const CardEffectDecision: React.FC<{
 				</select>
 				<select
 					value={selectedValue ?? ''}
-					disabled={!choice}
+					disabled={!policyChoice}
 					onChange={event => setValue(Number(event.target.value) as PolicyValue)}
 				>
-					{(choice?.values ?? []).map(item => (
+					{(policyChoice?.values ?? []).map(item => (
 						<option key={item} value={item}>
 							{'ABC'[item]}
 						</option>
@@ -983,13 +1033,13 @@ const CardEffectDecision: React.FC<{
 				<button
 					type='button'
 					data-testid='card-effect-decision:apply'
-					disabled={!choice || selectedValue == null}
+					disabled={!policyChoice || selectedValue == null}
 					onClick={() => {
 						try {
-							if (!choice || selectedValue == null) return;
+							if (!policyChoice || selectedValue == null) return;
 							controller.resolveCardEffect(playId, effectIndex, {
 								type: 'policy',
-								policy: choice.policy,
+								policy: policyChoice.policy,
 								value: selectedValue,
 							});
 							setError(null);
@@ -1001,7 +1051,7 @@ const CardEffectDecision: React.FC<{
 					Apply
 				</button>
 			</CardDecisionRow>
-			{error ? <small>{error}</small> : choices.length ? null : <small>No legal policy move.</small>}
+			{error ? <small>{error}</small> : policyOptions.length ? null : <small>No legal policy move.</small>}
 		</CardDecisionRoot>
 	);
 };
@@ -1050,6 +1100,35 @@ function pendingPolicyEffect(effect: CardEffectResultPayload): PendingPolicyEffe
 		value: isPolicyValue(source.value) || typeof source.value === 'string' ? source.value : undefined,
 		placement: typeof source.placement === 'string' ? source.placement : undefined,
 	};
+}
+
+function pendingChoiceEffect(effect: CardEffectResultPayload): PendingChoiceEffect | null {
+	if (!effectNeedsInput(effect) || !effect.effect || typeof effect.effect !== 'object') return null;
+	const source = effect.effect as Record<string, unknown>;
+	if (source.type !== 'choice' || !Array.isArray(source.options)) return null;
+	const options = source.options.filter(option => typeof option === 'string');
+	const stateEffects = Array.isArray(source.stateEffects)
+		? source.stateEffects.filter(isObjectRecord).map(stateEffect => ({
+				type: typeof stateEffect.type === 'string' ? stateEffect.type : undefined,
+				action: typeof stateEffect.action === 'string' ? stateEffect.action : undefined,
+			}))
+		: [];
+	if (!options.length || isAmbiguousSingleOptionChoice(options, stateEffects)) return null;
+	return { type: 'choice', options, stateEffects };
+}
+
+function isAmbiguousSingleOptionChoice(options: string[], stateEffects: Array<{ type?: string; action?: string }>) {
+	if (options.length !== 1 || stateEffects.length < 2) return false;
+	const [first] = stateEffects;
+	return stateEffects.every(stateEffect => effectFamily(stateEffect) === effectFamily(first));
+}
+
+function effectFamily(effect: { type?: string; action?: string }) {
+	return `${effect.type ?? ''}:${effect.action ?? ''}`;
+}
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+	return !!value && typeof value === 'object';
 }
 
 function policyChoices(game: ReturnType<typeof useGameController>['game'], effect: PendingPolicyEffect) {
@@ -2581,6 +2660,10 @@ const CardDecisionRow = styled.div`
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) 3.2rem auto;
 	gap: 0.22rem;
+
+	&[data-mode='choice'] {
+		grid-template-columns: minmax(0, 1fr) auto;
+	}
 
 	select,
 	button {

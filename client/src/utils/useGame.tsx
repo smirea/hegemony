@@ -229,7 +229,11 @@ function useGameControllerValue(): GameController {
 	}, []);
 
 	const publishRoomState = React.useCallback(
-		(targetGame = gameRef.current, targetPhaseEvents = phaseEventsRef.current) => {
+		(
+			targetGame = gameRef.current,
+			targetPhaseEvents = phaseEventsRef.current,
+			options: { resetSession?: boolean } = {},
+		) => {
 			const target = roomRef.current;
 			if (!target) return;
 			updateRoomState({
@@ -237,6 +241,7 @@ function useGameControllerValue(): GameController {
 				playerId: target.playerId,
 				gameSnapshot: serializeGame(targetGame),
 				phaseEvents: targetPhaseEvents,
+				resetSession: options.resetSession,
 			})
 				.then(applyRoom)
 				.catch(error => {
@@ -346,7 +351,7 @@ function useGameControllerValue(): GameController {
 			pendingLogs.current = [];
 			logQueue.current = Promise.resolve();
 			setApiError(null);
-			publishRoomState(nextGame, []);
+			publishRoomState(nextGame, [], { resetSession: true });
 		},
 		[publishRoomState],
 	);
