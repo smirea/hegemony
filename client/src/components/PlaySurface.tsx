@@ -996,6 +996,13 @@ type PendingResourceCombinationEffect = {
 	minimumEach: number;
 };
 
+type PendingResourceSourceSplitEffect = {
+	type: 'resource-source-split';
+	resource: Resource;
+	sources: Array<{ id: RoleName; label: string; available: number }>;
+	max: number;
+};
+
 type PendingCompanyEffect = {
 	type: 'company';
 	companies: Array<{ id: string; label: string }>;
@@ -1086,6 +1093,7 @@ const CardEffectDecision: React.FC<{
 	const targetRoleSource = pendingTargetRoleEffect(effect, game);
 	const resourceSource = pendingResourceEffect(effect);
 	const resourceCombinationSource = pendingResourceCombinationEffect(effect, game, role);
+	const resourceSourceSplitSource = pendingResourceSourceSplitEffect(effect, game, role);
 	const storageResourceSource = pendingStorageResourceEffect(effect);
 	const companySource = pendingCompanyEffect(effect, game, role);
 	const workerTypeSource = pendingWorkerTypeEffect(effect, game, role);
@@ -1116,6 +1124,7 @@ const CardEffectDecision: React.FC<{
 	const [resourceAmount, setResourceAmount] = React.useState(1);
 	const [resourceSourceId, setResourceSourceId] = React.useState('');
 	const [combinationAmounts, setCombinationAmounts] = React.useState<Record<string, number>>({});
+	const [sourceSplitAmounts, setSourceSplitAmounts] = React.useState<Record<string, number>>({});
 	const [storageResource, setStorageResource] = React.useState<TradeableResource>(
 		storageResourceSource?.resources[0] ?? ResourceEnum.food,
 	);
@@ -1155,6 +1164,9 @@ const CardEffectDecision: React.FC<{
 	const resourceCombinationSignature = resourceCombinationSource
 		? `${resourceCombinationSource.resources.join('|')}:${resourceCombinationSource.total}:${resourceCombinationSource.minimumEach}`
 		: '';
+	const resourceSourceSplitSignature = resourceSourceSplitSource
+		? `${resourceSourceSplitSource.resource}:${resourceSourceSplitSource.max}:${resourceSourceSplitSource.sources.map(source => `${source.id}:${source.available}`).join('|')}`
+		: '';
 	const setCardDealAmount = (key: keyof typeof cardDealSplit, max: number, raw: number) => {
 		setCardDealSplit(current => ({ ...current, [key]: Math.min(Math.max(0, Math.floor(raw || 0)), max) }));
 	};
@@ -1162,6 +1174,12 @@ const CardEffectDecision: React.FC<{
 		setCombinationAmounts(current => ({
 			...current,
 			[resourceName]: Math.max(0, Math.floor(raw || 0)),
+		}));
+	};
+	const setSourceSplitAmount = (source: RoleName, raw: number) => {
+		setSourceSplitAmounts(current => ({
+			...current,
+			[source]: Math.max(0, Math.floor(raw || 0)),
 		}));
 	};
 
@@ -1228,6 +1246,15 @@ const CardEffectDecision: React.FC<{
 	}, [resourceCombinationSignature, resourceCombinationSource]);
 
 	React.useEffect(() => {
+		if (!resourceSourceSplitSource) return;
+		setSourceSplitAmounts(current =>
+			resourceSourceSplitAmountsValid(resourceSourceSplitSource, current)
+				? current
+				: defaultResourceSourceSplitAmounts(resourceSourceSplitSource),
+		);
+	}, [resourceSourceSplitSignature, resourceSourceSplitSource]);
+
+	React.useEffect(() => {
 		if (!storageResourceSource?.resources.length) return;
 		if (!storageResourceSource.resources.includes(storageResource)) {
 			setStorageResource(storageResourceSource.resources[0]);
@@ -1290,6 +1317,7 @@ const CardEffectDecision: React.FC<{
 		!targetRoleSource &&
 		!resourceSource &&
 		!resourceCombinationSource &&
+		!resourceSourceSplitSource &&
 		!storageResourceSource &&
 		!companySource &&
 		!workerTypeSource &&
@@ -1718,6 +1746,64 @@ const CardEffectDecision: React.FC<{
 									effectIndex,
 									{
 										type: 'resource-combination',
+										amounts,
+									},
+									sourceGroupId,
+								);
+								setError(null);
+							} catch (e) {
+								setError(e instanceof Error ? e.message : String(e));
+							}
+						}}
+					>
+						Apply
+					</button>
+				</CardDecisionRow>
+				{error ? <small>{error}</small> : null}
+			</CardDecisionRoot>
+		);
+	}
+
+	if (resourceSourceSplitSource) {
+		const amounts = normalizedResourceSourceSplitAmounts(resourceSourceSplitSource, sourceSplitAmounts);
+		const total = resourceSourceSplitAmountTotal(amounts);
+		const canApply = resourceSourceSplitAmountsValid(resourceSourceSplitSource, amounts);
+		return (
+			<CardDecisionRoot data-testid='card-effect-decision'>
+				<strong>Resolve purchase sources</strong>
+				<DealSplitGrid>
+					<small>
+						{resourceLabels[resourceSourceSplitSource.resource]} {total}/{resourceSourceSplitSource.max}
+					</small>
+					{resourceSourceSplitSource.sources.map(source => (
+						<ResourceMixRow key={source.id}>
+							<span>
+								{source.label} ({source.available})
+							</span>
+							<input
+								type='number'
+								min={0}
+								max={Math.min(source.available, resourceSourceSplitSource.max)}
+								value={amounts[source.id] ?? 0}
+								onChange={event => setSourceSplitAmount(source.id, Number(event.target.value))}
+							/>
+						</ResourceMixRow>
+					))}
+				</DealSplitGrid>
+				<CardDecisionRow data-mode='choice'>
+					<small>{canApply ? 'Ready' : 'Choose 1 or more without exceeding the cap.'}</small>
+					<button
+						type='button'
+						data-testid='card-effect-decision:apply'
+						disabled={!canApply}
+						onClick={() => {
+							try {
+								if (!canApply) return;
+								controller.resolveCardEffect(
+									playId,
+									effectIndex,
+									{
+										type: 'resource-source-split',
 										amounts,
 									},
 									sourceGroupId,
@@ -2242,6 +2328,7 @@ function effectCanResolve(
 		!!pendingTargetRoleEffect(effect, game) ||
 		!!pendingResourceEffect(effect) ||
 		!!pendingResourceCombinationEffect(effect, game, role) ||
+		!!pendingResourceSourceSplitEffect(effect, game, role) ||
 		!!pendingStorageResourceEffect(effect) ||
 		!!pendingCompanyEffect(effect, game, role) ||
 		!!pendingWorkerTypeEffect(effect, game, role) ||
@@ -2541,7 +2628,14 @@ function stateEffectAmountValue(
 	effect: Record<string, unknown>,
 ): number {
 	if (typeof amount === 'number') return amount;
+	if (amount === 'public-company') return game.data.roles.state.data.companies.length;
+	if (amount === 'population')
+		return targetRolesForEffect(game, role, effect.target).reduce(
+			(total, targetRole) => total + classPopulation(game, targetRole),
+			0,
+		);
 	if (!isObjectRecord(amount)) return 0;
+	if (amount.type === 'up-to') return stateEffectAmountValue(game, role, amount.amount, effect);
 	if (amount.type === 'fraction') {
 		const numerator = typeof amount.numerator === 'number' ? amount.numerator : 1;
 		const denominator = typeof amount.denominator === 'number' && amount.denominator ? amount.denominator : 1;
@@ -2614,6 +2708,101 @@ function classPopulation(game: ReturnType<typeof useGameController>['game'], rol
 function operationalCompanyCount(game: ReturnType<typeof useGameController>['game'], role: RoleName) {
 	if (role === RoleEnum.workingClass) return 0;
 	return game.countOperationalCompanies(role as Exclude<RoleName, typeof RoleEnum.workingClass>);
+}
+
+function pendingResourceSourceSplitEffect(
+	effect: CardEffectResultPayload,
+	game: ReturnType<typeof useGameController>['game'],
+	role: RoleName,
+): PendingResourceSourceSplitEffect | null {
+	if (!effectNeedsInput(effect) || !effect.effect || typeof effect.effect !== 'object') return null;
+	const source = effect.effect as Record<string, unknown>;
+	if (
+		source.type !== 'resource' ||
+		source.action !== 'buy' ||
+		source.source !== 'other' ||
+		!isResourceName(source.resource)
+	) {
+		return null;
+	}
+	const sources = resourcePurchaseSourceOptions(game, role, source.resource);
+	if (!sources.length) return null;
+	const max = resourceSourceSplitMax(game, role, source, source.resource, sources);
+	if (max <= 0) return null;
+	return {
+		type: 'resource-source-split',
+		resource: source.resource,
+		sources,
+		max,
+	};
+}
+
+function resourcePurchaseSourceOptions(
+	game: ReturnType<typeof useGameController>['game'],
+	role: RoleName,
+	resource: Resource,
+) {
+	return (Object.values(RoleEnum) as RoleName[])
+		.filter(sourceRole => sourceRole !== role && sourceRole !== RoleEnum.state && game.data.roles[sourceRole].active)
+		.filter(sourceRole => roleCanPriceResource(game, sourceRole, resource))
+		.map(sourceRole => ({
+			id: sourceRole,
+			label: roleLabels[sourceRole],
+			available: resourceAvailable(game, role, sourceRole, resource),
+		}))
+		.filter(source => source.available > 0);
+}
+
+function resourceSourceSplitMax(
+	game: ReturnType<typeof useGameController>['game'],
+	role: RoleName,
+	effect: Record<string, unknown>,
+	resource: Resource,
+	sources: Array<{ available: number }>,
+) {
+	const limit = stateEffectAmountValue(game, role, effect.amount, effect);
+	const available = sources.reduce((total, source) => total + source.available, 0);
+	return Math.max(0, Math.min(limit, available || resourceAvailable(game, role, effect.source, resource)));
+}
+
+function defaultResourceSourceSplitAmounts(source: PendingResourceSourceSplitEffect) {
+	const amounts: Record<string, number> = {};
+	let remaining = source.max;
+	for (const option of source.sources) {
+		const amount = Math.min(option.available, remaining);
+		amounts[option.id] = amount;
+		remaining -= amount;
+	}
+	return amounts;
+}
+
+function normalizedResourceSourceSplitAmounts(
+	source: PendingResourceSourceSplitEffect,
+	amounts: Record<string, number>,
+) {
+	return Object.fromEntries(
+		source.sources.map(option => [option.id, Math.max(0, Math.floor(amounts[option.id] ?? 0))]),
+	) as Partial<Record<RoleName, number>>;
+}
+
+function resourceSourceSplitAmountsValid(
+	source: PendingResourceSourceSplitEffect,
+	amounts: Record<string, number> | Partial<Record<RoleName, number>>,
+) {
+	const normalized = normalizedResourceSourceSplitAmounts(source, amounts as Record<string, number>);
+	const total = resourceSourceSplitAmountTotal(normalized);
+	return (
+		total > 0 && total <= source.max && source.sources.every(option => (normalized[option.id] ?? 0) <= option.available)
+	);
+}
+
+function resourceSourceSplitAmountTotal(amounts: Partial<Record<RoleName, number>>) {
+	return Object.values(amounts).reduce((total, amount) => total + (amount ?? 0), 0);
+}
+
+function roleCanPriceResource(game: ReturnType<typeof useGameController>['game'], role: RoleName, resource: Resource) {
+	const roleData = game.data.roles[role] as unknown as { getPrice?: (resource: Resource) => number };
+	return typeof roleData.getPrice === 'function' && Number.isFinite(roleData.getPrice(resource));
 }
 
 function resourceSourceOptions(

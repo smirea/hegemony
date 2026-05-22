@@ -1348,6 +1348,64 @@ test('resolves targeted event resource rewards from the provided amount', () => 
 	]);
 });
 
+test('resolves event resource purchases split across source classes', () => {
+	const game = setupGame();
+	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-3-1';
+	game.data.roles.state.data.eventDeck.drawById(eventId);
+	game.data.roles.state.data.eventCards = [eventId];
+	game.data.roles.middleClass.data.resources.healthcare.add(3);
+	const stateHealthcare = game.data.roles.state.data.resources.healthcare.value;
+	const stateMoney = game.data.roles.state.data.resources.money.value;
+	const middleHealthcare = game.data.roles.middleClass.data.resources.healthcare.value;
+	const middleMoney = game.data.roles.middleClass.data.resources.money.value;
+	const price = game.data.roles.middleClass.getPrice(ResourceEnum.healthcare);
+	const legitimacy = game.data.roles.state.data.legitimacy.middleClass;
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
+	);
+	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
+		type: 'event',
+		cardId: eventId,
+	});
+	const resolved = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
+		type: 'resource-source-split',
+		amounts: {
+			middleClass: 3,
+		},
+	});
+
+	expect(effects[1]).toMatchObject({
+		type: 'resource',
+		action: 'buy',
+		applied: false,
+		targets: [RoleEnum.middleClass],
+		amount: 3,
+		note: 'resource source split needs table input',
+	});
+	expect(resolved[0]).toMatchObject({
+		type: 'resource',
+		action: 'buy',
+		applied: true,
+		targets: [RoleEnum.middleClass],
+		amount: 3,
+		note: `paid ${price * 3} money`,
+	});
+	expect(resolved[1]).toMatchObject({
+		type: 'state:legitimacy-increment',
+		applied: true,
+		targets: [RoleEnum.middleClass],
+		amount: 1,
+	});
+	expect(game.data.roles.state.data.resources.healthcare.value).toBe(stateHealthcare + 3);
+	expect(game.data.roles.state.data.resources.money.value).toBe(stateMoney - price * 3);
+	expect(game.data.roles.middleClass.data.resources.healthcare.value).toBe(middleHealthcare - 3);
+	expect(game.data.roles.middleClass.data.resources.money.value).toBe(middleMoney + price * 3);
+	expect(game.data.roles.state.data.legitimacy.middleClass).toBe(legitimacy + 1);
+});
+
 test('resolves target population fractions for event resource tasks', () => {
 	const game = setupGame();
 	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-5-1';

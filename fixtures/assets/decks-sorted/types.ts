@@ -94,7 +94,7 @@ export type StateEffectAmount =
 	| 'any'
 	| {
 			type: 'up-to';
-			amount: number | 'population' | 'available';
+			amount: number | 'population' | 'public-company' | 'available';
 	  }
 	| {
 			type: 'per';

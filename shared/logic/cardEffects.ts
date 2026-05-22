@@ -58,6 +58,10 @@ export type CardEffectResolution =
 			type: 'resource-combination';
 			amounts: Partial<Record<Resource, number>>;
 	  }
+	| {
+			type: 'resource-source-split';
+			amounts: Partial<Record<RoleName, number>>;
+	  }
 	| { type: 'storage-resource'; resource: Resource }
 	| { type: 'company'; companyId: string }
 	| { type: 'worker-type'; workerType: CompanyWorkerType; role?: RoleNameWorkingMiddleClass; companyId?: string }
@@ -173,6 +177,9 @@ export function resolvePendingCardEffect(
 	}
 	if (resolution.type === 'resource-combination') {
 		return resolveResourceCombinationEffect(game, roleName, effect, resolution);
+	}
+	if (resolution.type === 'resource-source-split') {
+		return resolveResourceSourceSplitEffect(game, roleName, effect, resolution);
 	}
 	if (resolution.type === 'card') {
 		return resolveCardSelectionEffect(game, roleName, effect, resolution);
@@ -311,6 +318,11 @@ function applyResourceEffect(
 	const targets = resolveTargetRoles(game, roleName, effect.target);
 	const targetRoles = targets.length ? targets : isExternalTarget(effect.target) ? [roleName] : [];
 	const sources = resolveSourceRoles(game, roleName, effect.source);
+	if (resourceSourceSplitNeedsInput(effect)) {
+		const purchaseSources = resourcePurchaseSources(game, roleName, effect, resource);
+		const amount = resourceSourceSplitLimit(game, roleName, effect, resource, purchaseSources);
+		return [result(effect, purchaseSources, amount, false, 'resource source split needs table input')];
+	}
 	if (resourceAmountNeedsInput(effect)) {
 		return [result(effect, targets.length ? targets : [resource], 0, false, 'resource amount needs table input')];
 	}
@@ -828,6 +840,99 @@ function resolveResourceCombinationEffect(
 		if (resourceAmount) game.data.roles[roleName].data.resources[resource]?.remove(resourceAmount * targets.length);
 	}
 	return effectResultsWithReward(game, roleName, effect.reward, result(effect, targets, amount, targets.length > 0));
+}
+
+function resolveResourceSourceSplitEffect(
+	game: Game,
+	roleName: RoleName,
+	effect: StateEffect,
+	resolution: Extract<CardEffectResolution, { type: 'resource-source-split' }>,
+) {
+	if (effect.type !== 'resource' || effect.action !== 'buy' || !isResourceName(effect.resource)) {
+		return [result(effect, [], 0, false, 'resource source split not applicable')];
+	}
+	const resource = effect.resource;
+	const sources = resourcePurchaseSources(game, roleName, effect, resource);
+	const limit = resourceSourceSplitLimit(game, roleName, effect, resource, sources);
+	const amounts = Object.fromEntries(
+		sources.map(source => [source, Math.max(0, Math.floor(resolution.amounts[source] ?? 0))]),
+	) as Partial<Record<RoleName, number>>;
+	const totalAmount = sources.reduce((total, source) => total + (amounts[source] ?? 0), 0);
+	if (!totalAmount) return [result(effect, sources, totalAmount, false, 'zero amount')];
+	if (totalAmount > limit) return [result(effect, sources, totalAmount, false, 'resource source split exceeds limit')];
+	if (sources.some(source => (amounts[source] ?? 0) > resourceAvailable(game, source, resource))) {
+		return [result(effect, sources, totalAmount, false, 'resource source split exceeds available')];
+	}
+
+	const targets = resolveTargetRoles(game, roleName, effect.target);
+	const targetRoles = targets.length ? targets : [roleName];
+	let totalCost = 0;
+	const results: AppliedCardEffect[] = [];
+	for (const source of sources) {
+		const amount = amounts[source] ?? 0;
+		if (!amount) continue;
+		const cost = resourceTradeCost(game, source, resource, amount);
+		totalCost += cost;
+		game.data.roles[source].data.resources[resource]?.remove(amount);
+		game.data.roles[source].data.resources.money.add(cost);
+		for (const target of targetRoles) game.data.roles[target].data.resources[resource]?.add(amount);
+		results.push(
+			...effectResultsWithReward(
+				game,
+				roleName,
+				effect.reward,
+				result(effect, [source], amount, true, cost ? `paid ${cost} money` : undefined),
+			),
+		);
+	}
+	if (totalCost) game.data.roles[roleName].data.resources.money.remove(totalCost, { canTakeLoans: true } as any);
+	return results.length ? results : [result(effect, sources, totalAmount, false, 'zero amount')];
+}
+
+function resourceSourceSplitNeedsInput(effect: Extract<StateEffect, { type: 'resource' }>) {
+	return (
+		effect.action === 'buy' &&
+		effect.source === 'other' &&
+		typeof effect.amount === 'object' &&
+		effect.amount.type === 'up-to'
+	);
+}
+
+function resourcePurchaseSources(
+	game: Game,
+	roleName: RoleName,
+	effect: Extract<StateEffect, { type: 'resource' }>,
+	resource: Resource,
+) {
+	return resolveSourceRoles(game, roleName, effect.source)
+		.filter(source => source !== roleName)
+		.filter(source => roleCanPriceResource(game, source, resource))
+		.filter(source => resourceAvailable(game, source, resource) > 0);
+}
+
+function resourceSourceSplitLimit(
+	game: Game,
+	roleName: RoleName,
+	effect: Extract<StateEffect, { type: 'resource' }>,
+	resource: Resource,
+	sources: RoleName[],
+) {
+	const limit = resolveAmount(game, roleName, effect.amount, {
+		resource,
+		target: effect.target,
+		source: effect.source,
+	});
+	const available = sources.reduce((total, source) => total + resourceAvailable(game, source, resource), 0);
+	return Math.max(0, Math.min(limit, available));
+}
+
+function resourceAvailable(game: Game, roleName: RoleName, resource: Resource) {
+	return game.data.roles[roleName].data.resources[resource]?.value ?? 0;
+}
+
+function roleCanPriceResource(game: Game, roleName: RoleName, resource: Resource) {
+	const role = game.data.roles[roleName] as any;
+	return typeof role.getPrice === 'function' && Number.isFinite(role.getPrice(resource));
 }
 
 function resolveCostMoneyEffect(
@@ -1358,6 +1463,8 @@ function eventStateEffectWithReward(
 		return targetedItemReward ? { ...stateEffect, reward: targetedItemReward } : stateEffect;
 	}
 	if (stateEffect.type !== 'resource' || !isResourceName(stateEffect.resource)) return stateEffect;
+	const targetedBoughtResourceReward = eventTargetedBoughtResourceReward(card, stateEffect);
+	if (targetedBoughtResourceReward) return { ...stateEffect, reward: targetedBoughtResourceReward };
 	const targetedLegitimacyReward = eventTargetedLegitimacyReward(card, stateEffect);
 	if (targetedLegitimacyReward) return { ...stateEffect, reward: targetedLegitimacyReward };
 	if (stateEffect.action !== 'spend') return stateEffect;
@@ -1446,6 +1553,39 @@ function eventTargetedLegitimacyReward(
 		amount: first.amount,
 		divisor: first.divisor,
 		className: 'target',
+	} satisfies Extract<StateEffect, { type: 'resource' }>['reward'];
+}
+
+function eventTargetedBoughtResourceReward(
+	card: { choices?: Array<{ label: string; reward?: string }> },
+	stateEffect: Extract<StateEffect, { type: 'resource' }>,
+) {
+	if (stateEffect.action !== 'buy' || stateEffect.source !== 'other') return null;
+	const choices = card.choices ?? [];
+	if (!choices.length) return null;
+	const rewards = choices.flatMap(choice => {
+		const role = roleFromClassLabel(choice.label);
+		if (!role) return [];
+		const match = choice.reward?.match(/^Gain (\d+) (?:(.+) )?Legitimacy for every (\d+) ([a-z ]+) bought\.$/i);
+		if (!match) return [];
+		const resource = resourceFromLabel(match[4]);
+		if (resource !== stateEffect.resource) return [];
+		return [
+			[
+				role,
+				{
+					type: 'legitimacy-per-amount',
+					amount: Number(match[1]),
+					divisor: Number(match[3]),
+					className: match[2] ? (roleFromClassLabel(match[2]) ?? 'target') : 'target',
+				} satisfies SingleAmountEffectReward,
+			] as const,
+		];
+	});
+	if (rewards.length !== choices.length) return null;
+	return {
+		type: 'targeted-per-amount',
+		rewards: Object.fromEntries(rewards),
 	} satisfies Extract<StateEffect, { type: 'resource' }>['reward'];
 }
 
@@ -1740,6 +1880,7 @@ function amountValue(
 	value:
 		| number
 		| 'population'
+		| 'public-company'
 		| 'operational-company'
 		| 'population-or-operational-company'
 		| 'available'
@@ -1748,6 +1889,7 @@ function amountValue(
 	context: { cost?: number; target?: TargetRole | string } = {},
 ) {
 	if (typeof value === 'number') return value;
+	if (value === 'public-company') return game.data.roles.state.data.companies.length;
 	if (value === 'population') {
 		const targetPopulation = resolveTargetRoles(game, roleName, context.target).reduce(
 			(total, role) => total + population(game, role),

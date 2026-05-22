@@ -212,7 +212,7 @@ const eventCards = [
 				resource: 'healthcare',
 				amount: {
 					type: 'up-to',
-					amount: 'available',
+					amount: 'public-company',
 				},
 				source: 'other',
 			},
@@ -1633,7 +1633,7 @@ const eventCards = [
 				resource: 'luxury',
 				amount: {
 					type: 'up-to',
-					amount: 'available',
+					amount: 'public-company',
 				},
 				source: 'other',
 			},
@@ -2194,7 +2194,7 @@ const eventCards = [
 				resource: 'education',
 				amount: {
 					type: 'up-to',
-					amount: 'available',
+					amount: 'public-company',
 				},
 				source: 'other',
 			},
