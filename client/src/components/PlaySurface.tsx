@@ -21,7 +21,7 @@ import {
 } from 'shared/logic/types';
 import { actionCardsByRole, type ActionCard } from 'shared/logic/cards/actionCards';
 
-import { assetUrl, type GameRoom } from 'client/utils/api';
+import { assetUrl, type GameRoom, type LoggedAction } from 'client/utils/api';
 import colors, { colorsRGBA } from 'client/utils/colors';
 import { DEBUG_ID, type PlayerView, useLocalStorage } from 'client/utils/storage';
 import { type PhaseEvent, useGameController } from 'client/utils/useGame';
@@ -917,29 +917,11 @@ type PendingWorkerSelectionEffect = {
 
 const CardEffectStatus: React.FC<{ role: RoleName; canResolve: boolean }> = ({ role, canResolve }) => {
 	const { actionLog, game } = useGameController();
-	const action = actionLog
-		.toReversed()
-		.find(entry => entry.role === role && entry.type === `${role}:playCard` && cardEffectResults(entry.payload).length);
-	const effects = cardEffectResults(action?.payload);
-	if (!action || !effects.length) return null;
-	const playId = cardPlayId(action.payload);
-	const resolvedIndexes = playId ? resolvedCardEffectIndexes(actionLog, playId) : new Set<number>();
-	const pendingIndexes = effects
-		.map((effect, index) => ({ effect, index }))
-		.filter(item => effectNeedsInput(item.effect) && !resolvedIndexes.has(item.index))
-		.map(item => item.index);
+	const source = latestPendingCardEffectSource(actionLog, role);
+	if (!source) return null;
+	const { action, effects, playId, groupId, resolvedIndexes, pendingIndexes } = source;
 	const pending = pendingIndexes.map(index => effects[index]);
-	const resolvableIndex = pendingIndexes.find(
-		index =>
-			!!pendingPolicyEffect(effects[index]) ||
-			!!pendingChoiceEffect(effects[index]) ||
-			!!pendingTargetRoleEffect(effects[index], game) ||
-			!!pendingStorageResourceEffect(effects[index]) ||
-			!!pendingCompanyEffect(effects[index], game, role) ||
-			!!pendingWorkerTypeEffect(effects[index], game, role) ||
-			!!pendingWorkerAssignmentEffect(effects[index], game) ||
-			!!pendingWorkerSelectionEffect(effects[index], game),
-	);
+	const resolvableIndex = pendingIndexes.find(index => effectCanResolve(effects[index], game, role));
 	return (
 		<CardEffectResult data-pending={pending.length > 0}>
 			<div>
@@ -964,6 +946,7 @@ const CardEffectStatus: React.FC<{ role: RoleName; canResolve: boolean }> = ({ r
 				<CardEffectDecision
 					role={role}
 					playId={playId}
+					sourceGroupId={groupId}
 					effectIndex={resolvableIndex}
 					effect={effects[resolvableIndex]}
 				/>
@@ -979,9 +962,10 @@ const CardEffectStatus: React.FC<{ role: RoleName; canResolve: boolean }> = ({ r
 const CardEffectDecision: React.FC<{
 	role: RoleName;
 	playId: string;
+	sourceGroupId: string;
 	effectIndex: number;
 	effect: CardEffectResultPayload;
-}> = ({ role, playId, effectIndex, effect }) => {
+}> = ({ role, playId, sourceGroupId, effectIndex, effect }) => {
 	const controller = useGameController();
 	const { game } = controller;
 	const policySource = pendingPolicyEffect(effect);
@@ -1122,10 +1106,15 @@ const CardEffectDecision: React.FC<{
 						data-testid='card-effect-decision:apply'
 						onClick={() => {
 							try {
-								controller.resolveCardEffect(playId, effectIndex, {
-									type: 'choice',
-									optionIndex,
-								});
+								controller.resolveCardEffect(
+									playId,
+									effectIndex,
+									{
+										type: 'choice',
+										optionIndex,
+									},
+									sourceGroupId,
+								);
 								setError(null);
 							} catch (e) {
 								setError(e instanceof Error ? e.message : String(e));
@@ -1159,10 +1148,15 @@ const CardEffectDecision: React.FC<{
 						onClick={() => {
 							try {
 								if (!targetRoleSource.roles.includes(targetRole)) return;
-								controller.resolveCardEffect(playId, effectIndex, {
-									type: 'target-role',
-									role: targetRole,
-								});
+								controller.resolveCardEffect(
+									playId,
+									effectIndex,
+									{
+										type: 'target-role',
+										role: targetRole,
+									},
+									sourceGroupId,
+								);
 								setError(null);
 							} catch (e) {
 								setError(e instanceof Error ? e.message : String(e));
@@ -1199,10 +1193,15 @@ const CardEffectDecision: React.FC<{
 						onClick={() => {
 							try {
 								if (!storageResourceSource.resources.includes(storageResource)) return;
-								controller.resolveCardEffect(playId, effectIndex, {
-									type: 'storage-resource',
-									resource: storageResource,
-								});
+								controller.resolveCardEffect(
+									playId,
+									effectIndex,
+									{
+										type: 'storage-resource',
+										resource: storageResource,
+									},
+									sourceGroupId,
+								);
 								setError(null);
 							} catch (e) {
 								setError(e instanceof Error ? e.message : String(e));
@@ -1237,10 +1236,15 @@ const CardEffectDecision: React.FC<{
 						onClick={() => {
 							try {
 								if (!selectedCompany) return;
-								controller.resolveCardEffect(playId, effectIndex, {
-									type: 'company',
-									companyId: selectedCompany.id,
-								});
+								controller.resolveCardEffect(
+									playId,
+									effectIndex,
+									{
+										type: 'company',
+										companyId: selectedCompany.id,
+									},
+									sourceGroupId,
+								);
 								setError(null);
 							} catch (e) {
 								setError(e instanceof Error ? e.message : String(e));
@@ -1297,12 +1301,17 @@ const CardEffectDecision: React.FC<{
 						onClick={() => {
 							try {
 								if (!canApply) return;
-								controller.resolveCardEffect(playId, effectIndex, {
-									type: 'worker-type',
-									workerType,
-									role: workerRole,
-									companyId: selectedCompany?.id,
-								});
+								controller.resolveCardEffect(
+									playId,
+									effectIndex,
+									{
+										type: 'worker-type',
+										workerType,
+										role: workerRole,
+										companyId: selectedCompany?.id,
+									},
+									sourceGroupId,
+								);
 								setError(null);
 							} catch (e) {
 								setError(e instanceof Error ? e.message : String(e));
@@ -1348,14 +1357,19 @@ const CardEffectDecision: React.FC<{
 						onClick={() => {
 							try {
 								if (!selectedCompany || !assignmentWorkerIds.length) return;
-								controller.resolveCardEffect(playId, effectIndex, {
-									type: 'worker-assignment',
-									assignments: assignmentWorkerIds.map(workerId => ({
-										target: 'company',
-										workerId,
-										companyId: selectedCompany.id,
-									})),
-								});
+								controller.resolveCardEffect(
+									playId,
+									effectIndex,
+									{
+										type: 'worker-assignment',
+										assignments: assignmentWorkerIds.map(workerId => ({
+											target: 'company',
+											workerId,
+											companyId: selectedCompany.id,
+										})),
+									},
+									sourceGroupId,
+								);
 								setError(null);
 							} catch (e) {
 								setError(e instanceof Error ? e.message : String(e));
@@ -1401,10 +1415,15 @@ const CardEffectDecision: React.FC<{
 						onClick={() => {
 							try {
 								if (!selectionWorkerIds.length) return;
-								controller.resolveCardEffect(playId, effectIndex, {
-									type: 'worker-selection',
-									workerIds: selectionWorkerIds,
-								});
+								controller.resolveCardEffect(
+									playId,
+									effectIndex,
+									{
+										type: 'worker-selection',
+										workerIds: selectionWorkerIds,
+									},
+									sourceGroupId,
+								);
 								setError(null);
 							} catch (e) {
 								setError(e instanceof Error ? e.message : String(e));
@@ -1469,11 +1488,16 @@ const CardEffectDecision: React.FC<{
 					onClick={() => {
 						try {
 							if (!policyChoice || selectedValue == null) return;
-							controller.resolveCardEffect(playId, effectIndex, {
-								type: 'policy',
-								policy: policyChoice.policy,
-								value: selectedValue,
-							});
+							controller.resolveCardEffect(
+								playId,
+								effectIndex,
+								{
+									type: 'policy',
+									policy: policyChoice.policy,
+									value: selectedValue,
+								},
+								sourceGroupId,
+							);
 							setError(null);
 						} catch (e) {
 							setError(e instanceof Error ? e.message : String(e));
@@ -1494,6 +1518,14 @@ function cardPlayId(payload: unknown) {
 	return typeof playId === 'string' ? playId : null;
 }
 
+function cardEffectGroupId(payload: unknown) {
+	if (!payload || typeof payload !== 'object') return null;
+	const item = payload as { effectGroupId?: unknown; playId?: unknown };
+	if (typeof item.effectGroupId === 'string') return item.effectGroupId;
+	if (typeof item.playId === 'string') return item.playId;
+	return null;
+}
+
 function cardEffectResults(payload: unknown): CardEffectResultPayload[] {
 	const effects = (payload as { effects?: unknown[] } | undefined)?.effects;
 	if (!Array.isArray(effects)) return [];
@@ -1506,12 +1538,37 @@ function isCardEffectResult(effect: unknown): effect is CardEffectResultPayload 
 	return typeof item.type === 'string' && typeof item.amount === 'number' && typeof item.applied === 'boolean';
 }
 
-function resolvedCardEffectIndexes(actionLog: Array<{ type: string; payload?: unknown }>, playId: string) {
+function latestPendingCardEffectSource(actionLog: LoggedAction[], role: RoleName) {
+	for (const action of actionLog.toReversed()) {
+		if (action.role !== role) continue;
+		if (!action.type.endsWith(':playCard') && !action.type.endsWith(':resolveCardEffect')) continue;
+		const effects = cardEffectResults(action.payload);
+		const playId = cardPlayId(action.payload);
+		const groupId = cardEffectGroupId(action.payload);
+		if (!effects.length || !playId || !groupId) continue;
+		const resolvedIndexes = resolvedCardEffectIndexes(actionLog, groupId, playId);
+		const pendingIndexes = effects
+			.map((effect, index) => ({ effect, index }))
+			.filter(({ effect, index }) => !resolvedIndexes.has(index) && effectNeedsInput(effect))
+			.map(({ index }) => index);
+		if (pendingIndexes.length) return { action, effects, playId, groupId, resolvedIndexes, pendingIndexes };
+	}
+	return null;
+}
+
+function resolvedCardEffectIndexes(
+	actionLog: Array<{ type: string; payload?: unknown }>,
+	groupId: string,
+	playId: string,
+) {
 	const resolved = new Set<number>();
 	for (const action of actionLog) {
 		if (!action.type.endsWith(':resolveCardEffect')) continue;
-		const payload = action.payload as { playId?: unknown; effectIndex?: unknown } | undefined;
-		if (payload?.playId !== playId || typeof payload.effectIndex !== 'number') continue;
+		const payload = action.payload as { playId?: unknown; sourceGroupId?: unknown; effectIndex?: unknown } | undefined;
+		const sourceGroupId = typeof payload?.sourceGroupId === 'string' ? payload.sourceGroupId : null;
+		const sameSource =
+			sourceGroupId === groupId || (!sourceGroupId && payload?.playId === playId && groupId === playId);
+		if (!sameSource || typeof payload?.effectIndex !== 'number') continue;
 		if (cardEffectResults(action.payload).some(effect => effect.applied)) resolved.add(payload.effectIndex);
 	}
 	return resolved;
@@ -1519,6 +1576,23 @@ function resolvedCardEffectIndexes(actionLog: Array<{ type: string; payload?: un
 
 function effectNeedsInput(effect: CardEffectResultPayload) {
 	return !effect.applied && typeof effect.note === 'string' && effect.note.includes('needs table input');
+}
+
+function effectCanResolve(
+	effect: CardEffectResultPayload,
+	game: ReturnType<typeof useGameController>['game'],
+	role: RoleName,
+) {
+	return (
+		!!pendingPolicyEffect(effect) ||
+		!!pendingChoiceEffect(effect) ||
+		!!pendingTargetRoleEffect(effect, game) ||
+		!!pendingStorageResourceEffect(effect) ||
+		!!pendingCompanyEffect(effect, game, role) ||
+		!!pendingWorkerTypeEffect(effect, game, role) ||
+		!!pendingWorkerAssignmentEffect(effect, game) ||
+		!!pendingWorkerSelectionEffect(effect, game)
+	);
 }
 
 function pendingPolicyEffect(effect: CardEffectResultPayload): PendingPolicyEffect | null {

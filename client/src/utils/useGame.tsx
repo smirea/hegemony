@@ -88,7 +88,12 @@ interface GameController {
 		payload?: unknown,
 	) => void;
 	playCard: (cardId: ActionCard['id']) => void;
-	resolveCardEffect: (playId: string, effectIndex: number, resolution: CardEffectResolution) => void;
+	resolveCardEffect: (
+		playId: string,
+		effectIndex: number,
+		resolution: CardEffectResolution,
+		sourceGroupId?: string,
+	) => void;
 	manualAdjust: (adjustment: ManualAdjustment) => void;
 	finishCurrentRole: () => void;
 	autoPlayFullGame: () => void;
@@ -145,6 +150,14 @@ function cardPlayPayload(payload: unknown): { playId?: string; effects?: Applied
 		playId: typeof item.playId === 'string' ? item.playId : undefined,
 		effects: item.effects.filter(isAppliedCardEffect),
 	};
+}
+
+function cardEffectGroupId(payload: unknown) {
+	if (!payload || typeof payload !== 'object') return null;
+	const item = payload as { effectGroupId?: unknown; playId?: unknown };
+	if (typeof item.effectGroupId === 'string') return item.effectGroupId;
+	if (typeof item.playId === 'string') return item.playId;
+	return null;
 }
 
 function isAppliedCardEffect(effect: unknown): effect is AppliedCardEffect {
@@ -513,10 +526,12 @@ function useGameControllerValue(): GameController {
 	);
 
 	const resolveCardEffect = React.useCallback(
-		(playId: string, effectIndex: number, resolution: CardEffectResolution) => {
-			const source = actionLog
-				.toReversed()
-				.find(action => action.type.endsWith(':playCard') && cardPlayPayload(action.payload)?.playId === playId);
+		(playId: string, effectIndex: number, resolution: CardEffectResolution, sourceGroupId?: string) => {
+			const source = actionLog.toReversed().find(action => {
+				if (!action.type.endsWith(':playCard') && !action.type.endsWith(':resolveCardEffect')) return false;
+				if (sourceGroupId) return cardEffectGroupId(action.payload) === sourceGroupId;
+				return action.type.endsWith(':playCard') && cardPlayPayload(action.payload)?.playId === playId;
+			});
 			if (!source?.role || !Object.values(RoleEnum).includes(source.role as RoleName)) {
 				throw new Error('Played card effect was not found');
 			}
@@ -532,6 +547,8 @@ function useGameControllerValue(): GameController {
 				label: `Resolved ${pending.type} effect`,
 				payload: {
 					playId,
+					sourceGroupId: sourceGroupId ?? playId,
+					effectGroupId: createPlayId(),
 					effectIndex,
 					resolution,
 					effects,
