@@ -446,7 +446,7 @@ function applyCapitalEffect(game: Game, roleName: RoleName, effect: Extract<Stat
 
 function applyCardDrawEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'card' }>) {
 	if (effect.action !== 'draw') return [result(effect, [], 0, false, 'card effect needs table input')];
-	const targets = resolveTargetRoles(game, roleName, effect.target);
+	const targets = effect.target === 'market' ? [roleName] : resolveTargetRoles(game, roleName, effect.target);
 	const amount = resolveAmount(game, roleName, effect.amount ?? 1, { target: effect.target });
 	for (const target of targets) {
 		const data = game.data.roles[target].data as any;

@@ -378,6 +378,22 @@ test('adds voting cubes, legitimacy, storage, and drawn cards', () => {
 	expect(game.data.roles.capitalist.data.actionHand.length).toBe(capitalistHand + 1);
 });
 
+test('draws company cards into market targets', () => {
+	const game = setupGame();
+	const market = game.data.roles.capitalist.data.companyMarket.length;
+	const deck = game.data.roles.capitalist.data.companyDeck.size;
+
+	const [effect] = applyCardEffects(
+		game,
+		RoleEnum.capitalist,
+		testCard([{ type: 'card', action: 'draw', amount: 2, deck: 'capitalist-company-market', target: 'market' }]),
+	);
+
+	expect(effect).toMatchObject({ applied: true, targets: [RoleEnum.capitalist], amount: 2 });
+	expect(game.data.roles.capitalist.data.companyMarket.length).toBe(market + 2);
+	expect(game.data.roles.capitalist.data.companyDeck.size).toBe(deck - 2);
+});
+
 test('evaluates non-policy card requirements', () => {
 	const game = setupGame();
 	game.data.board.policyProposals.taxation = { role: RoleEnum.workingClass, value: 1 };
