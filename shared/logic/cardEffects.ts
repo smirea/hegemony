@@ -16,6 +16,7 @@ import {
 } from './types';
 
 import type { ActionCard } from './cards/actionCards';
+import { countAvailableNewWorkers } from './roles/commonMethods';
 import type {
 	CardRequirement,
 	PlayerClass,
@@ -1374,7 +1375,7 @@ function resolveWorkerTypeEffect(
 		const workerIds: CompanyWorker['id'][] = [];
 		try {
 			for (let i = 0; i < amount; ++i) {
-				workerIds.push(createEffectWorker(game, targetRole, resolution.workerType, effect.source));
+				workerIds.push(createEffectWorker(game, targetRole, resolution.workerType));
 			}
 			game.assignWorkers(
 				workerIds.map(workerId => ({ target: 'company', workerId, companyId: resolution.companyId! })),
@@ -1389,7 +1390,7 @@ function resolveWorkerTypeEffect(
 
 	const targets = workerTargetRoles(game, roleName, effect.target);
 	if (!targets.includes(targetRole)) return [result(effect, [targetRole], amount, false, 'wrong worker target')];
-	for (let i = 0; i < amount; ++i) createEffectWorker(game, targetRole, resolution.workerType, effect.source);
+	for (let i = 0; i < amount; ++i) createEffectWorker(game, targetRole, resolution.workerType);
 	return [result(effect, [targetRole], amount, true)];
 }
 
@@ -2077,7 +2078,7 @@ function applyWorkerEffect(game: Game, roleName: RoleName, effect: Extract<State
 		if (!hasSupplyWorkers(game, target, effect.workerType, amount, effect.source)) {
 			return [result(effect, [target], amount, false, 'worker supply unavailable')];
 		}
-		for (let i = 0; i < amount; ++i) createEffectWorker(game, target, effect.workerType, effect.source);
+		for (let i = 0; i < amount; ++i) createEffectWorker(game, target, effect.workerType);
 	}
 	return [result(effect, targets, amount, targets.length > 0)];
 }
@@ -2152,16 +2153,13 @@ function hasSupplyWorkers(
 	amount: number,
 	source: Extract<StateEffect, { type: 'worker' }>['source'],
 ) {
-	return source !== 'supply' || game.data.roles[role].data.availableWorkers[workerType] >= amount;
+	return (
+		!takesWorkerFromSupply(source) ||
+		countAvailableNewWorkers(game.data.roles[role].data.availableWorkers, workerType) >= amount
+	);
 }
 
-function createEffectWorker(
-	game: Game,
-	role: RoleNameWorkingMiddleClass,
-	workerType: CompanyWorkerType,
-	source: Extract<StateEffect, { type: 'worker' }>['source'],
-) {
-	if (source === 'supply') game.data.roles[role].data.availableWorkers[workerType] -= 1;
+function createEffectWorker(game: Game, role: RoleNameWorkingMiddleClass, workerType: CompanyWorkerType) {
 	return game.data.roles[role].newWorker(workerType);
 }
 
@@ -2175,10 +2173,14 @@ function removeEffectWorker(
 		const { company } = game.getCompanyById(worker.company);
 		company.workers = company.workers.filter(id => id !== workerId);
 	}
-	if (destination === 'supply') game.data.roles[roleName].data.availableWorkers[worker.type] += 1;
+	if (takesWorkerFromSupply(destination)) game.data.roles[roleName].data.availableWorkers[worker.type] += 1;
 	game.data.roles[roleName].data.workers = game.data.roles[roleName].data.workers.filter(
 		worker => worker.id !== workerId,
 	);
+}
+
+function takesWorkerFromSupply(source: Extract<StateEffect, { type: 'worker' }>['source']) {
+	return !source || source === 'supply';
 }
 
 function isWorkerOwnerRole(role: RoleName): role is RoleNameWorkingMiddleClass {

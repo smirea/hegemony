@@ -1,6 +1,6 @@
 import _ from 'lodash';
 
-import type { Company, CompanyWorker, CompanyWorkerType } from '../types';
+import { WorkerTypeEnum, type Company, type CompanyWorker, type CompanyWorkerType } from '../types';
 import type WorkingClassRole from './WorkingClassRole';
 import type MiddleClassRole from './MiddleClassRole';
 import type CapitalistRole from './CapitalistRole';
@@ -30,16 +30,49 @@ export function createCompany(role: MiddleClassRole | CapitalistRole | StateRole
 }
 
 export function createNewWorker(role: WorkingClassRole | MiddleClassRole) {
-	return (workerType: CompanyWorkerType) => {
+	return (workerType: CompanyWorkerType, { fallbackType }: { fallbackType?: CompanyWorkerType } = {}) => {
+		const type = resolveNewWorkerType(role.data.availableWorkers, workerType, fallbackType);
+		--role.data.availableWorkers[type];
 		const id = ++role.game.data.nextWorkerId;
 		role.data.workers.push({
 			id,
 			role: role.id,
-			type: workerType,
+			type,
 			company: null,
 		});
 		return id;
 	};
+}
+
+export function countAvailableNewWorkers(
+	availableWorkers: Record<CompanyWorkerType, number>,
+	workerType: CompanyWorkerType,
+) {
+	if (workerType !== WorkerTypeEnum.unskilled) {
+		return availableWorkers[workerType] + availableWorkers.unskilled;
+	}
+	return Object.values(availableWorkers).reduce((sum, count) => sum + count, 0);
+}
+
+function resolveNewWorkerType(
+	availableWorkers: Record<CompanyWorkerType, number>,
+	workerType: CompanyWorkerType,
+	fallbackType?: CompanyWorkerType,
+) {
+	if (availableWorkers[workerType] > 0) return workerType;
+	if (workerType !== WorkerTypeEnum.unskilled && availableWorkers.unskilled > 0) return WorkerTypeEnum.unskilled;
+
+	const fallbackTypes = [
+		fallbackType,
+		WorkerTypeEnum.food,
+		WorkerTypeEnum.healthcare,
+		WorkerTypeEnum.education,
+		WorkerTypeEnum.luxury,
+		WorkerTypeEnum.influence,
+	].filter((type): type is CompanyWorkerType => !!type && type !== WorkerTypeEnum.unskilled);
+	const fallback = fallbackTypes.find(type => availableWorkers[type] > 0);
+	if (workerType === WorkerTypeEnum.unskilled && fallback) return fallback;
+	throw new Error(`no ${workerType} workers available`);
 }
 
 export function createWorker(role: WorkingClassRole | MiddleClassRole) {

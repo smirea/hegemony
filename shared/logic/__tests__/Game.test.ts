@@ -366,6 +366,33 @@ describe('full game flow', () => {
 		expect(game.data.board.businessDealCards).toHaveLength(1);
 	});
 
+	test('returns immigration cards to the bottom and consumes worker supply', async () => {
+		game = await initGame([RoleEnum.capitalist, RoleEnum.workingClass], { setupBoard: false });
+		const deck = game.data.board.decks.immigrationDeck;
+		const cardId = deck.ids.at(-1)!;
+		const card = deck.seek(cardId);
+
+		game.drawImmigrationCard(RoleEnum.workingClass);
+
+		expect(deck.ids).toHaveLength(25);
+		expect(deck.ids[0]).toBe(cardId);
+		expect(game.data.roles.workingClass.data.workers.at(-1)?.type).toBe(card.workingClass);
+		expect(game.data.roles.workingClass.data.availableWorkers[card.workingClass]).toBe(9);
+	});
+
+	test('falls back to legal worker supply when adding unavailable worker colors', async () => {
+		game = await initGame([RoleEnum.capitalist, RoleEnum.workingClass], { setupBoard: false });
+		const workingClass = game.data.roles.workingClass;
+		workingClass.data.availableWorkers.food = 0;
+		const skilledFallback = workingClass.newWorker('food');
+		workingClass.data.availableWorkers.unskilled = 0;
+		const unskilledFallback = workingClass.newWorker('unskilled', { fallbackType: 'healthcare' });
+
+		expect(workingClass.worker(skilledFallback).type).toBe('unskilled');
+		expect(workingClass.worker(unskilledFallback).type).toBe('healthcare');
+		expect(workingClass.data.availableWorkers.healthcare).toBe(9);
+	});
+
 	test('returns shared winners when all tiebreakers are still tied', async () => {
 		game = await initGame([RoleEnum.capitalist, RoleEnum.workingClass]);
 		game.data.finalScores = {

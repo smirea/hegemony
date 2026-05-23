@@ -1309,6 +1309,7 @@ export default class Game {
 		}
 		const card = this.data.board.decks.immigrationDeck.draw();
 		this.data.roles[role].newWorker(card[role]);
+		this.data.board.decks.immigrationDeck.returnToBottom(card.id);
 	}
 
 	buyFromForeignMarket(

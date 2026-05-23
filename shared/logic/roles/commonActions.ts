@@ -152,14 +152,7 @@ export function createUseHealthcare(role: WorkingClassRole | MiddleClassRole) {
 				role.increaseProsperity({ withHealthcare: true });
 				const type = role.data.availableWorkers.unskilled > 0 ? WorkerTypeEnum.unskilled : workerType;
 				if (!type) throw new Error('useHealthcare requires an available worker type');
-				role.data.availableWorkers[type] -= 1;
-				const id = ++role.game.data.nextWorkerId;
-				role.data.workers.push({
-					id,
-					role: role.id,
-					type,
-					company: null,
-				});
+				role.newWorker(type);
 			},
 		}),
 	};

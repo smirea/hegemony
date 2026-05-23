@@ -79,6 +79,14 @@ export default class Deck<Cards extends ReadonlyArray<{ id: string }>> {
 		this.order.push(id);
 	}
 
+	returnToBottom<Id extends Cards[number]['id']>(id: Id) {
+		if (this.map[id]) return;
+		const card = this.allCards.get(id);
+		if (!card) throw new Error(`Deck(${this.name}): card ${id} not found`);
+		this.map[id] = card as any;
+		this.order.unshift(id);
+	}
+
 	clone() {
 		return new Deck(this.name, this.cards);
 	}
