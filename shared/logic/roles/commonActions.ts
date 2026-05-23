@@ -253,23 +253,68 @@ export function createAdjustWages(role: MiddleClassRole | CapitalistRole | State
 	};
 }
 
-/** skilled worker(s) in unskilled slot ↔ unemployed unskilled (keep committed or non-committed) */
+/** skilled worker(s) in unskilled slot ↔ unemployed worker (keep committed or non-committed) */
 export function createSwapWorkers(role: WorkingClassRole | MiddleClassRole) {
 	return {
 		swapWorkers: createAction({
 			playerInputSchema: z.array(z.tuple([CompanyWorkerIdSchema, CompanyWorkerIdSchema])),
-			condition: () => [['hasUnemployedWorkers', role.data.workers.filter(w => w.company == null).length > 0]],
+			condition: () => [['hasUnemployedWorkers', role.data.workers.some(isUnemployedWorker)]],
+			validateInput: tuples => {
+				const ids = tuples.flat();
+				return [
+					['uniqueWorkers', new Set(ids).size === ids.length],
+					...tuples.flatMap(tuple => {
+						const workers = tuple.map(id => role.worker(id, { safe: true }));
+						const swap = normalizeWorkerSwap(role, tuple);
+						return [
+							['knownWorkers', workers.every(Boolean)],
+							['ownedWorkers', workers.every(worker => worker?.role === role.id)],
+							['employedSkilledInUnskilledSlot', !!swap],
+							['unemployedWorker', !!swap],
+						] satisfies Array<[string, boolean]>;
+					}),
+				];
+			},
 			run: tuples => {
-				for (const [id1, id2] of tuples) {
-					const { company, committed } = role.worker(id1);
-					role.worker(id1).company = role.worker(id2).company;
-					role.worker(id1).committed = role.worker(id2).committed;
-					role.worker(id2).company = company;
-					role.worker(id2).committed = committed;
+				for (const tuple of tuples) {
+					const [employedId, unemployedId] = normalizeWorkerSwap(role, tuple)!;
+					const employed = role.worker(employedId);
+					const unemployed = role.worker(unemployedId);
+					const { company } = role.game.getCompanyById(employed.company!);
+					company.workers = company.workers.map(workerId => (workerId === employedId ? unemployedId : workerId));
+					unemployed.company = employed.company;
+					unemployed.committed = employed.committed;
+					employed.company = null;
+					employed.committed = false;
 				}
+				role.game.settleWorkerPlacement();
 			},
 		}),
 	};
+}
+
+function normalizeWorkerSwap(
+	role: WorkingClassRole | MiddleClassRole,
+	[id1, id2]: [CompanyWorker['id'], CompanyWorker['id']],
+) {
+	const worker1 = role.worker(id1, { safe: true });
+	const worker2 = role.worker(id2, { safe: true });
+	if (!worker1 || !worker2 || worker1.role !== role.id || worker2.role !== role.id) return null;
+	if (canSwapWorkerOut(role, worker1) && isUnemployedWorker(worker2)) return [id1, id2] as const;
+	if (canSwapWorkerOut(role, worker2) && isUnemployedWorker(worker1)) return [id2, id1] as const;
+	return null;
+}
+
+function canSwapWorkerOut(role: WorkingClassRole | MiddleClassRole, worker: CompanyWorker) {
+	if (!worker.company || worker.union || worker.type === WorkerTypeEnum.unskilled) return false;
+	const { company } = role.game.getCompanyById(worker.company);
+	return role.game.canWorkersFillCompany(company.workers, company.id, {
+		workerTypes: { [worker.id]: WorkerTypeEnum.unskilled },
+	});
+}
+
+function isUnemployedWorker(worker: CompanyWorker) {
+	return !worker.company && !worker.union;
 }
 
 /** take State Benefits → State gains 1★ */

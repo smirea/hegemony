@@ -268,35 +268,38 @@ describe('createAdjustWages', () => {
 });
 
 describe('createSwapWorkers', () => {
+	const setupSwapCompany = (slotType: 'unskilled' | 'food' = 'unskilled') => {
+		const card = createTestCompanyCard({
+			id: `c-swap-${slotType}`,
+			workers: [{ roles: [RoleEnum.workingClass], type: slotType }],
+		});
+		cap.data.companyDeck = new Deck('test:capitalist companies', [card]);
+		cap.data.companies.push({ id: card.id, workers: [], wages: 'l1' });
+		const [employedWorker] = addWorkers(1, { type: WorkerTypeEnum.food, committed: false, company: null });
+		const [unemployedWorker] = addWorkers(1, { type: WorkerTypeEnum.unskilled, committed: false, company: null });
+		game.assignWorkers([{ target: 'company', companyId: card.id, workerId: employedWorker }]);
+		return { card, employedWorker, unemployedWorker };
+	};
+
 	test('condition:hasUnemployedWorkers', async () => {
 		addInput('workingClass:swapWorkers', [[0, 1]]);
 		await expect(nextAndTick('workingClass:swapWorkers')).rejects.toThrow(/hasUnemployedWorkers/);
 	});
+	test('validateInput:employedSkilledInUnskilledSlot', async () => {
+		const { employedWorker, unemployedWorker } = setupSwapCompany('food');
+		addInput('workingClass:swapWorkers', [[employedWorker, unemployedWorker]]);
+		await expect(nextAndTick('workingClass:swapWorkers')).rejects.toThrow(/employedSkilledInUnskilledSlot/);
+	});
 	test('run', async () => {
-		wc.data.workers.push({
-			id: 0,
-			type: 'unskilled',
-			role: 'workingClass',
-			company: cap.data.companies[0].id,
-			committed: true,
-		});
-		wc.data.workers.push({
-			id: 1,
-			type: 'unskilled',
-			role: 'workingClass',
-			company: null,
-			committed: false,
-		});
-		addInput('workingClass:swapWorkers', [[0, 1]]);
+		const { card, employedWorker, unemployedWorker } = setupSwapCompany();
+		addInput('workingClass:swapWorkers', [[employedWorker, unemployedWorker]]);
 		await nextAndTick('workingClass:swapWorkers');
 
-		expect(wc.data.workers[0].id).toEqual(0);
-		expect(wc.data.workers[0].company).toEqual(null);
-		expect(wc.data.workers[0].committed).toEqual(false);
-
-		expect(wc.data.workers[1].id).toEqual(1);
-		expect(wc.data.workers[1].company).toEqual(cap.data.companies[0].id);
-		expect(wc.data.workers[1].committed).toEqual(true);
+		expect(wc.worker(employedWorker).company).toEqual(null);
+		expect(wc.worker(employedWorker).committed).toEqual(false);
+		expect(wc.worker(unemployedWorker).company).toEqual(card.id);
+		expect(wc.worker(unemployedWorker).committed).toEqual(true);
+		expect(cap.company(card.id).workers).toEqual([unemployedWorker]);
 	});
 });
 
