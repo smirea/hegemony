@@ -258,6 +258,10 @@ export default class StateRole extends AbstractRole<typeof RoleEnum.state, State
 			// but since it's sometimes needed and sometimes not ...
 			// just have the UI always send it
 			playerInputSchema: z.tuple([RoleNameNoStateSchema, RoleNameNoStateSchema]),
+			validateInput: targets => [
+				['uniqueTargets', new Set(targets).size === targets.length],
+				['lowestLegitimacyTargets', this.areLowestLegitimacyTargets(targets)],
+			],
 			run: ([roleA, roleB]) => {
 				this.updateLegitimacy(roleA, -1);
 				this.updateLegitimacy(roleB, -1);
@@ -278,7 +282,7 @@ export default class StateRole extends AbstractRole<typeof RoleEnum.state, State
 		/** up to 3x media → personal 🟣 */
 		campaign: createAction({
 			condition: () => [['hasVotingCubes', this.data.resources.influence.value >= 1]],
-			playerInputSchema: z.number().min(0).max(3),
+			playerInputSchema: z.number().int().min(1).max(3),
 			run: count => {
 				const toAdd = Math.min(3, count, this.data.resources.influence.value);
 				this.data.resources.influence.remove(toAdd);
@@ -292,4 +296,14 @@ export default class StateRole extends AbstractRole<typeof RoleEnum.state, State
 		...createAdjustWages(this),
 		...createPayLoan(this),
 	};
+
+	private areLowestLegitimacyTargets(targets: [RoleNameNoState, RoleNameNoState]) {
+		if (new Set(targets).size !== targets.length) return false;
+		const selectedValues = targets.map(roleName => this.data.legitimacy[roleName]).toSorted((a, b) => a - b);
+		const lowestValues = ([RoleEnum.workingClass, RoleEnum.middleClass, RoleEnum.capitalist] as RoleNameNoState[])
+			.map(roleName => this.data.legitimacy[roleName])
+			.toSorted((a, b) => a - b)
+			.slice(0, 2);
+		return selectedValues[0] === lowestValues[0] && selectedValues[1] === lowestValues[1];
+	}
 }

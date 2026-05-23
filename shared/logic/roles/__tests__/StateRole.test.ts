@@ -151,6 +151,15 @@ describe('basicActions', () => {
 		});
 	});
 	describe('extraTax', () => {
+		test('validateInput:lowestLegitimacyTargets', async () => {
+			st.data.legitimacy = {
+				workingClass: 5,
+				middleClass: 4,
+				capitalist: 3,
+			};
+			addInput('state:extraTax', [RoleNameSchema.enum.workingClass, RoleNameSchema.enum.middleClass]);
+			await expect(nextAndTick('state:extraTax')).rejects.toThrow(/lowestLegitimacyTargets/);
+		});
 		test('run', async () => {
 			game.data.roles.workingClass.data.resources.money.add(20);
 			game.data.roles.middleClass.data.resources.money.add(5);
@@ -181,6 +190,11 @@ describe('basicActions', () => {
 		test('condition:hasVotingCubes', async () => {
 			addInput('state:campaign', 3);
 			await expect(nextAndTick('state:campaign')).rejects.toThrow(/hasVotingCubes/);
+		});
+		test('rejects zero-count campaigns', async () => {
+			st.data.resources.influence.add(1);
+			addInput('state:campaign', 0);
+			await expect(nextAndTick('state:campaign')).rejects.toThrow(/player input validation/);
 		});
 		test('run', async () => {
 			st.data.resources.influence.add(5);
