@@ -1132,22 +1132,45 @@ function collectRoleSnapshot(game: Game, roleName: RoleName): RolePhaseSnapshot 
 }
 
 function createPreparationEvents(game: Game, before: GameSnapshot): PhaseEventDraft[] {
+	const after = collectGameSnapshot(game);
+	const businessDeals = game.data.board.businessDealCards.map(id => cardName(businessDealCardsById, id));
 	const events: PhaseEventDraft[] = [
 		{
 			round: game.data.round,
 			phase: GamePhaseEnum.preparation,
 			title: `Round ${game.data.round} preparation`,
-			detail: 'New export, business deals, interest, hand refill, markets, events, and immigration are ready.',
+			detail: 'Cleanup is complete; the table advances market cards, role upkeep, and workpool changes in order.',
 			chips: [
-				{
-					label: 'Export',
-					value: cardName(foreignMarketCardsById, game.data.board.foreignMarketCard),
-				},
-				{
-					label: 'Deals',
-					value: game.data.board.businessDealCards.map(id => cardName(businessDealCardsById, id)).join(', ') || 'none',
-				},
-				{ label: 'Immigration', value: `${game.getPolicy(PolicyEnum.immigration)} / class` },
+				{ label: 'Round', value: `${game.data.round} / 5`, tone: 'neutral' },
+				{ label: 'Turn', value: '1', tone: 'neutral' },
+			],
+		},
+		{
+			round: game.data.round,
+			phase: GamePhaseEnum.preparation,
+			title: 'Export market refreshed',
+			detail: 'The Foreign Market card is replaced before Capitalist export actions for the round.',
+			chips: [{ label: 'Export', value: cardName(foreignMarketCardsById, game.data.board.foreignMarketCard) }],
+		},
+		{
+			round: game.data.round,
+			phase: GamePhaseEnum.preparation,
+			title: 'Business deals revealed',
+			detail: businessDeals.length
+				? 'Capitalist business deal options are refreshed for Make Business Deal.'
+				: 'No business deals are revealed under the current Foreign Trade policy.',
+			chips: businessDeals.length
+				? businessDeals.map((deal, index) => ({ label: `Deal ${index + 1}`, value: deal }))
+				: [{ label: 'Deals', value: 'none', tone: 'neutral' }],
+		},
+		{
+			round: game.data.round,
+			phase: GamePhaseEnum.preparation,
+			title: 'Immigration and workpools',
+			detail: 'Working and Middle Class setup workers enter their workpools before the first action turn.',
+			chips: [
+				{ label: 'Policy', value: `${game.getPolicy(PolicyEnum.immigration)} / class`, tone: 'neutral' },
+				...preparationWorkerChips(game, before, after),
 			],
 		},
 	];
@@ -1163,6 +1186,20 @@ function createPreparationEvents(game: Game, before: GameSnapshot): PhaseEventDr
 			{ includeWorkers: true, includeHands: true, includeMarkets: true },
 		),
 	];
+}
+
+function preparationWorkerChips(game: Game, before: GameSnapshot, after: GameSnapshot): PhaseEventChip[] {
+	return ([RoleEnum.workingClass, RoleEnum.middleClass] as const)
+		.filter(roleName => game.activeRoleNames.includes(roleName))
+		.map(roleName => {
+			const previous = before[roleName]?.workers?.total ?? 0;
+			const current = after[roleName]?.workers?.total ?? 0;
+			return {
+				label: phaseRoleLabels[roleName],
+				value: `${current - previous > 0 ? '+' : ''}${current - previous}`,
+				tone: current > previous ? 'good' : 'neutral',
+			} satisfies PhaseEventChip;
+		});
 }
 
 function createDeltaPhaseEvents(
