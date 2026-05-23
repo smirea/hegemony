@@ -19,6 +19,7 @@ import {
 	type PolicyValue,
 	type Resource,
 	type RoleName,
+	type RoleNameNoWorkingClass,
 	type TradeableResource,
 	type WageId,
 } from 'shared/logic/types';
@@ -731,8 +732,67 @@ const WorkerClassBoard: React.FC<{ role: WorkingMiddleRole }> = ({ role }) => {
 					<b>{roleData.data.resources.money.loans}</b>
 				</BoardMetric>
 			</BoardSmallGrid>
-			{role === RoleEnum.workingClass ? <UnionBoardReadiness /> : <MiddleClassMarketBoard />}
+			{role === RoleEnum.workingClass ? (
+				<>
+					<LaborPressureBoard />
+					<UnionBoardReadiness />
+				</>
+			) : (
+				<MiddleClassMarketBoard />
+			)}
 		</BoardDetails>
+	);
+};
+
+const LaborPressureBoard: React.FC = () => {
+	const { game } = useGameController();
+	const workingClass = game.data.roles.workingClass;
+	const unemployed = getUnemployedWorkers(game, RoleEnum.workingClass).length;
+	const unions = workingClass.data.workers.filter(worker => worker.union).length;
+	const openSlots = workingClass.countOpenWorkerSlots();
+	const threshold = openSlots + 2;
+	const active = workingClass.data.demonstration;
+	const ready = workingClass.canDemonstrate();
+	const allocation = game.getDefaultDemonstrationPenalty();
+	const maxLoss = Object.values(allocation).reduce((sum, amount) => sum + (amount ?? 0), 0);
+	const targets = game.activeRoleNames.filter(
+		(roleName): roleName is RoleNameNoWorkingClass => roleName !== RoleEnum.workingClass,
+	);
+	return (
+		<LaborPressurePanel data-active={active} data-ready={ready}>
+			<LaborPressureHeader>
+				<span>Labor Pressure</span>
+				<b>{active ? 'Active' : ready ? 'Ready' : 'Quiet'}</b>
+			</LaborPressureHeader>
+			<BoardSmallGrid>
+				<BoardMetric>
+					<span>Need</span>
+					<b>{threshold}</b>
+				</BoardMetric>
+				<BoardMetric>
+					<span>Now</span>
+					<b>{unemployed}</b>
+				</BoardMetric>
+				<BoardMetric>
+					<span>VP Loss</span>
+					<b>{maxLoss}</b>
+				</BoardMetric>
+			</BoardSmallGrid>
+			<LaborPressureSplit>
+				{targets.map(roleName => (
+					<LaborPressureTarget key={roleName} role={roleName}>
+						<RoleIcon role={roleName} size={0.82} />
+						<span>{game.getDemonstrationPenaltyCapacity(roleName)} spaces</span>
+						<b>-{allocation[roleName] ?? 0}</b>
+					</LaborPressureTarget>
+				))}
+				<LaborPressureTarget role={RoleEnum.workingClass}>
+					<RoleIcon role={RoleEnum.workingClass} size={0.82} />
+					<span>{unions} unions</span>
+					<b>+1</b>
+				</LaborPressureTarget>
+			</LaborPressureSplit>
+		</LaborPressurePanel>
 	);
 };
 
@@ -5530,6 +5590,75 @@ const BoardMetric = styled.div`
 const BoardDetails = styled.div`
 	display: grid;
 	gap: 0.36rem;
+`;
+
+const LaborPressurePanel = styled.div`
+	display: grid;
+	gap: 0.3rem;
+	padding: 0.32rem;
+	border: 1px solid rgba(255, 255, 255, 0.1);
+	border-radius: 5px;
+	background: rgba(255, 255, 255, 0.045);
+
+	&[data-ready='true'] {
+		border-color: rgba(255, 255, 255, 0.26);
+	}
+
+	&[data-active='true'] {
+		border-color: ${colors.role.workingClass};
+		background: rgba(237, 28, 37, 0.13);
+	}
+`;
+
+const LaborPressureHeader = styled.div`
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.4rem;
+
+	span {
+		color: ${colors.textMuted};
+		font-size: 0.56rem;
+		font-weight: 850;
+		text-transform: uppercase;
+	}
+
+	b {
+		padding: 0.12rem 0.36rem;
+		border-radius: 999px;
+		background: rgba(255, 255, 255, 0.12);
+		font-size: 0.54rem;
+	}
+`;
+
+const LaborPressureSplit = styled.div`
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 0.22rem;
+`;
+
+const LaborPressureTarget = styled.div<{ role: RoleName }>`
+	display: grid;
+	justify-items: center;
+	gap: 0.08rem;
+	min-width: 0;
+	padding: 0.22rem 0.18rem;
+	border-radius: 4px;
+	background: rgba(${p => colorsRGBA.role[p.role]}, 0.12);
+
+	span {
+		max-width: 100%;
+		overflow: hidden;
+		color: ${colors.textMuted};
+		font-size: 0.44rem;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	b {
+		color: ${colors.text};
+		font-size: 0.58rem;
+	}
 `;
 
 const TrackRow = styled.div`
