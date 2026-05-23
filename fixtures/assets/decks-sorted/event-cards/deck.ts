@@ -92,7 +92,7 @@ const eventCards = [
 		noAction: {
 			text: 'Any two classes lose 1 Legitimacy.',
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 		notes: ['The card uses Media influence; this fixture represents it with the influence resource.'],
 	},
 	{
@@ -244,7 +244,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-4-1',
@@ -335,7 +335,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 		notes: ['The card uses Media influence; this fixture represents it with the influence resource.'],
 	},
 	{
@@ -435,7 +435,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-1-2',
@@ -533,7 +533,7 @@ const eventCards = [
 		noAction: {
 			text: 'Any two classes lose 1 Legitimacy.',
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-2',
@@ -619,7 +619,7 @@ const eventCards = [
 		noAction: {
 			text: 'Any two classes lose 1 Legitimacy.',
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-3-2',
@@ -719,7 +719,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-4-2',
@@ -912,7 +912,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-1-3',
@@ -1006,7 +1006,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-3',
@@ -1107,7 +1107,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-3-3',
@@ -1200,7 +1200,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-4-3',
@@ -1304,7 +1304,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-5-3',
@@ -1415,7 +1415,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-1-4',
@@ -1477,7 +1477,7 @@ const eventCards = [
 		noAction: {
 			text: 'Any two classes lose 1 Legitimacy.',
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-4',
@@ -1721,7 +1721,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-4-4',
@@ -1821,7 +1821,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-5-4',
@@ -1912,7 +1912,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-1-5',
@@ -2006,7 +2006,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-5',
@@ -2271,7 +2271,7 @@ const eventCards = [
 		noAction: {
 			text: 'Any two classes lose 1 Legitimacy.',
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-4-5',
@@ -2363,7 +2363,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-5-5',
@@ -2468,7 +2468,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 ] satisfies EventCardsCard[];
 
