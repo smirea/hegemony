@@ -145,6 +145,39 @@ export default class WorkingClassRole extends AbstractRole<typeof RoleEnum.worki
 		strike: createAction({
 			playerInputSchema: z.array(CompanyIdSchema),
 			condition: () => [['hasStrikeTokens', this.data.strikeTokens > 0]],
+			validateInput: toStrike => {
+				const targets = toStrike.flatMap(companyId => {
+					try {
+						return [this.game.getCompanyById(companyId)];
+					} catch {
+						return [];
+					}
+				});
+				return [
+					['knownCompanies', targets.length === toStrike.length],
+					['uniqueCompanies', new Set(toStrike).size === toStrike.length],
+					['maxTwoCompanies', toStrike.length <= 2],
+					['hasStrikeTokensForTargets', toStrike.length <= this.data.strikeTokens],
+					[
+						'hasWorkingClassWorker',
+						targets.every(({ company }) =>
+							company.workers.some(workerId => this.game.getWorkerById(workerId).roleName === RoleEnum.workingClass),
+						),
+					],
+					[
+						'noCommittedWorkers',
+						targets.every(({ company }) =>
+							company.workers.every(workerId => !this.game.getWorkerById(workerId).worker.committed),
+						),
+					],
+					['notLevelThreeWages', targets.every(({ company }) => company.wages !== 'l3')],
+					['notAlreadyStruck', targets.every(({ company }) => !company.strike)],
+					[
+						'stateControlledPublicCompany',
+						targets.every(({ roleName }) => roleName !== RoleEnum.state || this.game.data.roles.state.active),
+					],
+				];
+			},
 			run: toStrike => {
 				for (const companyId of toStrike) {
 					const { company } = this.game.getCompanyById(companyId);

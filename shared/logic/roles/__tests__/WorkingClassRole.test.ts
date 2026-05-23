@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, describe } from 'vitest';
-import { type Company, type CompanyCard, type RoleNameNoWorkingClass } from 'shared/logic/types';
+import { RoleEnum, type Company, type CompanyCard, type RoleNameNoWorkingClass } from 'shared/logic/types';
 import Deck from 'shared/logic/cards/Deck';
 
 import { createGameUtils, createTestCompanyCard, createTestWorker } from '../../__tests__/testUtils';
@@ -7,7 +7,7 @@ import { createGameUtils, createTestCompanyCard, createTestWorker } from '../../
 import type Game from '../../Game';
 import type WorkingClassRole from '../WorkingClassRole';
 
-const { initGame, addInput, nextAndTick } = createGameUtils();
+const { initGame, addInput, nextAndTick, addWorkers } = createGameUtils();
 
 let wc: WorkingClassRole;
 let game: Game;
@@ -113,18 +113,70 @@ describe('basicActions', () => {
 	});
 
 	describe('workingClass:strike', async () => {
+		const makeStrikeable = (company: Company) => {
+			const [workerId] = addWorkers(1, { company: company.id, committed: false });
+			company.workers = [workerId];
+			return workerId;
+		};
+
 		test('conditions:hasStrikeTokens', async () => {
 			wc.data.strikeTokens = 0;
 			addInput('workingClass:strike', ['c1']);
 			await expect(nextAndTick('workingClass:strike')).rejects.toThrow(/hasStrikeTokens/);
 		});
+		test('validateInput:hasWorkingClassWorker', async () => {
+			const { company } = game.getCompanyById(game.data.roles.capitalist.data.companies[0].id);
+			wc.data.strikeTokens = 1;
+			addInput('workingClass:strike', [company.id]);
+			await expect(nextAndTick('workingClass:strike')).rejects.toThrow(/hasWorkingClassWorker/);
+		});
+		test('validateInput:noCommittedWorkers', async () => {
+			const { company } = game.getCompanyById(game.data.roles.capitalist.data.companies[0].id);
+			makeStrikeable(company);
+			game.getWorkerById(company.workers[0]).worker.committed = true;
+			wc.data.strikeTokens = 1;
+			addInput('workingClass:strike', [company.id]);
+			await expect(nextAndTick('workingClass:strike')).rejects.toThrow(/noCommittedWorkers/);
+		});
+		test('validateInput:maxTwoCompanies', async () => {
+			const companies = [...game.data.roles.capitalist.data.companies, ...game.data.roles.state.data.companies].slice(
+				0,
+				3,
+			);
+			for (const company of companies) makeStrikeable(company);
+			wc.data.strikeTokens = 3;
+			addInput(
+				'workingClass:strike',
+				companies.map(company => company.id),
+			);
+			await expect(nextAndTick('workingClass:strike')).rejects.toThrow(/maxTwoCompanies/);
+		});
+		test('validateInput:notLevelThreeWages', async () => {
+			const { company } = game.getCompanyById(game.data.roles.capitalist.data.companies[0].id);
+			makeStrikeable(company);
+			company.wages = 'l3';
+			wc.data.strikeTokens = 1;
+			addInput('workingClass:strike', [company.id]);
+			await expect(nextAndTick('workingClass:strike')).rejects.toThrow(/notLevelThreeWages/);
+		});
+		test('validateInput:stateControlledPublicCompany', async () => {
+			game = await initGame([RoleEnum.workingClass, RoleEnum.capitalist]);
+			wc = game.data.roles.workingClass;
+			const { company } = game.getCompanyById(game.data.roles.state.data.companies[0].id);
+			makeStrikeable(company);
+			wc.data.strikeTokens = 1;
+			addInput('workingClass:strike', [company.id]);
+			await expect(nextAndTick('workingClass:strike')).rejects.toThrow(/stateControlledPublicCompany/);
+		});
 		test('run', async () => {
 			const { company } = game.getCompanyById(game.data.roles.capitalist.data.companies[0].id);
 			expect(company.strike).toBeFalsy();
+			makeStrikeable(company);
 			wc.data.strikeTokens = 1;
 			addInput('workingClass:strike', [company.id]);
 			await nextAndTick('workingClass:strike');
 			expect(company.strike).toBe(true);
+			expect(wc.data.strikeTokens).toBe(0);
 		});
 	});
 	describe('workingClass:demonstration', async () => {
