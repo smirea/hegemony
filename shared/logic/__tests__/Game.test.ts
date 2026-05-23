@@ -258,6 +258,26 @@ describe('full game flow', () => {
 		expect(game.data.roles.state.data.score).toBe(8);
 	});
 
+	test('honors the Working Class demonstration allocation', async () => {
+		game = await initGame([RoleEnum.workingClass, RoleEnum.middleClass, RoleEnum.capitalist, RoleEnum.state]);
+		addWorkers(6, { committed: false, company: null });
+		game.data.roles.workingClass.data.demonstration = true;
+		game.data.roles.capitalist.data.score = 20;
+		game.data.roles.middleClass.data.score = 20;
+		game.data.roles.state.data.score = 20;
+
+		game.resolveDemonstrationPenalty({
+			capitalist: 2,
+			middleClass: 3,
+			state: 1,
+		});
+
+		expect(game.data.roles.capitalist.data.score).toBe(18);
+		expect(game.data.roles.middleClass.data.score).toBe(17);
+		expect(game.data.roles.state.data.score).toBe(19);
+		expect(game.data.roles.workingClass.data.demonstration).toBe(false);
+	});
+
 	test('caps demonstration VP loss by empty company spaces', async () => {
 		game = await initGame();
 		addWorkers(20, { committed: false, company: null });

@@ -17,6 +17,7 @@ import {
 	type GamePhase,
 	type Resource,
 	type RoleName,
+	type RoleNameNoWorkingClass,
 } from 'shared/logic/types';
 import { type ActionEventName, type PlayerInput } from 'shared/logic/types.generated';
 import { actionCardsByRole, type ActionCard } from 'shared/logic/cards/actionCards';
@@ -34,6 +35,7 @@ import {
 } from './api';
 
 type TurnActionInput<T extends ActionEventName> = T extends keyof PlayerInput ? PlayerInput[T] : never;
+type DemonstrationAllocation = Partial<Record<RoleNameNoWorkingClass, number>>;
 
 interface ManualAdjustment {
 	role: RoleName;
@@ -98,7 +100,7 @@ interface GameController {
 	manualAdjust: (adjustment: ManualAdjustment) => void;
 	finishCurrentRole: () => void;
 	autoPlayFullGame: () => void;
-	runProduction: () => void;
+	runProduction: (demonstrationAllocation?: DemonstrationAllocation) => void;
 	resolveElections: (input: PlayerInput['game:electionsCarryOut']) => void;
 	runScoring: () => void;
 }
@@ -435,32 +437,47 @@ function useGameControllerValue(): GameController {
 		publishRoomState();
 	}, [appendLog, appendPhaseEvents, game, publishRoomState]);
 
-	const runProduction = React.useCallback(() => {
-		const beforeProduction = collectGameSnapshot(game);
-		game.data.phase = GamePhaseEnum.production;
-		game.data.currentRoleName = null;
-		game.produceGoodsAndServices();
-		appendLog({ type: 'game:productionProduceGoods', label: 'Production: goods and wages' });
-		game.coverNeeds();
-		appendLog({ type: 'game:productionCoverNeeds', label: 'Production: cover needs' });
-		game.checkImf();
-		game.payTaxes();
-		appendLog({ type: 'game:productionPayTaxes', label: 'Production: taxes and IMF check' });
-		game.data.phase = GamePhaseEnum.elections;
-		appendPhaseEvents(
-			createDeltaPhaseEvents(
-				game,
-				beforeProduction,
-				GamePhaseEnum.production,
-				'Production phase',
-				'Produced goods and services, paid wages, covered needs, checked IMF pressure, and paid taxes.',
-			),
-		);
-		if (Object.keys(game.data.board.policyProposals).length === 0) runScoring();
-		else game.refillVotingBag();
-		setVersion(v => v + 1);
-		publishRoomState();
-	}, [appendLog, appendPhaseEvents, game, publishRoomState, runScoring]);
+	const runProduction = React.useCallback(
+		(demonstrationAllocation?: DemonstrationAllocation) => {
+			const beforeProduction = collectGameSnapshot(game);
+			const resolvedDemonstration = game.data.roles.workingClass.data.demonstration
+				? (demonstrationAllocation ?? game.getDefaultDemonstrationPenalty())
+				: null;
+			game.data.phase = GamePhaseEnum.production;
+			game.data.currentRoleName = null;
+			if (resolvedDemonstration) {
+				game.resolveDemonstrationPenalty(resolvedDemonstration);
+				appendLog({
+					type: 'workingClass:resolveDemonstration',
+					role: RoleEnum.workingClass,
+					label: 'Resolve demonstration',
+					payload: { allocation: resolvedDemonstration },
+				});
+			}
+			game.produceGoodsAndServices();
+			appendLog({ type: 'game:productionProduceGoods', label: 'Production: goods and wages' });
+			game.coverNeeds();
+			appendLog({ type: 'game:productionCoverNeeds', label: 'Production: cover needs' });
+			game.checkImf();
+			game.payTaxes();
+			appendLog({ type: 'game:productionPayTaxes', label: 'Production: taxes and IMF check' });
+			game.data.phase = GamePhaseEnum.elections;
+			appendPhaseEvents(
+				createDeltaPhaseEvents(
+					game,
+					beforeProduction,
+					GamePhaseEnum.production,
+					'Production phase',
+					'Produced goods and services, paid wages, covered needs, checked IMF pressure, and paid taxes.',
+				),
+			);
+			if (Object.keys(game.data.board.policyProposals).length === 0) runScoring();
+			else game.refillVotingBag();
+			setVersion(v => v + 1);
+			publishRoomState();
+		},
+		[appendLog, appendPhaseEvents, game, publishRoomState, runScoring],
+	);
 
 	const finishCurrentRole = React.useCallback(() => {
 		const currentRoleName = game.data.currentRoleName;
@@ -476,6 +493,14 @@ function useGameControllerValue(): GameController {
 		if (index < activeRoles.length - 1) {
 			game.data.currentRoleName = activeRoles[index + 1];
 		} else if (game.data.turn >= 5) {
+			if (game.data.roles.workingClass.data.demonstration) {
+				game.data.phase = GamePhaseEnum.production;
+				game.data.currentRoleName = null;
+				appendLog({ type: 'game:productionStart', label: 'Production: resolve demonstration' });
+				setVersion(v => v + 1);
+				publishRoomState();
+				return;
+			}
 			runProduction();
 			return;
 		} else {
@@ -701,8 +726,20 @@ function useGameControllerValue(): GameController {
 
 			const autoProduction = () => {
 				const beforeProduction = collectGameSnapshot(game);
+				const resolvedDemonstration = game.data.roles.workingClass.data.demonstration
+					? game.getDefaultDemonstrationPenalty()
+					: null;
 				game.data.phase = GamePhaseEnum.production;
 				game.data.currentRoleName = null;
+				if (resolvedDemonstration) {
+					game.resolveDemonstrationPenalty(resolvedDemonstration);
+					appendLog({
+						type: 'workingClass:resolveDemonstration',
+						role: RoleEnum.workingClass,
+						label: 'Auto resolve demonstration',
+						payload: { allocation: resolvedDemonstration },
+					});
+				}
 				game.produceGoodsAndServices();
 				appendLog({ type: 'game:productionProduceGoods', label: 'Auto production: goods and wages' });
 				game.coverNeeds();

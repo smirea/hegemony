@@ -922,6 +922,88 @@ const BoardTrack: React.FC<{ label: string; min: number; max: number; value: num
 	);
 };
 
+const ProductionDemonstrationPanel: React.FC<{ safe: (fn: () => void) => void }> = ({ safe }) => {
+	const controller = useGameController();
+	const { game, version } = controller;
+	const targets = game.activeRoleNames.filter(
+		(roleName): roleName is RoleNameNoWorkingClass => roleName !== RoleEnum.workingClass,
+	);
+	const defaultAllocation = React.useMemo(() => game.getDefaultDemonstrationPenalty(), [game, version]);
+	const [allocation, setAllocation] = React.useState(defaultAllocation);
+	React.useEffect(() => setAllocation(defaultAllocation), [defaultAllocation]);
+	const capacities = Object.fromEntries(
+		targets.map(roleName => [roleName, game.getDemonstrationPenaltyCapacity(roleName)]),
+	) as Record<RoleNameNoWorkingClass, number>;
+	const maxLoss = Math.min(
+		game.getDemonstrationPenaltyTotal(),
+		targets.reduce((sum, roleName) => sum + capacities[roleName], 0),
+	);
+	const assigned = targets.reduce((sum, roleName) => sum + (allocation[roleName] ?? 0), 0);
+	const remaining = maxLoss - assigned;
+	const setAmount = (roleName: RoleNameNoWorkingClass, amount: number) => {
+		const otherAssigned = targets.reduce(
+			(sum, target) => sum + (target === roleName ? 0 : (allocation[target] ?? 0)),
+			0,
+		);
+		const requested = Number.isFinite(amount) ? Math.trunc(amount) : 0;
+		const next = Math.min(capacities[roleName], Math.max(0, requested), Math.max(0, maxLoss - otherAssigned));
+		setAllocation(current => ({ ...current, [roleName]: next }));
+	};
+	return (
+		<DemoResolution>
+			<div>
+				<strong>Demonstration</strong>
+				<span>
+					{assigned}/{maxLoss} VP assigned
+				</span>
+			</div>
+			<DemoAllocationGrid>
+				{targets.map(roleName => {
+					const value = allocation[roleName] ?? 0;
+					return (
+						<DemoAllocationRow key={roleName} role={roleName}>
+							<RoleIcon role={roleName} size={1.12} />
+							<div>
+								<b>{roleLabels[roleName]}</b>
+								<span>{capacities[roleName]} open spaces</span>
+							</div>
+							<button type='button' disabled={value <= 0} onClick={() => setAmount(roleName, value - 1)}>
+								-
+							</button>
+							<input
+								type='number'
+								min={0}
+								max={capacities[roleName]}
+								value={value}
+								onChange={event => setAmount(roleName, Number(event.target.value))}
+							/>
+							<button
+								type='button'
+								disabled={value >= capacities[roleName] || remaining <= 0}
+								onClick={() => setAmount(roleName, value + 1)}
+							>
+								+
+							</button>
+						</DemoAllocationRow>
+					);
+				})}
+			</DemoAllocationGrid>
+			<ButtonRow>
+				<button type='button' onClick={() => setAllocation(defaultAllocation)}>
+					Auto
+				</button>
+				<PrimaryButton
+					type='button'
+					disabled={assigned !== maxLoss}
+					onClick={() => safe(() => controller.runProduction(allocation))}
+				>
+					Resolve & Produce
+				</PrimaryButton>
+			</ButtonRow>
+		</DemoResolution>
+	);
+};
+
 const CurrentPlayerPanel: React.FC<{
 	canControlRole: (role: RoleName) => boolean;
 	selectedView: PlayerView;
@@ -941,11 +1023,15 @@ const CurrentPlayerPanel: React.FC<{
 	};
 
 	if (!role) {
+		const needsDemonstration =
+			game.data.phase === GamePhaseEnum.production && game.data.roles.workingClass.data.demonstration;
 		return (
 			<CurrentPanel>
 				<PanelTitle>System Phase</PanelTitle>
 				<PanelSubtitle>{game.data.phase}</PanelSubtitle>
-				{game.data.phase === GamePhaseEnum.production ? (
+				{needsDemonstration ? (
+					<ProductionDemonstrationPanel safe={safe} />
+				) : game.data.phase === GamePhaseEnum.production ? (
 					<PrimaryButton type='button' onClick={() => safe(controller.runProduction)}>
 						Run Production
 					</PrimaryButton>
@@ -5934,6 +6020,77 @@ const CurrentPanel = styled(Panel)`
 	display: grid;
 	grid-template-rows: auto auto auto auto;
 	overflow-y: auto;
+`;
+
+const DemoResolution = styled.div`
+	display: grid;
+	gap: 0.45rem;
+
+	> div:first-of-type {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.45rem;
+		padding: 0.34rem;
+		border: 1px solid rgba(${colorsRGBA.role.workingClass}, 0.34);
+		border-radius: 5px;
+		background: rgba(${colorsRGBA.role.workingClass}, 0.13);
+	}
+
+	strong {
+		font-size: 0.8rem;
+	}
+
+	span {
+		color: ${colors.textMuted};
+		font-size: 0.62rem;
+		font-weight: 800;
+	}
+`;
+
+const DemoAllocationGrid = styled.div`
+	display: grid;
+	gap: 0.28rem;
+`;
+
+const DemoAllocationRow = styled.div<{ role: RoleName }>`
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) 1.65rem 2.4rem 1.65rem;
+	align-items: center;
+	gap: 0.28rem;
+	padding: 0.32rem;
+	border-radius: 5px;
+	background: rgba(${p => colorsRGBA.role[p.role]}, 0.12);
+
+	div {
+		min-width: 0;
+	}
+
+	b,
+	span {
+		display: block;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	b {
+		font-size: 0.65rem;
+	}
+
+	span {
+		color: ${colors.textMuted};
+		font-size: 0.52rem;
+		font-weight: 750;
+	}
+
+	input,
+	button {
+		min-width: 0;
+		height: 1.65rem;
+		border-radius: 4px;
+		text-align: center;
+	}
 `;
 
 const CardEffectResult = styled.div`
