@@ -6132,9 +6132,33 @@ const PhaseReviewPanel: React.FC<{ events: PhaseEvent[]; open: boolean; onClose:
 	open,
 	onClose,
 }) => {
-	if (!open || !events.length) return null;
-	const visibleEvents = events.slice(-18);
-	const latest = visibleEvents.at(-1)!;
+	const visibleEvents = React.useMemo(() => events.slice(-18), [events]);
+	const latest = visibleEvents.at(-1);
+	const latestId = latest?.id ?? 0;
+	const [activeIndex, setActiveIndex] = React.useState(0);
+	const [autoPlay, setAutoPlay] = React.useState(true);
+
+	React.useEffect(() => {
+		if (!open || !visibleEvents.length) return;
+		setActiveIndex(0);
+		setAutoPlay(true);
+	}, [latestId, open, visibleEvents.length]);
+
+	React.useEffect(() => {
+		if (!open || !autoPlay || activeIndex >= visibleEvents.length - 1) return;
+		const timer = window.setTimeout(() => {
+			setActiveIndex(current => Math.min(current + 1, visibleEvents.length - 1));
+		}, 1250);
+		return () => window.clearTimeout(timer);
+	}, [activeIndex, autoPlay, latestId, open, visibleEvents.length]);
+
+	if (!open || !visibleEvents.length || !latest) return null;
+	const boundedIndex = _.clamp(activeIndex, 0, visibleEvents.length - 1);
+	const active = visibleEvents[boundedIndex] ?? latest;
+	const moveStep = (delta: number) => {
+		setAutoPlay(false);
+		setActiveIndex(current => _.clamp(current + delta, 0, visibleEvents.length - 1));
+	};
 	return (
 		<PhaseReviewRoot data-testid='phase-review'>
 			<PanelHeader>
@@ -6148,9 +6172,50 @@ const PhaseReviewPanel: React.FC<{ events: PhaseEvent[]; open: boolean; onClose:
 					Close
 				</button>
 			</PanelHeader>
+			<PhaseReviewFocus role={active.role} data-phase={active.phase}>
+				<PhaseMarker>{active.phase.slice(0, 1).toUpperCase()}</PhaseMarker>
+				<div>
+					<PhaseReviewTitle>
+						<strong>{active.title}</strong>
+						<span>R{active.round}</span>
+					</PhaseReviewTitle>
+					<p>{active.detail}</p>
+					{active.chips?.length ? (
+						<PhaseChipRow>
+							{active.chips.map((chip, index) => (
+								<PhaseChip key={`${active.id}:focus:${chip.label}:${index}`} data-tone={chip.tone ?? 'neutral'}>
+									<span>{chip.label}</span>
+									<b>{chip.value}</b>
+								</PhaseChip>
+							))}
+						</PhaseChipRow>
+					) : null}
+				</div>
+			</PhaseReviewFocus>
+			<PhaseReviewControls>
+				<button type='button' data-testid='phase-review-prev' disabled={boundedIndex <= 0} onClick={() => moveStep(-1)}>
+					Prev
+				</button>
+				<span>
+					Step {boundedIndex + 1} / {visibleEvents.length}
+				</span>
+				<button
+					type='button'
+					data-testid='phase-review-next'
+					disabled={boundedIndex >= visibleEvents.length - 1}
+					onClick={() => moveStep(1)}
+				>
+					Next
+				</button>
+			</PhaseReviewControls>
 			<PhaseReviewList>
 				{visibleEvents.map(event => (
-					<PhaseReviewEvent key={event.id} role={event.role} data-phase={event.phase}>
+					<PhaseReviewEvent
+						key={event.id}
+						role={event.role}
+						data-phase={event.phase}
+						data-active={event.id === active.id}
+					>
 						<PhaseMarker>{event.phase.slice(0, 1).toUpperCase()}</PhaseMarker>
 						<div>
 							<PhaseReviewTitle>
@@ -8533,7 +8598,7 @@ const PhaseReviewRoot = styled.section`
 	width: min(34rem, calc(100vw - 24rem));
 	max-height: calc(100vh - 8.8rem);
 	display: grid;
-	grid-template-rows: auto minmax(0, 1fr);
+	grid-template-rows: auto auto auto minmax(0, 1fr);
 	gap: 0.55rem;
 	padding: 0.7rem;
 	border: 1px solid rgba(255, 255, 255, 0.16);
@@ -8551,6 +8616,60 @@ const PhaseReviewRoot = styled.section`
 			opacity: 1;
 			transform: translateX(0) scale(1);
 		}
+	}
+`;
+
+const PhaseReviewFocus = styled.article<{ role?: RoleName }>`
+	display: grid;
+	grid-template-columns: 2rem minmax(0, 1fr);
+	gap: 0.55rem;
+	padding: 0.62rem;
+	border: 1px solid rgba(255, 255, 255, 0.18);
+	border-left: 4px solid ${p => (p.role ? colors.role[p.role] : colors.boardBorder)};
+	border-radius: 7px;
+	background: linear-gradient(135deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.035)), rgba(0, 0, 0, 0.2);
+	box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+	animation: phaseFocusIn 320ms ease;
+
+	p {
+		margin: 0.22rem 0 0;
+		color: ${colors.textMuted};
+		font-size: 0.68rem;
+		line-height: 1.35;
+	}
+
+	> div:first-of-type {
+		width: 1.78rem;
+		height: 1.78rem;
+	}
+
+	@keyframes phaseFocusIn {
+		from {
+			opacity: 0;
+			transform: translateY(8px) scale(0.985);
+		}
+		to {
+			opacity: 1;
+			transform: translateY(0) scale(1);
+		}
+	}
+`;
+
+const PhaseReviewControls = styled.div`
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 0.35rem;
+
+	span {
+		color: ${colors.textMuted};
+		font-size: 0.6rem;
+		font-weight: 850;
+		text-align: center;
+	}
+
+	button {
+		min-width: 4rem;
 	}
 `;
 
@@ -8573,6 +8692,11 @@ const PhaseReviewEvent = styled.article<{ role?: RoleName }>`
 	border-radius: 6px;
 	background: rgba(255, 255, 255, 0.055);
 	animation: phaseEventIn 220ms ease both;
+
+	&[data-active='true'] {
+		border-color: rgba(255, 255, 255, 0.28);
+		background: rgba(255, 255, 255, 0.095);
+	}
 
 	p {
 		margin: 0.15rem 0 0;
