@@ -170,6 +170,16 @@ describe('freeAction', () => {
 			addInput('capitalist:giveBonus', 'middleClass');
 			await expect(nextAndTick('capitalist:giveBonus')).rejects.toThrow(/hasMoney/);
 		});
+		test('validateInput:knownCompany', async () => {
+			cap.data.resources.money.add(5);
+			addInput('capitalist:giveBonus', game.data.roles.state.data.companies[0].id);
+			await expect(nextAndTick('capitalist:giveBonus')).rejects.toThrow(/knownCompany/);
+		});
+		test('validateInput:operationalCompany', async () => {
+			cap.data.resources.money.add(5);
+			addInput('capitalist:giveBonus', cap.data.companies[0].id);
+			await expect(nextAndTick('capitalist:giveBonus')).rejects.toThrow(/operationalCompany/);
+		});
 		test('run', async () => {
 			const workers = addWorkers(3);
 			const company = cap.data.companies[0];
@@ -200,6 +210,17 @@ describe('freeAction', () => {
 			cap.data.storage.luxury = true;
 			addInput('capitalist:buyStorage', 'food');
 			await expect(nextAndTick('capitalist:buyStorage')).rejects.toThrow(/hasStorage/);
+		});
+		test('validateInput:storageNotOwned', async () => {
+			cap.data.resources.money.add(20);
+			cap.data.storage.food = true;
+			addInput('capitalist:buyStorage', 'food');
+			await expect(nextAndTick('capitalist:buyStorage')).rejects.toThrow(/storageNotOwned/);
+		});
+		test('validateInput:producesResource', async () => {
+			cap.data.resources.money.add(20);
+			addInput('capitalist:buyStorage', 'education');
+			await expect(nextAndTick('capitalist:buyStorage')).rejects.toThrow(/producesResource/);
 		});
 		test('run', async () => {
 			cap.data.resources.money.add(100);

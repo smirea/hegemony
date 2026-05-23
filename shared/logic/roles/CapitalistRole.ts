@@ -246,8 +246,20 @@ export default class CapitalistRole extends AbstractRole<typeof RoleEnum.capital
 		giveBonus: createAction({
 			playerInputSchema: CompanyIdSchema,
 			condition: () => [['hasMoney', this.data.resources.money.value >= 5]],
+			validateInput: companyId => {
+				const company = this.company(companyId, { safe: true });
+				const workerClasses = new Set(
+					company?.workers.map(workerId => this.game.getWorkerById(workerId).worker.role) ?? [],
+				);
+				return [
+					['knownCompany', !!company],
+					['operationalCompany', !!company && this.game.isCompanyOperationalFor(company)],
+					['hasWorkers', !!company?.workers.length],
+					['singleWorkerClass', workerClasses.size <= 1],
+				];
+			},
 			run: companyId => {
-				const { company } = this.game.getCompanyById(companyId);
+				const company = this.company(companyId);
 				let targetRole: z.infer<typeof RoleNameSchema> | null = null;
 				for (const workerId of company.workers) {
 					const { worker } = this.game.getWorkerById(workerId);
@@ -265,6 +277,13 @@ export default class CapitalistRole extends AbstractRole<typeof RoleEnum.capital
 			condition: () => [
 				['hasMoney', this.data.resources.money.value >= 20],
 				['hasStorage', _.filter(this.data.storage).length < 4],
+			],
+			validateInput: resource => [
+				['storageNotOwned', !this.data.storage[resource]],
+				[
+					'producesResource',
+					this.data.companies.some(company => this.game.getCompanyDefinition(company.id).industry === resource),
+				],
 			],
 			run: resource => {
 				this.data.storage[resource] = true;
