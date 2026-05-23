@@ -120,11 +120,13 @@ const PlaySurface: React.FC = () => {
 		[effectiveView, testingMode],
 	);
 	const handRole =
-		game.data.currentRoleName && canControlRole(game.data.currentRoleName)
-			? game.data.currentRoleName
-			: effectiveView !== 'table'
-				? effectiveView
-				: (game.data.currentRoleName ?? game.activeRoleNames[0]);
+		game.data.phase === GamePhaseEnum.finished
+			? null
+			: game.data.currentRoleName && canControlRole(game.data.currentRoleName)
+				? game.data.currentRoleName
+				: effectiveView !== 'table'
+					? effectiveView
+					: (game.data.currentRoleName ?? game.activeRoleNames[0]);
 	const selectedBoardRole =
 		effectiveView === 'table'
 			? (game.data.currentRoleName ?? game.activeRoleNames[0] ?? RoleEnum.workingClass)
@@ -244,7 +246,7 @@ const PlaySurface: React.FC = () => {
 						testingMode={!!testingMode}
 					/>
 					<ElectionsPanel />
-					<ManualAdjustmentPanel />
+					{game.data.phase !== GamePhaseEnum.finished ? <ManualAdjustmentPanel /> : null}
 					<TableMenuPanel phaseEventCount={phaseEvents.length} onShowReview={showPhaseReview} />
 				</SideColumn>
 			</Layout>
@@ -1357,6 +1359,42 @@ function priceLevelText(resource: TradeableResource, level: PolicyValue) {
 	return `${['Low', 'Mid', 'High'][level]} ${localPriceByLevel[resource][level]}`;
 }
 
+const FinishedGamePanel: React.FC = () => {
+	const { game } = useGameController();
+	const winners = new Set(game.data.winners);
+	const scores = game.activeRoleNames
+		.map(role => ({
+			role,
+			score: game.data.finalScores[role] ?? roleScore(game, role),
+		}))
+		.sort((a, b) => b.score - a.score);
+	const winnerText = game.data.winners.map(role => roleLabels[role]).join(', ') || 'No winner recorded';
+
+	return (
+		<CurrentPanel>
+			<PanelHeader>
+				<div>
+					<PanelTitle>Final Results</PanelTitle>
+					<PanelSubtitle>Round {game.data.round} complete</PanelSubtitle>
+				</div>
+				<FinalWinnerBadge>{winnerText}</FinalWinnerBadge>
+			</PanelHeader>
+			<FinalScoreList>
+				{scores.map(({ role, score }) => (
+					<FinalScoreRow key={role} role={role} data-winner={winners.has(role)}>
+						<RoleIcon role={role} size={1.6} />
+						<div>
+							<strong>{roleLabels[role]}</strong>
+							<span>{winners.has(role) ? 'Winner' : 'Final score'}</span>
+						</div>
+						<b>{score} VP</b>
+					</FinalScoreRow>
+				))}
+			</FinalScoreList>
+		</CurrentPanel>
+	);
+};
+
 const CurrentPlayerPanel: React.FC<{
 	canControlRole: (role: RoleName) => boolean;
 	selectedView: PlayerView;
@@ -1376,6 +1414,7 @@ const CurrentPlayerPanel: React.FC<{
 	};
 
 	if (!role) {
+		if (game.data.phase === GamePhaseEnum.finished) return <FinishedGamePanel />;
 		const needsDemonstration =
 			game.data.phase === GamePhaseEnum.production && game.data.roles.workingClass.data.demonstration;
 		const needsCoverNeeds = game.data.phase === GamePhaseEnum.production && game.data.productionStep === 'coverNeeds';
@@ -6874,6 +6913,71 @@ const CurrentPanel = styled(Panel)`
 	display: grid;
 	grid-template-rows: auto auto auto auto;
 	overflow-y: auto;
+`;
+
+const FinalWinnerBadge = styled.div`
+	max-width: 11rem;
+	padding: 0.28rem 0.42rem;
+	border-radius: 5px;
+	background: rgba(126, 231, 135, 0.16);
+	color: ${colors.text};
+	font-size: 0.62rem;
+	font-weight: 900;
+	text-align: right;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+`;
+
+const FinalScoreList = styled.div`
+	display: grid;
+	gap: 0.42rem;
+`;
+
+const FinalScoreRow = styled.div<{ role: RoleName }>`
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 0.52rem;
+	padding: 0.48rem;
+	border: 1px solid rgba(${p => colorsRGBA.role[p.role]}, 0.36);
+	border-radius: 6px;
+	background: rgba(${p => colorsRGBA.role[p.role]}, 0.12);
+
+	&[data-winner='true'] {
+		border-color: rgba(126, 231, 135, 0.6);
+		background:
+			linear-gradient(90deg, rgba(126, 231, 135, 0.16), rgba(${p => colorsRGBA.role[p.role]}, 0.13)),
+			rgba(12, 14, 20, 0.9);
+	}
+
+	div {
+		min-width: 0;
+		display: grid;
+		gap: 0.08rem;
+	}
+
+	strong,
+	span {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	strong {
+		font-size: 0.78rem;
+	}
+
+	span {
+		color: ${colors.textMuted};
+		font-size: 0.58rem;
+		font-weight: 800;
+	}
+
+	b {
+		color: ${colors.text};
+		font-size: 0.9rem;
+	}
 `;
 
 const DemoResolution = styled.div`
