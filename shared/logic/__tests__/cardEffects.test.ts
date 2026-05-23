@@ -749,6 +749,43 @@ test('resolves storage resource choices', () => {
 	expect(game.data.roles.middleClass.data.storage.food).toBe(true);
 });
 
+test('rejects duplicate and unsupported storage effects', () => {
+	const game = setupGame();
+	game.data.roles.middleClass.data.storage.food = true;
+
+	const [duplicate] = applyCardEffects(
+		game,
+		RoleEnum.middleClass,
+		testCard([{ type: 'storage', action: 'build', resource: 'food', target: 'self' }]),
+	);
+	expect(duplicate).toMatchObject({
+		applied: false,
+		targets: [RoleEnum.middleClass],
+		note: 'storage already owned',
+	});
+
+	const [unsupportedResource] = applyCardEffects(
+		game,
+		RoleEnum.middleClass,
+		testCard([{ type: 'storage', action: 'build', resource: 'influence', target: 'self' }]),
+	);
+	expect(unsupportedResource).toMatchObject({
+		applied: false,
+		targets: [ResourceEnum.influence],
+		note: 'storage resource not supported',
+	});
+
+	const [unsupportedTarget] = applyCardEffects(
+		game,
+		RoleEnum.workingClass,
+		testCard([{ type: 'storage', action: 'build', resource: 'food', target: 'self' }]),
+	);
+	expect(unsupportedTarget).toMatchObject({
+		applied: false,
+		note: 'storage target not supported',
+	});
+});
+
 test('resolves company production choices', () => {
 	const game = setupGame();
 	const company = game.data.roles.state.data.companies.find(item => item.id === 's-technical-university-1');

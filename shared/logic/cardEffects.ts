@@ -14,6 +14,7 @@ import {
 	type RoleName,
 	type RoleNameNoState,
 	type RoleNameWorkingMiddleClass,
+	type TradeableResource,
 } from './types';
 
 import type { ActionCard } from './cards/actionCards';
@@ -2068,12 +2069,32 @@ function applyStorageEffect(game: Game, roleName: RoleName, effect: Extract<Stat
 	if (effect.action !== 'build' || !effect.resource || effect.resource === 'any') {
 		return [result(effect, [], 0, false, 'storage choice needs table input')];
 	}
-	const targets = resolveTargetRoles(game, roleName, effect.target);
+	if (!isStorageResource(effect.resource)) {
+		return [result(effect, [effect.resource], 0, false, 'storage resource not supported')];
+	}
+	const resource = effect.resource;
+	const targets = resolveTargetRoles(game, roleName, effect.target).filter(target => {
+		const data = game.data.roles[target].data as any;
+		return !!data.storage;
+	});
+	if (!targets.length) return [result(effect, [], 0, false, 'storage target not supported')];
+	if (targets.some(target => (game.data.roles[target].data as any).storage[resource])) {
+		return [result(effect, targets, 0, false, 'storage already owned')];
+	}
 	for (const target of targets) {
 		const data = game.data.roles[target].data as any;
-		if (data.storage) data.storage[effect.resource] = true;
+		data.storage[resource] = true;
 	}
 	return [result(effect, targets, 1, targets.length > 0)];
+}
+
+function isStorageResource(resource: Resource | CompanyTradeableResource | 'any'): resource is TradeableResource {
+	return (
+		resource === ResourceEnum.food ||
+		resource === ResourceEnum.healthcare ||
+		resource === ResourceEnum.education ||
+		resource === ResourceEnum.luxury
+	);
 }
 
 function applyWorkerEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'worker' }>) {
