@@ -716,7 +716,7 @@ function returnVotingCubeToAvailable(game: Game, roleName: RoleNameNoState) {
 function applyPolicyEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'policy' }>) {
 	const target = effect.value != null ? policyValue(effect.policy, effect.value) : null;
 	if (!target) return [result(effect, [], 0, false, 'policy choice needs table input')];
-	if (effect.action === 'change') game.data.board.policies[target.policy] = target.value;
+	if (effect.action === 'change') game.applyPolicyChange(target.policy, target.value);
 	if (effect.action === 'propose')
 		game.data.board.policyProposals[target.policy] = { role: roleName, value: target.value };
 	return [result(effect, [target.policy], target.value, effect.action === 'change' || effect.action === 'propose')];
@@ -735,7 +735,7 @@ function resolvePolicyEffect(
 		return [result(effect, [resolution.policy], resolution.value, false, 'illegal policy move')];
 	}
 	if (effect.action === 'change') {
-		game.data.board.policies[resolution.policy] = resolution.value;
+		game.applyPolicyChange(resolution.policy, resolution.value);
 		return [result(effect, [resolution.policy], resolution.value, true)];
 	}
 	if (effect.action === 'propose') {

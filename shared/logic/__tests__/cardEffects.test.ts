@@ -172,6 +172,21 @@ test('changes and proposes policy values', () => {
 	});
 });
 
+test('policy card changes apply policy side effects', () => {
+	const game = setupGame();
+	const beforeMoney = game.data.roles.state.data.resources.money.value;
+
+	applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([{ type: 'policy', action: 'change', policy: PolicyEnum.fiscalPolicy, value: 1 }]),
+	);
+
+	expect(game.data.board.policies.fiscalPolicy).toBe(1);
+	expect(game.data.roles.state.data.companies).toHaveLength(6);
+	expect(game.data.roles.state.data.resources.money.value).toBe(beforeMoney - 60);
+});
+
 test('resolves pending policy choices', () => {
 	const game = setupGame();
 	game.data.board.policies.immigration = 0;

@@ -776,7 +776,9 @@ export default class Game {
 	}
 
 	applyPolicyChange(policy: PolicyName, value: PolicyValue) {
+		const previous = this.data.board.policies[policy];
 		this.data.board.policies[policy] = value;
+		if (policy === PolicyEnum.fiscalPolicy) this.applyFiscalPolicyChange(previous, value);
 		if (policy !== PolicyEnum.laborMarket) return;
 		const wage = this.getMinimumWage();
 		for (const roleName of [RoleEnum.state, RoleEnum.middleClass, RoleEnum.capitalist] as const) {
@@ -784,6 +786,93 @@ export default class Game {
 				if (!this.isWageAllowed(company.wages)) company.wages = wage;
 			}
 		}
+	}
+
+	private applyFiscalPolicyChange(previous: PolicyValue, value: PolicyValue) {
+		if (previous === value) return;
+		const state = this.data.roles.state;
+		const desired = this.publicCompanyRows().slice(0, [3, 2, 1][value]).flat();
+		const desiredSet = new Set(desired);
+		const toClose = state.data.companies.filter(company => !desiredSet.has(company.id));
+
+		for (const company of toClose) {
+			const def = this.getCompanyDefinition(company.id);
+			state.data.resources.money.add(def.cost);
+			for (const workerId of company.workers) {
+				const { worker } = this.getWorkerById(workerId);
+				worker.company = null;
+				worker.committed = false;
+				worker.union = false;
+			}
+			state.data.companyDeck.returnToTop(company.id);
+		}
+		state.data.companies = state.data.companies.filter(company => desiredSet.has(company.id));
+
+		const existing = new Set(state.data.companies.map(company => company.id));
+		for (const companyId of desired) {
+			if (existing.has(companyId)) continue;
+			const def = this.getCompanyDefinition(companyId);
+			if (state.data.companyDeck.seek(companyId, { safe: true })) state.data.companyDeck.drawById(companyId);
+			this.spendMoney(RoleEnum.state, def.cost, { canTakeLoans: true });
+			state.data.companies.push({
+				id: companyId,
+				workers: [],
+				wages: this.getWageId(),
+			});
+			this.autoAssignPublicCompanyWorkers(companyId);
+		}
+	}
+
+	private publicCompanyRows() {
+		const starting =
+			this.data.players.length === 2
+				? ['s-public-hospital-1', 's-public-university-1', 's-regional-tv-station-1']
+				: ['s-university-hospital-1', 's-technical-university-1', 's-national-public-broadcasting-1'];
+		return [
+			starting,
+			['s-public-hospital-2', 's-public-university-2', 's-regional-tv-station-2'],
+			['s-public-hospital-3', 's-public-university-3', 's-regional-tv-station-3'],
+		];
+	}
+
+	private autoAssignPublicCompanyWorkers(companyId: Company['id']) {
+		for (const roleName of [RoleEnum.workingClass, RoleEnum.middleClass] as const) {
+			if (!this.data.roles[roleName].active) continue;
+			const workers = this.autofillUnemployedWorkersForCompany(companyId, roleName);
+			if (!workers.length) continue;
+			this.assignWorkers(workers.map(workerId => ({ target: 'company', companyId, workerId })));
+			return;
+		}
+	}
+
+	private autofillUnemployedWorkersForCompany(companyId: Company['id'], roleName: RoleNameWorkingMiddleClass) {
+		const def = this.getCompanyDefinition(companyId);
+		const candidates = this.data.roles[roleName].data.workers.filter(
+			worker => !worker.company && !worker.union && !worker.committed,
+		);
+		const result: CompanyWorker['id'][] = [];
+		const fillSlot = (slot: CompanyCard['workers'][number], pool: CompanyWorker[]) => {
+			const candidate = pool.find(worker => {
+				if (result.includes(worker.id)) return false;
+				if (!slot.roles.includes(worker.role)) return false;
+				return slot.type === WorkerTypeEnum.unskilled || slot.type === worker.type;
+			});
+			if (!candidate) return false;
+			result.push(candidate.id);
+			return true;
+		};
+		for (const slot of def.workers.filter(slot => slot.type !== WorkerTypeEnum.unskilled)) {
+			if (!fillSlot(slot, candidates)) return [];
+		}
+		const unskilledFirst = [...candidates].sort((a, b) => {
+			if (a.type === WorkerTypeEnum.unskilled && b.type !== WorkerTypeEnum.unskilled) return -1;
+			if (a.type !== WorkerTypeEnum.unskilled && b.type === WorkerTypeEnum.unskilled) return 1;
+			return 0;
+		});
+		for (const slot of def.workers.filter(slot => slot.type === WorkerTypeEnum.unskilled)) {
+			if (!fillSlot(slot, unskilledFirst)) return [];
+		}
+		return this.canWorkersFillCompany(result, companyId) ? result : [];
 	}
 
 	scoreRound() {

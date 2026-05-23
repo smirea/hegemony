@@ -1,6 +1,6 @@
 import { beforeEach, expect, test, describe, vi } from 'vitest';
 
-import { GamePhaseEnum, RoleEnum, type RoleName } from '../types';
+import { GamePhaseEnum, PolicyEnum, RoleEnum, type RoleName } from '../types';
 import { createGameUtils } from './testUtils';
 
 import type Game from '../Game';
@@ -214,6 +214,81 @@ describe('full game flow', () => {
 		expect(game.data.roles.workingClass.data.resources.money.value).toBe(82);
 		expect(game.data.roles.state.data.resources.money.value).toBe(18);
 		expect(game.data.laborMarketForIncomeTax).toBe(null);
+	});
+
+	test('expands the public sector when fiscal policy moves toward A', async () => {
+		game = await initGame([RoleEnum.workingClass, RoleEnum.middleClass, RoleEnum.capitalist, RoleEnum.state], {
+			setupBoard: false,
+			mockDefaultSetup: false,
+			companyDecks: 'real',
+		});
+		game.setupBoard();
+		const state = game.data.roles.state;
+		const workingClass = game.data.roles.workingClass;
+		const healthcareWorker = workingClass.newWorker('healthcare');
+		const unskilledWorker = workingClass.newWorker('unskilled');
+		const beforeMoney = state.data.resources.money.value;
+
+		game.applyPolicyChange(PolicyEnum.fiscalPolicy, 1);
+
+		expect(state.data.companies.map(company => company.id)).toEqual([
+			's-university-hospital-1',
+			's-technical-university-1',
+			's-national-public-broadcasting-1',
+			's-public-hospital-2',
+			's-public-university-2',
+			's-regional-tv-station-2',
+		]);
+		expect(state.data.resources.money.value).toBe(beforeMoney - 60);
+		const assignedWorkers = state.company('s-public-hospital-2').workers;
+		expect(assignedWorkers).toContain(healthcareWorker);
+		expect(assignedWorkers).toHaveLength(2);
+		const assignedUnskilled = assignedWorkers.find(workerId => workerId !== healthcareWorker)!;
+		expect(workingClass.worker(assignedUnskilled).type).toBe('unskilled');
+		expect(workingClass.worker(healthcareWorker)).toMatchObject({
+			company: 's-public-hospital-2',
+			committed: true,
+		});
+		expect(workingClass.worker(assignedUnskilled)).toMatchObject({
+			company: 's-public-hospital-2',
+			committed: true,
+		});
+		expect(workingClass.worker(unskilledWorker).company).toBe(null);
+	});
+
+	test('shrinks the public sector when fiscal policy moves toward C', async () => {
+		game = await initGame([RoleEnum.workingClass, RoleEnum.middleClass, RoleEnum.capitalist, RoleEnum.state], {
+			setupBoard: false,
+			mockDefaultSetup: false,
+			companyDecks: 'real',
+		});
+		game.setupBoard();
+		const state = game.data.roles.state;
+		const workingClass = game.data.roles.workingClass;
+		game.applyPolicyChange(PolicyEnum.fiscalPolicy, 1);
+		const healthcareWorker = workingClass.newWorker('healthcare');
+		const unskilledWorker = workingClass.newWorker('unskilled');
+		game.assignWorkers([
+			{ target: 'company', companyId: 's-public-hospital-2', workerId: healthcareWorker },
+			{ target: 'company', companyId: 's-public-hospital-2', workerId: unskilledWorker },
+		]);
+		const beforeMoney = state.data.resources.money.value;
+
+		game.applyPolicyChange(PolicyEnum.fiscalPolicy, 2);
+
+		expect(state.data.companies.map(company => company.id)).toEqual([
+			's-university-hospital-1',
+			's-technical-university-1',
+			's-national-public-broadcasting-1',
+		]);
+		expect(state.data.resources.money.value).toBe(beforeMoney + 60);
+		expect(state.data.companyDeck.seek('s-public-hospital-2', { safe: true })?.id).toBe('s-public-hospital-2');
+		for (const workerId of [healthcareWorker, unskilledWorker]) {
+			expect(workingClass.worker(workerId)).toMatchObject({
+				company: null,
+				committed: false,
+			});
+		}
 	});
 
 	test('draws one business deal during initial setup even when Foreign Trade starts at 6A', async () => {
