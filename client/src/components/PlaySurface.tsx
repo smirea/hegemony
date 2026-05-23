@@ -93,6 +93,7 @@ const skilledWorkerTypes = [
 	ResourceEnum.influence,
 ] as const satisfies readonly CompanyWorkerType[];
 const ownerRoles = [RoleEnum.capitalist, RoleEnum.middleClass, RoleEnum.state] as const;
+const workerMovementRoles = [RoleEnum.workingClass, RoleEnum.middleClass] as const;
 const votingRoles = [RoleEnum.workingClass, RoleEnum.middleClass, RoleEnum.capitalist] as const;
 const localPriceByLevel = {
 	[ResourceEnum.food]: [9, 12, 15],
@@ -255,6 +256,7 @@ const PlaySurface: React.FC = () => {
 			/>
 			<CardZoomOverlay card={hoveredCard} open={altZoom && !!hoveredCard} />
 			<PlayedCardFlash actionLog={actionLog} />
+			<WorkerMovementFlash actionLog={actionLog} />
 			<PhaseReviewPanel events={phaseEvents} open={phaseReviewOpen} onClose={dismissPhaseReview} />
 		</Root>
 	);
@@ -366,7 +368,7 @@ const CompanyTile: React.FC<{ company: Company; owner: CompanyOwnerRole }> = ({ 
 							const workerId = company.workers[index];
 							return (
 								<WorkerSlot
-									key={`${company.id}:${index}`}
+									key={`${company.id}:${index}:${workerId ?? 'empty'}`}
 									slotType={slot.type}
 									worker={workerId ? game.getWorkerById(workerId).worker : null}
 									optional={slot.optional}
@@ -407,6 +409,7 @@ const WorkerSlot: React.FC<{ slotType: CompanyWorkerType; worker: CompanyWorker 
 			data-filled={!!worker}
 			data-optional={optional}
 			data-committed={!!worker?.committed}
+			data-testid={worker ? `company-worker:${worker.id}` : undefined}
 		>
 			{worker ? (
 				<WorkerIcon
@@ -4508,13 +4511,20 @@ const WorkerAssignment: React.FC<{ role: WorkingMiddleRole; safe: (fn: () => voi
 	const { game, performTurnAction } = useGameController();
 	const workers = getAssignableWorkers(game, role);
 	const targets = eligibleAssignmentTargets(game, role);
+	const workerIds = workers.map(worker => worker.id).join(':');
+	const targetIds = targets.map(item => item.id).join(':');
 	const [target, setTarget] = React.useState(targets[0]?.id ?? '');
 	const [selected, setSelected] = React.useState<number[]>([]);
 
 	React.useEffect(() => {
 		setTarget(targets[0]?.id ?? '');
 		setSelected([]);
-	}, [game.data.round, game.data.turn, role]);
+	}, [game, game.data.round, game.data.turn, role]);
+
+	React.useEffect(() => {
+		setTarget(current => (targets.some(item => item.id === current) ? current : (targets[0]?.id ?? '')));
+		setSelected(current => current.filter(id => workers.some(worker => worker.id === id)));
+	}, [role, targetIds, workerIds]);
 
 	const toggleWorker = (id: number) => {
 		setSelected(current => (current.includes(id) ? current.filter(item => item !== id) : [...current, id].slice(0, 3)));
@@ -4524,7 +4534,11 @@ const WorkerAssignment: React.FC<{ role: WorkingMiddleRole; safe: (fn: () => voi
 		<ActionSection>
 			<SectionTitle>Assign Workers</SectionTitle>
 			<FormRow>
-				<select value={target} onChange={event => setTarget(event.target.value)}>
+				<select
+					value={target}
+					data-testid={`assign-workers-target:${role}`}
+					onChange={event => setTarget(event.target.value)}
+				>
 					{targets.map(item => (
 						<option key={item.id} value={item.id}>
 							{item.label}
@@ -4533,6 +4547,7 @@ const WorkerAssignment: React.FC<{ role: WorkingMiddleRole; safe: (fn: () => voi
 				</select>
 				<button
 					type='button'
+					data-testid={`assign-workers-submit:${role}`}
 					disabled={!selected.length || !target}
 					onClick={() =>
 						safe(() => {
@@ -4552,6 +4567,7 @@ const WorkerAssignment: React.FC<{ role: WorkingMiddleRole; safe: (fn: () => voi
 					<button
 						key={worker.id}
 						type='button'
+						data-testid={`assign-worker:${role}:${worker.id}`}
 						data-selected={selected.includes(worker.id)}
 						onClick={() => toggleWorker(worker.id)}
 					>
@@ -5954,6 +5970,163 @@ function playedCardId(payload: unknown) {
 	return typeof cardId === 'string' ? cardId : null;
 }
 
+type WorkerMovementSnapshot = {
+	id: CompanyWorker['id'];
+	role: WorkingMiddleRole;
+	type: CompanyWorkerType;
+	company: Company['id'] | null;
+	union: boolean;
+	committed: boolean;
+};
+
+type WorkerMovement = {
+	key: string;
+	kind: 'company' | 'pool' | 'union' | 'released';
+	worker: WorkerMovementSnapshot;
+	title: string;
+	detail: string;
+};
+
+const WorkerMovementFlash: React.FC<{ actionLog: LoggedAction[] }> = ({ actionLog }) => {
+	const { game, version } = useGameController();
+	const snapshot = React.useMemo(() => collectWorkerMovementSnapshot(game), [game, version]);
+	const latestAction = actionLog.at(-1);
+	const latestActionKey = latestAction ? `${latestAction.id}:${latestAction.type}` : 'none';
+	const previous = React.useRef<Map<number, WorkerMovementSnapshot> | null>(null);
+	const sequence = React.useRef(0);
+	const timers = React.useRef<number[]>([]);
+	const [movements, setMovements] = React.useState<WorkerMovement[]>([]);
+
+	React.useEffect(() => {
+		return () => {
+			for (const timer of timers.current) window.clearTimeout(timer);
+		};
+	}, []);
+
+	React.useEffect(() => {
+		const previousSnapshot = previous.current;
+		previous.current = snapshot;
+		if (!previousSnapshot) return;
+		const next = createWorkerMovements(game, previousSnapshot, snapshot, latestAction).map(movement => ({
+			...movement,
+			key: `${++sequence.current}:${movement.worker.id}:${movement.kind}`,
+		}));
+		if (!next.length) return;
+		setMovements(current => [...current, ...next].slice(-8));
+		const keys = new Set(next.map(movement => movement.key));
+		const timer = window.setTimeout(() => {
+			setMovements(current => current.filter(movement => !keys.has(movement.key)));
+		}, 2600);
+		timers.current.push(timer);
+	}, [game, latestAction, latestActionKey, snapshot]);
+
+	if (!movements.length) return null;
+	return (
+		<WorkerMovementRoot data-testid='worker-movement-flash'>
+			{movements.map((movement, index) => (
+				<WorkerMovementToast
+					key={movement.key}
+					role={movement.worker.role}
+					type={movement.worker.type}
+					data-kind={movement.kind}
+					style={{ '--i': index } as React.CSSProperties}
+				>
+					<WorkerMovementToken role={movement.worker.role} type={movement.worker.type} data-kind={movement.kind}>
+						<WorkerIcon role={movement.worker.role} type={movement.worker.type} height={1.05} />
+					</WorkerMovementToken>
+					<div>
+						<span>{movement.title}</span>
+						<strong>{movement.detail}</strong>
+					</div>
+				</WorkerMovementToast>
+			))}
+		</WorkerMovementRoot>
+	);
+};
+
+function collectWorkerMovementSnapshot(game: ReturnType<typeof useGameController>['game']) {
+	const workers = new Map<number, WorkerMovementSnapshot>();
+	for (const role of workerMovementRoles) {
+		if (!game.activeRoleNames.includes(role)) continue;
+		for (const worker of game.data.roles[role].data.workers) {
+			workers.set(worker.id, {
+				id: worker.id,
+				role,
+				type: worker.type,
+				company: worker.company ?? null,
+				union: !!worker.union,
+				committed: !!worker.committed,
+			});
+		}
+	}
+	return workers;
+}
+
+function createWorkerMovements(
+	game: ReturnType<typeof useGameController>['game'],
+	before: Map<number, WorkerMovementSnapshot>,
+	after: Map<number, WorkerMovementSnapshot>,
+	latestAction: LoggedAction | undefined,
+) {
+	const setupRound = latestAction?.type === 'game:roundStart';
+	const movements: Omit<WorkerMovement, 'key'>[] = [];
+	for (const worker of after.values()) {
+		const previousWorker = before.get(worker.id);
+		if (!previousWorker) {
+			const destination = worker.company
+				? companyMovementName(game, worker.company)
+				: worker.union
+					? 'trade union'
+					: 'workpool';
+			movements.push({
+				kind: worker.company ? 'company' : worker.union ? 'union' : 'pool',
+				worker,
+				title: setupRound ? 'Immigration / setup' : 'New worker',
+				detail: `${roleLabels[worker.role]} ${workerTypeLabel(worker.type)} -> ${destination}`,
+			});
+			continue;
+		}
+		if (previousWorker.company !== worker.company || previousWorker.union !== worker.union) {
+			if (worker.company) {
+				movements.push({
+					kind: 'company',
+					worker,
+					title: 'Worker assigned',
+					detail: `${roleLabels[worker.role]} ${workerTypeLabel(worker.type)} -> ${companyMovementName(game, worker.company)}`,
+				});
+			} else if (worker.union) {
+				movements.push({
+					kind: 'union',
+					worker,
+					title: 'Union ready',
+					detail: `${roleLabels[worker.role]} ${workerTypeLabel(worker.type)} -> trade union`,
+				});
+			} else if (previousWorker.company || previousWorker.union) {
+				movements.push({
+					kind: 'released',
+					worker,
+					title: 'Worker returned',
+					detail: `${roleLabels[worker.role]} ${workerTypeLabel(worker.type)} -> workpool`,
+				});
+			}
+			continue;
+		}
+		if (previousWorker.type !== worker.type && !worker.company && !worker.union) {
+			movements.push({
+				kind: 'pool',
+				worker,
+				title: 'Worker trained',
+				detail: `${roleLabels[worker.role]} ${workerTypeLabel(previousWorker.type)} -> ${workerTypeLabel(worker.type)}`,
+			});
+		}
+	}
+	return movements.slice(0, 8);
+}
+
+function companyMovementName(game: ReturnType<typeof useGameController>['game'], companyId: Company['id']) {
+	return game.getCompanyDefinition(companyId).name;
+}
+
 const PhaseReviewPanel: React.FC<{ events: PhaseEvent[]; open: boolean; onClose: () => void }> = ({
 	events,
 	open,
@@ -7193,6 +7366,7 @@ const WorkerSlots = styled.div`
 `;
 
 const WorkerDot = styled.span<{ type: CompanyWorkerType }>`
+	position: relative;
 	width: 1.14rem;
 	height: 1.14rem;
 	display: inline-flex;
@@ -7204,6 +7378,7 @@ const WorkerDot = styled.span<{ type: CompanyWorkerType }>`
 	color: ${colors.text};
 	font-size: 0.5rem;
 	font-weight: 800;
+	will-change: transform;
 	transition: transform 160ms ease;
 
 	&[data-filled='false'] {
@@ -7222,7 +7397,20 @@ const WorkerDot = styled.span<{ type: CompanyWorkerType }>`
 		border-color: rgba(255, 255, 255, 0.86);
 		background: ${p => colors.worker[p.type]};
 		color: #111;
-		animation: workerDrop 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+		box-shadow:
+			0 5px 12px rgba(0, 0, 0, 0.3),
+			inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+		animation: workerDrop 420ms cubic-bezier(0.18, 0.9, 0.2, 1);
+	}
+
+	&[data-filled='true']::after {
+		content: '';
+		position: absolute;
+		inset: -0.24rem;
+		border: 1px solid rgba(255, 255, 255, 0.68);
+		border-radius: 999px;
+		animation: workerRipple 620ms ease-out forwards;
+		pointer-events: none;
 	}
 
 	&[data-optional='true'] {
@@ -7235,12 +7423,27 @@ const WorkerDot = styled.span<{ type: CompanyWorkerType }>`
 
 	@keyframes workerDrop {
 		from {
-			transform: translateY(-8px) scale(0.8);
+			transform: translateY(-12px) scale(0.7) rotate(-14deg);
 			opacity: 0.2;
+		}
+		65% {
+			transform: translateY(2px) scale(1.1) rotate(3deg);
+			opacity: 1;
 		}
 		to {
 			transform: translateY(0) scale(1);
 			opacity: 1;
+		}
+	}
+
+	@keyframes workerRipple {
+		from {
+			opacity: 0.92;
+			transform: scale(0.68);
+		}
+		to {
+			opacity: 0;
+			transform: scale(1.8);
 		}
 	}
 `;
@@ -8655,6 +8858,120 @@ const PlayedCardRoot = styled.div<{ role: RoleName }>`
 		100% {
 			opacity: 0;
 			transform: translateX(-50%) translateY(-32px) scale(0.96) rotate(2deg);
+		}
+	}
+`;
+
+const WorkerMovementRoot = styled.div`
+	position: absolute;
+	left: 50%;
+	bottom: 5.75rem;
+	z-index: 38;
+	width: min(25rem, calc(100vw - 28rem));
+	display: grid;
+	gap: 0.32rem;
+	transform: translateX(-50%);
+	pointer-events: none;
+`;
+
+const WorkerMovementToast = styled.div<{ role: WorkingMiddleRole; type: CompanyWorkerType }>`
+	--worker-move-delay: calc(var(--i) * 58ms);
+	display: grid;
+	grid-template-columns: 2.2rem minmax(0, 1fr);
+	align-items: center;
+	gap: 0.48rem;
+	padding: 0.36rem 0.46rem;
+	border: 1px solid rgba(${p => colorsRGBA.role[p.role]}, 0.48);
+	border-radius: 7px;
+	background: rgba(10, 12, 18, 0.94);
+	box-shadow:
+		0 18px 48px rgba(0, 0, 0, 0.36),
+		inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+	animation: workerMovementToast 2500ms cubic-bezier(0.2, 0.8, 0.2, 1) var(--worker-move-delay) forwards;
+
+	&[data-kind='company'] {
+		border-color: rgba(${p => colorsRGBA.worker[p.type]}, 0.72);
+	}
+
+	&[data-kind='union'] {
+		border-color: rgba(${colorsRGBA.role.workingClass}, 0.76);
+	}
+
+	&[data-kind='released'] {
+		border-color: rgba(255, 255, 255, 0.28);
+	}
+
+	div {
+		min-width: 0;
+		display: grid;
+		gap: 0.08rem;
+	}
+
+	span,
+	strong {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	span {
+		color: ${p => colors.role[p.role]};
+		font-size: 0.52rem;
+		font-weight: 900;
+		text-transform: uppercase;
+	}
+
+	strong {
+		color: ${colors.text};
+		font-size: 0.68rem;
+	}
+
+	@keyframes workerMovementToast {
+		0% {
+			opacity: 0;
+			transform: translateY(26px) scale(0.92);
+		}
+		12% {
+			opacity: 1;
+			transform: translateY(0) scale(1.02);
+		}
+		74% {
+			opacity: 1;
+			transform: translateY(calc(var(--i) * -2px)) scale(1);
+		}
+		100% {
+			opacity: 0;
+			transform: translateY(-42px) scale(0.96);
+		}
+	}
+`;
+
+const WorkerMovementToken = styled.div<{ role: WorkingMiddleRole; type: CompanyWorkerType }>`
+	width: 2.1rem;
+	height: 2.1rem;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 999px;
+	background: ${p => colors.worker[p.type]};
+	box-shadow:
+		0 0 0 2px rgba(${p => colorsRGBA.role[p.role]}, 0.7),
+		0 10px 24px rgba(0, 0, 0, 0.35);
+	animation: workerMovementToken 720ms cubic-bezier(0.18, 0.9, 0.2, 1) var(--worker-move-delay) both;
+
+	&[data-kind='released'] {
+		background: rgba(255, 255, 255, 0.2);
+	}
+
+	@keyframes workerMovementToken {
+		0% {
+			transform: translateY(16px) rotate(-18deg) scale(0.65);
+		}
+		62% {
+			transform: translateY(-6px) rotate(4deg) scale(1.12);
+		}
+		100% {
+			transform: translateY(0) rotate(0deg) scale(1);
 		}
 	}
 `;
