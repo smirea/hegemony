@@ -406,6 +406,14 @@ export default class Game {
 	settleWorkerPlacement() {
 		this.clearInvalidStrikeTokens();
 		this.enforceWorkingClassUnionRequirements();
+		this.clearResolvedDemonstration();
+	}
+
+	private clearResolvedDemonstration() {
+		const workingClass = this.data.roles.workingClass;
+		if (workingClass.data.demonstration && !workingClass.canDemonstrate()) {
+			workingClass.data.demonstration = false;
+		}
 	}
 
 	private clearInvalidStrikeTokens() {
@@ -535,6 +543,7 @@ export default class Game {
 	}
 
 	produceGoodsAndServices() {
+		this.resolveDemonstrationPenalty();
 		this.data.roles.workingClass.data.resources.influence.add(
 			this.data.roles.workingClass.data.workers.filter(worker => worker.union).length,
 		);
@@ -546,6 +555,69 @@ export default class Game {
 		}
 		for (const role of [this.data.roles.workingClass, this.data.roles.middleClass]) {
 			for (const worker of role.data.workers) worker.committed = false;
+		}
+	}
+
+	getDemonstrationPenaltyTotal() {
+		const workers = this.data.roles.workingClass.data.workers;
+		return (
+			workers.filter(worker => !worker.company && !worker.union).length + workers.filter(worker => worker.union).length
+		);
+	}
+
+	getDemonstrationPenaltyCapacity(roleName: RoleNameNoWorkingClass) {
+		const capacity = roleName === RoleEnum.capitalist ? 12 : roleName === RoleEnum.middleClass ? 8 : 9;
+		return Math.max(0, capacity - this.data.roles[roleName].data.companies.length);
+	}
+
+	getDefaultDemonstrationPenalty() {
+		let remaining = Math.min(
+			this.getDemonstrationPenaltyTotal(),
+			this.activeRoleNames
+				.filter((roleName): roleName is RoleNameNoWorkingClass => roleName !== RoleEnum.workingClass)
+				.reduce((sum, roleName) => sum + this.getDemonstrationPenaltyCapacity(roleName), 0),
+		);
+		const allocation: Partial<Record<RoleNameNoWorkingClass, number>> = {};
+		const targets = this.activeRoleNames
+			.filter((roleName): roleName is RoleNameNoWorkingClass => roleName !== RoleEnum.workingClass)
+			.toSorted(
+				(a, b) =>
+					this.data.roles[b].data.score - this.data.roles[a].data.score ||
+					this.getDemonstrationPenaltyCapacity(b) - this.getDemonstrationPenaltyCapacity(a) ||
+					a.localeCompare(b),
+			);
+		for (const roleName of targets) {
+			const amount = Math.min(remaining, this.getDemonstrationPenaltyCapacity(roleName));
+			if (amount > 0) allocation[roleName] = amount;
+			remaining -= amount;
+			if (remaining <= 0) break;
+		}
+		return allocation;
+	}
+
+	resolveDemonstrationPenalty(allocation = this.getDefaultDemonstrationPenalty()) {
+		const workingClass = this.data.roles.workingClass;
+		if (!workingClass.data.demonstration) return;
+		const activeTargets = this.activeRoleNames.filter(
+			(roleName): roleName is RoleNameNoWorkingClass => roleName !== RoleEnum.workingClass,
+		);
+		const maxLoss = Math.min(
+			this.getDemonstrationPenaltyTotal(),
+			activeTargets.reduce((sum, roleName) => sum + this.getDemonstrationPenaltyCapacity(roleName), 0),
+		);
+		const total = Object.values(allocation).reduce((sum, amount) => sum + (amount ?? 0), 0);
+		const validTargets = Object.entries(allocation).every(([roleName, amount]) => {
+			if (!amount) return true;
+			if (!activeTargets.includes(roleName as RoleNameNoWorkingClass)) return false;
+			if (!Number.isInteger(amount) || amount < 0) return false;
+			return amount <= this.getDemonstrationPenaltyCapacity(roleName as RoleNameNoWorkingClass);
+		});
+		if (!validTargets || total !== maxLoss) throw new Error('invalid demonstration penalty allocation');
+
+		workingClass.data.demonstration = false;
+		workingClass.data.resources.influence.add(1);
+		for (const [roleName, amount] of Object.entries(allocation) as Array<[RoleNameNoWorkingClass, number]>) {
+			this.data.roles[roleName].data.score -= amount;
 		}
 	}
 

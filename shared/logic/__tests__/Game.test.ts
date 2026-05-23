@@ -241,6 +241,53 @@ describe('full game flow', () => {
 		expect(company.strike).toBe(false);
 	});
 
+	test('resolves demonstration pressure during production', async () => {
+		game = await initGame();
+		addWorkers(5, { committed: false, company: null });
+		game.data.roles.workingClass.data.demonstration = true;
+		game.data.roles.capitalist.data.score = 20;
+		game.data.roles.middleClass.data.score = 12;
+		game.data.roles.state.data.score = 8;
+
+		game.produceGoodsAndServices();
+
+		expect(game.data.roles.workingClass.data.demonstration).toBe(false);
+		expect(game.data.roles.workingClass.data.resources.influence.value).toBe(1);
+		expect(game.data.roles.capitalist.data.score).toBe(15);
+		expect(game.data.roles.middleClass.data.score).toBe(12);
+		expect(game.data.roles.state.data.score).toBe(8);
+	});
+
+	test('caps demonstration VP loss by empty company spaces', async () => {
+		game = await initGame();
+		addWorkers(20, { committed: false, company: null });
+		game.data.roles.workingClass.data.demonstration = true;
+		game.data.roles.capitalist.data.score = 20;
+		game.data.roles.middleClass.data.score = 20;
+		game.data.roles.state.data.score = 20;
+		game.data.roles.capitalist.data.companies = Array.from({ length: 12 }, (_, index) => ({
+			id: `full-cap-${index}`,
+			workers: [],
+			wages: 'l1',
+		}));
+
+		game.resolveDemonstrationPenalty();
+
+		expect(game.data.roles.capitalist.data.score).toBe(20);
+		expect(game.data.roles.middleClass.data.score).toBe(14);
+		expect(game.data.roles.state.data.score).toBe(13);
+		expect(game.data.roles.workingClass.data.demonstration).toBe(false);
+	});
+
+	test('clears demonstration when labor pressure is no longer high enough', async () => {
+		game = await initGame();
+		game.data.roles.workingClass.data.demonstration = true;
+
+		game.settleWorkerPlacement();
+
+		expect(game.data.roles.workingClass.data.demonstration).toBe(false);
+	});
+
 	test('caps State production at public storage capacity', async () => {
 		game = await initGame();
 		const company = game.data.roles.state.company('s1');
