@@ -643,6 +643,20 @@ export function createSellToForeignMarket(role: MiddleClassRole | CapitalistRole
 	return {
 		sellToForeignMarket: createAction({
 			playerInputSchema: z.record(TradeableResourceSchema, z.tuple([z.boolean(), z.boolean()])),
+			validateInput: toSell => {
+				const card = role.game.foreignMarketCard;
+				const selectedResources = objectEntries(toSell).map(([resource, [used1, used2]]) => {
+					const count = (used1 ? card[resource][0].resources : 0) + (used2 ? card[resource][1].resources : 0);
+					return { resource, count };
+				});
+				return [
+					['hasSale', selectedResources.some(item => item.count > 0)],
+					[
+						'hasResources',
+						selectedResources.every(item => item.count <= getForeignMarketSaleAvailable(role, item.resource)),
+					],
+				];
+			},
 			run(toSell) {
 				const card = role.game.foreignMarketCard;
 				const remove = (resource: TradeableResource, count: number) => {
@@ -668,4 +682,12 @@ export function createSellToForeignMarket(role: MiddleClassRole | CapitalistRole
 			},
 		}),
 	};
+}
+
+function getForeignMarketSaleAvailable(
+	role: MiddleClassRole | CapitalistRole | StateRole,
+	resource: TradeableResource,
+) {
+	if (role.id === RoleEnum.middleClass) return role.data.producedResources[resource].value;
+	return role.data.resources[resource].value;
 }

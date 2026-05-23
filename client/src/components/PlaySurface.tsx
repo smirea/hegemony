@@ -4766,30 +4766,49 @@ const ForeignMarketAction: React.FC<{ role: RoleName; safe: (fn: () => void) => 
 	const { game, performTurnAction } = useGameController();
 	const rows = exportAnalytics(game);
 	const [selection, setSelection] = React.useState<Record<string, boolean>>({});
+	const selectedTotals = Object.fromEntries(
+		tradeableResources.map(resource => [
+			resource,
+			rows.filter(row => row.resource === resource && selection[row.key]).reduce((sum, row) => sum + row.resources, 0),
+		]),
+	) as Record<TradeableResource, number>;
 	const payload = Object.fromEntries(
 		tradeableResources.map(resource => [resource, [!!selection[`${resource}:0`], !!selection[`${resource}:1`]]]),
 	);
+	const canSell = Object.values(selection).some(Boolean);
 	return (
 		<ActionSection>
 			<SectionTitle>Foreign Market</SectionTitle>
 			<TransactionPicker>
-				{rows.map(row => (
-					<button
-						key={row.key}
-						type='button'
-						data-selected={selection[row.key]}
-						onClick={() => setSelection(current => ({ ...current, [row.key]: !current[row.key] }))}
-					>
-						<ResourceIcon name={row.resource} height={0.9} />
-						{row.resources}
-						{'->'}
-						{row.money}
-					</button>
-				))}
+				{rows.map(row => {
+					const selected = !!selection[row.key];
+					const available = getForeignMarketSaleAvailable(game, role, row.resource);
+					const disabled = !selected && selectedTotals[row.resource] + row.resources > available;
+					return (
+						<button
+							key={row.key}
+							type='button'
+							data-selected={selected}
+							disabled={disabled}
+							onClick={() => setSelection(current => ({ ...current, [row.key]: !current[row.key] }))}
+						>
+							<ResourceIcon name={row.resource} height={0.9} />
+							<span>
+								{row.resources}
+								{'->'}
+								{row.money}
+							</span>
+							<small>
+								#{row.rank} · have {available}
+							</small>
+						</button>
+					);
+				})}
 			</TransactionPicker>
 			<ButtonRow>
 				<button
 					type='button'
+					disabled={!canSell}
 					onClick={() => safe(() => performTurnAction(`${role}:sellToForeignMarket` as any, payload as any))}
 				>
 					Sell Selected
@@ -4798,6 +4817,17 @@ const ForeignMarketAction: React.FC<{ role: RoleName; safe: (fn: () => void) => 
 		</ActionSection>
 	);
 };
+
+function getForeignMarketSaleAvailable(
+	game: ReturnType<typeof useGameController>['game'],
+	role: RoleName,
+	resource: TradeableResource,
+) {
+	if (role === RoleEnum.middleClass) return game.data.roles.middleClass.data.producedResources[resource].value;
+	if (role === RoleEnum.capitalist || role === RoleEnum.state)
+		return game.data.roles[role].data.resources[resource].value;
+	return 0;
+}
 
 const CapitalistActions: React.FC<{ safe: (fn: () => void) => void }> = ({ safe }) => {
 	const { game, performTurnAction } = useGameController();
@@ -7153,9 +7183,9 @@ const TransactionPicker = styled.div`
 	margin-bottom: 0.28rem;
 
 	button {
-		display: flex;
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
 		align-items: center;
-		justify-content: center;
 		gap: 0.16rem;
 		border: 1px solid rgba(255, 255, 255, 0.12);
 		border-radius: 4px;
@@ -7163,6 +7193,23 @@ const TransactionPicker = styled.div`
 		color: ${colors.textMuted};
 		padding: 0.2rem;
 		font-size: 0.56rem;
+		text-align: left;
+	}
+
+	button:disabled {
+		opacity: 0.42;
+	}
+
+	button span {
+		color: ${colors.text};
+		font-weight: 850;
+	}
+
+	button small {
+		grid-column: 2;
+		color: ${colors.textMuted};
+		font-size: 0.45rem;
+		font-weight: 750;
 	}
 
 	button[data-selected='true'] {

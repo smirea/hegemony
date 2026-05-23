@@ -599,6 +599,26 @@ describe('createSellCompany', () => {
 });
 
 describe('createSellForeignMarketCard', () => {
+	test('validateInput:hasSale', async () => {
+		addInput('capitalist:sellToForeignMarket', {
+			food: [false, false],
+			luxury: [false, false],
+			healthcare: [false, false],
+			education: [false, false],
+		});
+		await expect(nextAndTick('capitalist:sellToForeignMarket')).rejects.toThrow(/hasSale/);
+	});
+
+	test('validateInput:hasResources', async () => {
+		addInput('capitalist:sellToForeignMarket', {
+			food: [false, true],
+			luxury: [false, false],
+			healthcare: [false, false],
+			education: [false, false],
+		});
+		await expect(nextAndTick('capitalist:sellToForeignMarket')).rejects.toThrow(/hasResources/);
+	});
+
 	test('run', async () => {
 		cap.data.resources.food.add(10);
 		cap.data.resources.luxury.add(10);
