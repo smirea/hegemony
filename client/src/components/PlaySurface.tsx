@@ -4060,26 +4060,45 @@ const UseServices: React.FC<{ role: WorkingMiddleRole; safe: (fn: () => void) =>
 	const { game, performTurnAction } = useGameController();
 	const workers = game.data.roles[role].data.workers;
 	const availableWorkers = game.data.roles[role].data.availableWorkers;
-	const healthcareWorkerTypes = Object.values(WorkerTypeEnum).filter(
-		item => item !== WorkerTypeEnum.unskilled && availableWorkers[item] > 0,
+	const skilledWorkerTypes = Object.values(WorkerTypeEnum).filter(
+		(item): item is CompanyWorkerType => item !== WorkerTypeEnum.unskilled,
 	);
+	const healthcareWorkerTypes = skilledWorkerTypes.filter(item => availableWorkers[item] > 0);
 	const needsHealthcareWorkerType = availableWorkers.unskilled <= 0;
 	const [healthcareType, setHealthcareType] = React.useState<CompanyWorkerType>(
 		healthcareWorkerTypes[0] ?? WorkerTypeEnum.food,
 	);
 	const [workerId, setWorkerId] = React.useState(workers[0]?.id ?? 0);
 	const [type, setType] = React.useState<CompanyWorkerType>(WorkerTypeEnum.food);
+	const educationWorker = workers.find(worker => worker.id === workerId) ?? workers[0];
+	const educationTypes = skilledWorkerTypes.filter(
+		item =>
+			availableWorkers[item] > 0 &&
+			educationWorker?.type !== item &&
+			canEducateWorkerToType(game, educationWorker, item),
+	);
 	React.useEffect(() => {
 		if (healthcareWorkerTypes.length && !healthcareWorkerTypes.includes(healthcareType)) {
 			setHealthcareType(healthcareWorkerTypes[0]);
 		}
 	}, [healthcareType, healthcareWorkerTypes]);
+	React.useEffect(() => {
+		if (workers.length && !workers.some(worker => worker.id === workerId)) {
+			setWorkerId(workers[0].id);
+		}
+	}, [workerId, workers]);
+	React.useEffect(() => {
+		if (educationTypes.length && !educationTypes.includes(type)) {
+			setType(educationTypes[0]);
+		}
+	}, [educationTypes, type]);
 	return (
 		<ActionSection>
 			<SectionTitle>Needs</SectionTitle>
 			<ButtonRow>
 				<button
 					type='button'
+					disabled={needsHealthcareWorkerType && healthcareWorkerTypes.length === 0}
 					onClick={() =>
 						safe(() =>
 							performTurnAction(
@@ -4119,16 +4138,15 @@ const UseServices: React.FC<{ role: WorkingMiddleRole; safe: (fn: () => void) =>
 					))}
 				</select>
 				<select value={type} onChange={event => setType(event.target.value as CompanyWorkerType)}>
-					{Object.values(WorkerTypeEnum)
-						.filter(item => item !== WorkerTypeEnum.unskilled)
-						.map(item => (
-							<option key={item} value={item}>
-								{industryLabels[item as Industry]}
-							</option>
-						))}
+					{educationTypes.map(item => (
+						<option key={item} value={item}>
+							{industryLabels[item as Industry]}
+						</option>
+					))}
 				</select>
 				<button
 					type='button'
+					disabled={!educationWorker || educationTypes.length === 0}
 					onClick={() =>
 						safe(() => performTurnAction(`${role}:useEducation` as any, { workerId, type } as any, 'Use Education'))
 					}
@@ -4139,6 +4157,19 @@ const UseServices: React.FC<{ role: WorkingMiddleRole; safe: (fn: () => void) =>
 		</ActionSection>
 	);
 };
+
+function canEducateWorkerToType(
+	game: ReturnType<typeof useGameController>['game'],
+	worker: CompanyWorker | undefined,
+	type: CompanyWorkerType,
+) {
+	if (!worker || type === WorkerTypeEnum.unskilled || worker.type === type) return false;
+	if (!worker.company) return true;
+	const { company } = game.getCompanyById(worker.company);
+	return game.canWorkersFillCompany(company.workers, company.id, {
+		workerTypes: { [worker.id]: type },
+	});
+}
 
 const CompanyActions: React.FC<{
 	role: typeof RoleEnum.middleClass | typeof RoleEnum.capitalist;

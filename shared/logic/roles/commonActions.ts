@@ -171,14 +171,34 @@ export function createUseEducation(role: WorkingClassRole | MiddleClassRole) {
 				type: CompanyWorkerTypeSchema,
 			}),
 			condition: () => [['hasEducation', role.data.resources.education.value >= role.getPopulation()]],
-			validateInput: ({ type }) => [['hasAvailableWorkers', role.data.availableWorkers[type] > 0]],
+			validateInput: ({ workerId, type }) => {
+				const worker = role.worker(workerId, { safe: true });
+				return [
+					['workerExists', !!worker],
+					['skilledWorkerType', type !== WorkerTypeEnum.unskilled],
+					['isDifferentWorkerType', !!worker && worker.type !== type],
+					['hasAvailableWorkers', role.data.availableWorkers[type] > 0],
+					[
+						'workerCanRemainAssigned',
+						!worker?.company ||
+							role.game.canWorkersFillCompany(
+								role.game.getCompanyById(worker.company).company.workers,
+								worker.company,
+								{
+									workerTypes: { [worker.id]: type },
+								},
+							),
+					],
+				];
+			},
 			run: ({ workerId, type }) => {
+				const worker = role.worker(workerId);
+				const previousType = worker.type;
 				role.increaseProsperity();
 				role.data.resources.education.remove(role.getPopulation());
-				role.worker(workerId).type = type;
-				// @todo: edge-case when there are no more skilled workers
+				worker.type = type;
 				--role.data.availableWorkers[type];
-				++role.data.availableWorkers.unskilled;
+				++role.data.availableWorkers[previousType];
 			},
 		}),
 	};

@@ -42,6 +42,7 @@ import loanCards, { type LoanCard } from './cards/loanCards';
 
 type RunContextNoRole = Omit<RunContext<RoleName>, 'currentRole'>;
 type AssignWorkersOptions = { maxWorkers?: number };
+type WorkerFitOptions = { workerTypes?: Partial<Record<CompanyWorker['id'], CompanyWorkerType>> };
 
 const getDefaultDecks = (): GameState['board']['decks'] => ({
 	foreignMarketDeck: new Deck('foreign market', defaultForeignMarketCards),
@@ -304,13 +305,17 @@ export default class Game {
 		return this.data.roles[roleName].data.companies.filter(company => this.isCompanyOperationalFor(company)).length;
 	}
 
-	canWorkersFillCompany(workerIds: CompanyWorker['id'][], companyId: Company['id']) {
+	canWorkersFillCompany(workerIds: CompanyWorker['id'][], companyId: Company['id'], options: WorkerFitOptions = {}) {
 		const def = this.getCompanyDefinition(companyId);
 		const slots = def.workers;
 		const requiredSlots = slots.filter(slot => !slot.optional);
 		if (workerIds.length < requiredSlots.length || workerIds.length > slots.length) return false;
 
-		const workers = workerIds.map(id => this.getWorkerById(id).worker);
+		const workers = workerIds.map(id => {
+			const worker = this.getWorkerById(id).worker;
+			const type = options.workerTypes?.[id] ?? worker.type;
+			return type === worker.type ? worker : { ...worker, type };
+		});
 		const used = new Set<number>();
 		const matchSlot = (worker: CompanyWorker, slot: CompanyCard['workers'][number]) => {
 			if (!slot.roles.includes(worker.role)) return false;

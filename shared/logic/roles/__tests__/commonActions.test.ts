@@ -1,7 +1,8 @@
-import { createGameUtils } from 'shared/logic/__tests__/testUtils';
+import { createGameUtils, createTestCompanyCard } from 'shared/logic/__tests__/testUtils';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { CompanyWorkerTypeSchema, WorkerTypeEnum } from 'shared/logic/types';
 import _ from 'lodash';
+import Deck from 'shared/logic/cards/Deck';
 
 import type MiddleClassRole from '../MiddleClassRole';
 import type Game from 'shared/logic/Game';
@@ -156,6 +157,37 @@ describe('createUseEducation', () => {
 		});
 		await expect(nextAndTick('workingClass:useEducation')).rejects.toThrow(/hasAvailableWorkers/);
 	});
+	test('validateInput:skilledWorkerType', async () => {
+		wc.data.resources.education.add(5);
+		wc.data.workers.push({
+			id: 0,
+			type: 'healthcare',
+			role: 'workingClass',
+			company: null,
+			committed: false,
+		});
+		addInput('workingClass:useEducation', {
+			workerId: 0,
+			type: WorkerTypeEnum.unskilled,
+		});
+		await expect(nextAndTick('workingClass:useEducation')).rejects.toThrow(/skilledWorkerType/);
+	});
+	test('validateInput:workerCanRemainAssigned', async () => {
+		const card = createTestCompanyCard({
+			id: 'c-skilled-food',
+			workers: [{ roles: ['workingClass'], type: 'food' }],
+		});
+		cap.data.companyDeck = new Deck('test:capitalist companies', [card]);
+		cap.data.companies.push({ id: card.id, workers: [], wages: 'l1' });
+		wc.data.resources.education.add(5);
+		const [workerId] = addWorkers(1, { type: WorkerTypeEnum.food, committed: false, company: null });
+		game.assignWorkers([{ target: 'company', companyId: card.id, workerId }]);
+		addInput('workingClass:useEducation', {
+			workerId,
+			type: WorkerTypeEnum.healthcare,
+		});
+		await expect(nextAndTick('workingClass:useEducation')).rejects.toThrow(/workerCanRemainAssigned/);
+	});
 	test('run', async () => {
 		wc.data.resources.education.add(5);
 		wc.data.workers.push({
@@ -176,6 +208,27 @@ describe('createUseEducation', () => {
 		expect(wc.data.workers[0].type).toEqual(CompanyWorkerTypeSchema.enum.healthcare);
 		expect(wc.data.availableWorkers.unskilled).toEqual(11);
 		expect(wc.data.availableWorkers.healthcare).toEqual(9);
+	});
+	test('run - skilled worker retarget returns previous type to supply', async () => {
+		const card = createTestCompanyCard({
+			id: 'c-unskilled-slot',
+			workers: [{ roles: ['workingClass'], type: 'unskilled' }],
+		});
+		cap.data.companyDeck = new Deck('test:capitalist companies', [card]);
+		cap.data.companies.push({ id: card.id, workers: [], wages: 'l1' });
+		wc.data.resources.education.add(5);
+		const [workerId] = addWorkers(1, { type: WorkerTypeEnum.healthcare, committed: false, company: null });
+		game.assignWorkers([{ target: 'company', companyId: card.id, workerId }]);
+		addInput('workingClass:useEducation', {
+			workerId,
+			type: WorkerTypeEnum.food,
+		});
+		await nextAndTick('workingClass:useEducation');
+		expect(wc.worker(workerId).type).toEqual(WorkerTypeEnum.food);
+		expect(wc.worker(workerId).company).toEqual(card.id);
+		expect(wc.data.availableWorkers.healthcare).toEqual(11);
+		expect(wc.data.availableWorkers.food).toEqual(9);
+		expect(wc.data.availableWorkers.unskilled).toEqual(10);
 	});
 });
 
