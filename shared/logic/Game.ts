@@ -474,12 +474,16 @@ export default class Game {
 		role.data.resources[resource].add(Math.min(amount, available));
 	}
 
-	private getStateResourceCapacity(resource: CompanyTradeableResource) {
+	getStateResourceCapacity(resource: CompanyTradeableResource) {
 		const production = this.data.roles.state.data.companies.reduce((sum, company) => {
 			const def = this.getCompanyDefinition(company.id);
 			return def.industry === resource ? sum + def.production : sum;
 		}, 0);
 		return production + 6;
+	}
+
+	getStateResourceAvailable(resource: CompanyTradeableResource) {
+		return Math.max(0, this.getStateResourceCapacity(resource) - this.data.roles.state.data.resources[resource].value);
 	}
 
 	private payCompanyWages(ownerName: RoleNameNoWorkingClass, company: Company) {

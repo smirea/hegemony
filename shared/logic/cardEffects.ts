@@ -5,6 +5,7 @@ import {
 	RoleEnum,
 	WorkerTypeEnum,
 	type CompanyCard,
+	type CompanyTradeableResource,
 	type CompanyWorker,
 	type CompanyWorkerType,
 	type PolicyName,
@@ -378,6 +379,9 @@ function applyResourceEffect(
 		target: effect.target,
 		source: effect.source,
 	});
+	if (effect.action === 'buy' && amount > resourceTargetStorageLimit(game, roleName, effect, resource)) {
+		return [result(effect, targets, amount, false, 'state storage full')];
+	}
 
 	if (
 		effect.action === 'provide' ||
@@ -1144,11 +1148,28 @@ function resourceSourceSplitLimit(
 		source: effect.source,
 	});
 	const available = sources.reduce((total, source) => total + resourceAvailable(game, source, resource), 0);
-	return Math.max(0, Math.min(limit, available));
+	const targetStorage = resourceTargetStorageLimit(game, roleName, effect, resource);
+	return Math.max(0, Math.min(limit, available, targetStorage));
 }
 
 function resourceAvailable(game: Game, roleName: RoleName, resource: Resource) {
 	return game.data.roles[roleName].data.resources[resource]?.value ?? 0;
+}
+
+function resourceTargetStorageLimit(
+	game: Game,
+	roleName: RoleName,
+	effect: Extract<StateEffect, { type: 'resource' }>,
+	resource: Resource,
+) {
+	if (!isStateStorageResource(resource)) return Number.POSITIVE_INFINITY;
+	const targets = resolveTargetRoles(game, roleName, effect.target);
+	const targetRoles = targets.length ? targets : [roleName];
+	return targetRoles.includes(RoleEnum.state) ? game.getStateResourceAvailable(resource) : Number.POSITIVE_INFINITY;
+}
+
+function isStateStorageResource(resource: Resource): resource is CompanyTradeableResource {
+	return resource !== ResourceEnum.money;
 }
 
 function roleCanPriceResource(game: Game, roleName: RoleName, resource: Resource) {

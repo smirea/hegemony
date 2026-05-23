@@ -1790,6 +1790,75 @@ test('resolves event resource purchases split across source classes', () => {
 	expect(game.data.roles.state.data.legitimacy.middleClass).toBe(legitimacy + 1);
 });
 
+test('limits State event resource purchases to available storage', () => {
+	const game = setupGame();
+	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-3-1';
+	game.data.roles.state.data.eventDeck.drawById(eventId);
+	game.data.roles.state.data.eventCards = [eventId];
+	game.data.roles.middleClass.data.resources.healthcare.add(3);
+	game.data.roles.state.data.resources.healthcare.add(game.getStateResourceAvailable(ResourceEnum.healthcare) - 1);
+
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
+	);
+	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
+		type: 'event',
+		cardId: eventId,
+	});
+
+	expect(effects[1]).toMatchObject({
+		type: 'resource',
+		action: 'buy',
+		applied: false,
+		amount: 1,
+		note: 'resource source split needs table input',
+	});
+	const rejected = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
+		type: 'resource-source-split',
+		amounts: { middleClass: 2 },
+	});
+	expect(rejected[0]).toMatchObject({
+		type: 'resource',
+		action: 'buy',
+		applied: false,
+		amount: 2,
+		note: 'resource source split exceeds limit',
+	});
+});
+
+test('rejects direct State resource buys above storage capacity', () => {
+	const game = setupGame();
+	game.data.roles.capitalist.data.resources.luxury.add(1);
+	game.data.roles.state.data.resources.luxury.add(game.getStateResourceAvailable(ResourceEnum.luxury));
+
+	const [effect] = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([
+			{
+				type: 'resource',
+				action: 'buy',
+				resource: ResourceEnum.luxury,
+				amount: 1,
+				source: RoleEnum.capitalist,
+				target: RoleEnum.state,
+			},
+		]),
+	);
+
+	expect(effect).toMatchObject({
+		type: 'resource',
+		action: 'buy',
+		applied: false,
+		amount: 1,
+		note: 'state storage full',
+	});
+	expect(game.data.roles.state.data.resources.luxury.value).toBe(game.getStateResourceCapacity(ResourceEnum.luxury));
+	expect(game.data.roles.capitalist.data.resources.luxury.value).toBeGreaterThan(0);
+});
+
 test('resolves event voting cube splits with targeted rewards', () => {
 	const game = setupGame();
 	const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-1-5';
