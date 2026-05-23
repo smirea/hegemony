@@ -8,8 +8,10 @@ import {
 	ResourceEnum,
 	RoleEnum,
 	WorkerTypeEnum,
+	type BuyGoodsAndServicesSources,
 	type Company,
 	type CompanyCard,
+	type CompanyTradeableResource,
 	type CompanyWorker,
 	type CompanyWorkerType,
 	type Industry,
@@ -61,6 +63,16 @@ const tradeableResources = [
 	ResourceEnum.healthcare,
 	ResourceEnum.education,
 ] as const;
+const buyGoodsResources = [
+	...tradeableResources,
+	ResourceEnum.influence,
+] as const satisfies readonly CompanyTradeableResource[];
+const buyGoodsSources = [
+	RoleEnum.capitalist,
+	RoleEnum.middleClass,
+	RoleEnum.state,
+	'foreign-market',
+] as const satisfies readonly BuyGoodsAndServicesSources[];
 const allResources = [
 	ResourceEnum.money,
 	ResourceEnum.food,
@@ -4015,46 +4027,247 @@ const UnionReadiness: React.FC = () => {
 };
 
 const BuyGoods: React.FC<{ role: WorkingMiddleRole; safe: (fn: () => void) => void }> = ({ role, safe }) => {
-	const { performTurnAction } = useGameController();
-	const [resource, setResource] = React.useState<Resource>(ResourceEnum.food);
-	const [source, setSource] = React.useState('capitalist');
-	const [count, setCount] = React.useState(1);
+	const { game, performTurnAction } = useGameController();
+	const [resource, setResource] = React.useState<CompanyTradeableResource>(ResourceEnum.food);
+	const [counts, setCounts] = React.useState<BuyGoodsCounts>(() => emptyBuyGoodsCounts());
+	const rawOptions = buyGoodsSources.map(source =>
+		buyGoodsSourceOption(game, role, source, resource, counts[source] ?? 0),
+	);
+	const priceRanks = rawOptions
+		.filter(option => option.canUse)
+		.map(option => option.price)
+		.toSorted((a, b) => a - b);
+	const options = rawOptions.map(option => {
+		const rank = option.canUse ? priceRanks.findIndex(price => price >= option.price) + 1 : 0;
+		return { ...option, rank, note: option.canUse && rank ? `${option.note} #${rank}` : option.note };
+	});
+	const selectedSourceCount = options.filter(option => option.count > 0).length;
+	const purchases = options
+		.filter(option => option.count > 0)
+		.map(option => ({ resource, source: option.source, count: option.count }));
+	const totalUnits = purchases.reduce((sum, item) => sum + item.count, 0);
+	const totalCost = options.reduce((sum, option) => sum + option.count * option.price, 0);
+	const moneyAvailable = game.data.roles[role].data.resources.money.value;
+	const canBuy = purchases.length > 0 && purchases.length <= 2 && totalCost <= moneyAvailable;
+
+	React.useEffect(() => {
+		setCounts(emptyBuyGoodsCounts());
+	}, [role, resource, game.data.round, game.data.turn]);
+
+	const setSourceCount = (source: BuyGoodsAndServicesSources, nextCount: number) => {
+		setCounts(current => {
+			const currentCount = current[source] ?? 0;
+			const option = buyGoodsSourceOption(game, role, source, resource, currentCount);
+			const clamped = Math.min(option.maxCount, Math.max(0, Math.floor(Number.isFinite(nextCount) ? nextCount : 0)));
+			const next = { ...current, [source]: clamped };
+			const selected = buyGoodsSources.filter(item => (next[item] ?? 0) > 0);
+			if (selected.length > 2 && currentCount === 0 && clamped > 0) return current;
+			return next;
+		});
+	};
+
 	return (
 		<ActionSection>
 			<SectionTitle>Buy Goods</SectionTitle>
-			<FormRow>
-				<select value={resource} onChange={event => setResource(event.target.value as Resource)}>
-					{[...tradeableResources, ResourceEnum.influence].map(item => (
-						<option key={item} value={item}>
-							{resourceLabels[item]}
-						</option>
-					))}
-				</select>
-				<select value={source} onChange={event => setSource(event.target.value)}>
-					<option value='capitalist'>Capitalist</option>
-					<option value='middleClass'>Middle</option>
-					<option value='state'>State</option>
-					<option value='foreign-market'>Foreign</option>
-				</select>
-				<input value={count} min={1} type='number' onChange={event => setCount(Number(event.target.value))} />
+			<BuyGoodsToolbar>
+				<label>
+					<ResourceIcon name={resource} height={0.86} />
+					<select value={resource} onChange={event => setResource(event.target.value as CompanyTradeableResource)}>
+						{buyGoodsResources.map(item => (
+							<option key={item} value={item}>
+								{resourceLabels[item]}
+							</option>
+						))}
+					</select>
+				</label>
+				<BuyGoodsTotal data-over={totalCost > moneyAvailable}>
+					<span>{totalUnits} units</span>
+					<b>Cost {totalCost}</b>
+					<small>{moneyAvailable} cash</small>
+				</BuyGoodsTotal>
 				<button
 					type='button'
+					disabled={!canBuy}
 					onClick={() =>
-						safe(() =>
+						safe(() => {
 							performTurnAction(
 								`${role}:buyGoodsAndServices` as any,
-								[{ resource, source, count }] as any,
-								`Buy ${resourceLabels[resource]}`,
-							),
-						)
+								purchases as any,
+								`Buy ${totalUnits} ${resourceLabels[resource]}`,
+							);
+							setCounts(emptyBuyGoodsCounts());
+						})
 					}
 				>
 					Buy
 				</button>
-			</FormRow>
+			</BuyGoodsToolbar>
+			<BuySourceGrid>
+				{options.map(option => {
+					const lockedBySourceLimit = option.count === 0 && selectedSourceCount >= 2;
+					const disabled = !option.canUse || lockedBySourceLimit;
+					return (
+						<BuySourceCard
+							key={option.source}
+							data-selected={option.count > 0}
+							data-disabled={disabled}
+							data-best={option.rank === 1 && option.canUse}
+						>
+							<BuySourceHeader>
+								<span>{option.label}</span>
+								<b>{option.price === 0 ? 'Free' : `${option.price}/ea`}</b>
+							</BuySourceHeader>
+							<BuySourceStats>
+								<span>
+									Stock <b>{option.availableLabel}</b>
+								</span>
+								<span>
+									Max <b>{option.maxCount}</b>
+								</span>
+							</BuySourceStats>
+							<BuySourceStepper>
+								<button
+									type='button'
+									aria-label={`${option.label} decrease ${resourceLabels[resource]}`}
+									disabled={option.count <= 0}
+									onClick={() => setSourceCount(option.source, option.count - 1)}
+								>
+									-
+								</button>
+								<input
+									type='number'
+									aria-label={`${option.label} amount ${resourceLabels[resource]}`}
+									min={0}
+									max={option.maxCount}
+									value={option.count}
+									disabled={disabled && option.count === 0}
+									onChange={event => setSourceCount(option.source, Number(event.target.value))}
+								/>
+								<button
+									type='button'
+									aria-label={`${option.label} increase ${resourceLabels[resource]}`}
+									disabled={disabled || option.count >= option.maxCount}
+									onClick={() => setSourceCount(option.source, option.count + 1)}
+								>
+									+
+								</button>
+								<button
+									type='button'
+									aria-label={`${option.label} max ${resourceLabels[resource]}`}
+									disabled={disabled || option.maxCount <= 0}
+									onClick={() => setSourceCount(option.source, option.maxCount)}
+								>
+									Max
+								</button>
+							</BuySourceStepper>
+							<BuySourceNote>{lockedBySourceLimit ? '2 sources' : option.note}</BuySourceNote>
+						</BuySourceCard>
+					);
+				})}
+			</BuySourceGrid>
 		</ActionSection>
 	);
 };
+
+type BuyGoodsCounts = Record<BuyGoodsAndServicesSources, number>;
+
+function emptyBuyGoodsCounts(): BuyGoodsCounts {
+	return {
+		[RoleEnum.capitalist]: 0,
+		[RoleEnum.middleClass]: 0,
+		[RoleEnum.state]: 0,
+		'foreign-market': 0,
+	};
+}
+
+function buyGoodsSourceOption(
+	game: ReturnType<typeof useGameController>['game'],
+	role: WorkingMiddleRole,
+	source: BuyGoodsAndServicesSources,
+	resource: CompanyTradeableResource,
+	rawCount: number,
+) {
+	const population = game.data.roles[role].getPopulation();
+	const sells = buyGoodsSourceSells(game, source, resource);
+	const available = sells ? buyGoodsSourceAvailable(game, source, resource) : 0;
+	const maxCount = Math.min(population, Number.isFinite(available) ? available : population);
+	const count = Math.min(maxCount, Math.max(0, Math.floor(Number.isFinite(rawCount) ? rawCount : 0)));
+	const price = sells ? buyGoodsSourcePrice(game, role, source, resource) : 0;
+	const note = buyGoodsSourceNote(game, role, source, resource, sells, available, maxCount, price);
+	return {
+		source,
+		label: source === 'foreign-market' ? 'Foreign' : roleLabels[source],
+		price,
+		available,
+		availableLabel: Number.isFinite(available) ? `${available}` : 'open',
+		maxCount,
+		count,
+		canUse: sells && maxCount > 0,
+		note,
+		rank: 0,
+	};
+}
+
+function buyGoodsSourceSells(
+	game: ReturnType<typeof useGameController>['game'],
+	source: BuyGoodsAndServicesSources,
+	resource: CompanyTradeableResource,
+) {
+	if (source === 'foreign-market') return resource === ResourceEnum.food || resource === ResourceEnum.luxury;
+	if (source === RoleEnum.capitalist) return resource !== ResourceEnum.influence;
+	if (source === RoleEnum.middleClass) return game.data.roles.middleClass.active && resource !== ResourceEnum.influence;
+	return true;
+}
+
+function buyGoodsSourceAvailable(
+	game: ReturnType<typeof useGameController>['game'],
+	source: BuyGoodsAndServicesSources,
+	resource: CompanyTradeableResource,
+) {
+	if (source === 'foreign-market') return Number.POSITIVE_INFINITY;
+	if (source === RoleEnum.middleClass && resource !== ResourceEnum.influence) {
+		return game.data.roles.middleClass.data.producedResources[resource].value;
+	}
+	return game.data.roles[source].data.resources[resource].value;
+}
+
+function buyGoodsSourcePrice(
+	game: ReturnType<typeof useGameController>['game'],
+	role: WorkingMiddleRole,
+	source: BuyGoodsAndServicesSources,
+	resource: CompanyTradeableResource,
+) {
+	if (source === RoleEnum.middleClass && role === RoleEnum.middleClass) return 0;
+	if (source === 'foreign-market') {
+		if (resource === ResourceEnum.food || resource === ResourceEnum.luxury) {
+			return game.getForeignMarketPrice(resource, { payTarriff: true });
+		}
+		return 0;
+	}
+	return (game.data.roles[source] as unknown as { getPrice: (resource: CompanyTradeableResource) => number }).getPrice(
+		resource,
+	);
+}
+
+function buyGoodsSourceNote(
+	game: ReturnType<typeof useGameController>['game'],
+	role: WorkingMiddleRole,
+	source: BuyGoodsAndServicesSources,
+	resource: CompanyTradeableResource,
+	sells: boolean,
+	available: number,
+	maxCount: number,
+	price: number,
+) {
+	if (!sells) return source === RoleEnum.middleClass && !game.data.roles.middleClass.active ? 'Inactive' : 'No market';
+	if (maxCount <= 0) return available <= 0 ? 'No stock' : 'Pop limit';
+	if (source === RoleEnum.middleClass && role === RoleEnum.middleClass) return 'Own stock';
+	if (source === 'foreign-market' && (resource === ResourceEnum.food || resource === ResourceEnum.luxury)) {
+		const tariff = game.getForeignMarketTariff(resource, { payTarriff: true });
+		return tariff ? `Tariff ${tariff}` : 'No tariff';
+	}
+	return price === 0 ? 'Policy free' : 'Local';
+}
 
 const UseServices: React.FC<{ role: WorkingMiddleRole; safe: (fn: () => void) => void }> = ({ role, safe }) => {
 	const { game, performTurnAction } = useGameController();
@@ -6316,6 +6529,167 @@ const FormRow = styled.div`
 	button {
 		min-width: 0;
 	}
+`;
+
+const BuyGoodsToolbar = styled.div`
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto auto;
+	gap: 0.3rem;
+	align-items: stretch;
+
+	label {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		min-width: 0;
+		padding: 0.3rem 0.38rem;
+		border: 1px solid rgba(255, 255, 255, 0.12);
+		border-radius: 4px;
+		background: rgba(255, 255, 255, 0.06);
+	}
+
+	select {
+		width: 100%;
+		min-width: 0;
+		border: 0;
+		background: transparent;
+		color: ${colors.text};
+		font-weight: 850;
+	}
+
+	button {
+		min-width: 3.6rem;
+	}
+`;
+
+const BuyGoodsTotal = styled.div`
+	display: grid;
+	align-content: center;
+	min-width: 5rem;
+	padding: 0.25rem 0.42rem;
+	border: 1px solid rgba(255, 255, 255, 0.12);
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.055);
+	text-align: right;
+
+	span,
+	small {
+		color: ${colors.textMuted};
+		font-size: 0.48rem;
+		font-weight: 750;
+	}
+
+	b {
+		color: ${colors.text};
+		font-size: 0.64rem;
+	}
+
+	&[data-over='true'] b {
+		color: ${colors.role.workingClass};
+	}
+`;
+
+const BuySourceGrid = styled.div`
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 0.28rem;
+	margin-top: 0.32rem;
+`;
+
+const BuySourceCard = styled.div`
+	display: grid;
+	gap: 0.25rem;
+	min-width: 0;
+	padding: 0.34rem;
+	border: 1px solid rgba(255, 255, 255, 0.1);
+	border-radius: 5px;
+	background: rgba(255, 255, 255, 0.04);
+	box-shadow: inset 0 0 0 1px transparent;
+	opacity: 1;
+
+	&[data-disabled='true'] {
+		opacity: 0.52;
+	}
+
+	&[data-selected='true'] {
+		border-color: rgba(255, 255, 255, 0.32);
+		background: rgba(255, 255, 255, 0.08);
+	}
+
+	&[data-best='true'] {
+		box-shadow: inset 0 0 0 1px rgba(119, 191, 142, 0.35);
+	}
+`;
+
+const BuySourceHeader = styled.div`
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.35rem;
+	min-width: 0;
+
+	span {
+		min-width: 0;
+		overflow: hidden;
+		color: ${colors.text};
+		font-size: 0.58rem;
+		font-weight: 900;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	b {
+		flex: 0 0 auto;
+		color: ${colors.role.middleClass};
+		font-size: 0.56rem;
+	}
+`;
+
+const BuySourceStats = styled.div`
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 0.22rem;
+
+	span {
+		display: flex;
+		justify-content: space-between;
+		gap: 0.2rem;
+		padding: 0.18rem 0.24rem;
+		border-radius: 3px;
+		background: rgba(0, 0, 0, 0.18);
+		color: ${colors.textMuted};
+		font-size: 0.48rem;
+		font-weight: 750;
+	}
+
+	b {
+		color: ${colors.text};
+	}
+`;
+
+const BuySourceStepper = styled.div`
+	display: grid;
+	grid-template-columns: 1.45rem minmax(0, 1fr) 1.45rem 2.3rem;
+	gap: 0.2rem;
+
+	button,
+	input {
+		width: 100%;
+		min-width: 0;
+		min-height: 1.7rem;
+		text-align: center;
+	}
+
+	button {
+		padding: 0;
+	}
+`;
+
+const BuySourceNote = styled.small`
+	min-height: 0.7rem;
+	color: ${colors.textMuted};
+	font-size: 0.48rem;
+	font-weight: 750;
 `;
 
 const PrimaryButton = styled.button`
