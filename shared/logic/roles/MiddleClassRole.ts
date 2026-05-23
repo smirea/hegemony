@@ -215,7 +215,9 @@ export default class MiddleClassRole extends AbstractRole<typeof RoleEnum.middle
 		if (resource === ResourceEnumSchema.enum.influence) {
 			this.data.resources[resource].add(count);
 		} else {
-			this.data.producedResources[resource].add(count);
+			const capacity = 8 + (this.data.storage[resource] ? 8 : 0);
+			const available = Math.max(0, capacity - this.data.producedResources[resource].value);
+			this.data.producedResources[resource].add(Math.min(count, available));
 		}
 	}
 
@@ -242,13 +244,7 @@ export default class MiddleClassRole extends AbstractRole<typeof RoleEnum.middle
 				});
 				const def = this.game.getCompanyDefinition(companyId);
 				const wages = def.wages[company.wages];
-				const produce = (count: number) => {
-					if (def.industry === ResourceEnumSchema.enum.influence) {
-						this.data.resources[def.industry].add(count);
-					} else {
-						this.data.producedResources[def.industry].add(count);
-					}
-				};
+				const produce = (count: number) => this.produce(def.industry, count);
 				produce(def.production);
 				if (uncommittedWorkingClassWorker) {
 					this.data.resources.money.remove(wages);

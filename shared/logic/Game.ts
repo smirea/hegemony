@@ -461,7 +461,17 @@ export default class Game {
 		}
 
 		const role = this.data.roles.state;
-		role.data.resources[resource].add(amount);
+		const capacity = this.getStateResourceCapacity(resource);
+		const available = Math.max(0, capacity - role.data.resources[resource].value);
+		role.data.resources[resource].add(Math.min(amount, available));
+	}
+
+	private getStateResourceCapacity(resource: CompanyTradeableResource) {
+		const production = this.data.roles.state.data.companies.reduce((sum, company) => {
+			const def = this.getCompanyDefinition(company.id);
+			return def.industry === resource ? sum + def.production : sum;
+		}, 0);
+		return production + 6;
 	}
 
 	private payCompanyWages(ownerName: RoleNameNoWorkingClass, company: Company) {

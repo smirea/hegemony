@@ -241,6 +241,19 @@ describe('full game flow', () => {
 		expect(company.strike).toBe(false);
 	});
 
+	test('caps State production at public storage capacity', async () => {
+		game = await initGame();
+		const company = game.data.roles.state.company('s1');
+		const workers = addWorkers(3, { committed: false, company: null });
+		game.assignWorkers(workers.map(workerId => ({ target: 'company', companyId: company.id, workerId })));
+		game.data.roles.state.data.resources.money.add(100);
+		game.data.roles.state.data.resources.food.add(11);
+
+		game.produceCompanyById(company.id);
+
+		expect(game.data.roles.state.data.resources.food.value).toBe(12);
+	});
+
 	test('buys food from local sellers during Cover Needs before using the foreign market', async () => {
 		game = await initGame([RoleEnum.capitalist, RoleEnum.workingClass]);
 		game.data.board.policies.foreignTrade = 0;

@@ -82,6 +82,13 @@ describe('produce', () => {
 		expect(mc.data.resources.food.value).toBe(0);
 		expect(mc.data.producedResources.food.value).toBe(1);
 	});
+	test('caps stored goods at board capacity', () => {
+		mc.produce('food', 20);
+		expect(mc.data.producedResources.food.value).toBe(8);
+		mc.data.storage.food = true;
+		mc.produce('food', 20);
+		expect(mc.data.producedResources.food.value).toBe(16);
+	});
 	test('influence', () => {
 		mc.produce('influence', 1);
 		expect(mc.data.resources.influence.value).toBe(1);
