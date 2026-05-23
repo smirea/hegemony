@@ -14,6 +14,7 @@ import {
 	PolicyEnum,
 	ResourceEnum,
 	RoleEnum,
+	type Company,
 	type CompanyWorkerType,
 	type GamePhase,
 	type Resource,
@@ -37,6 +38,7 @@ import {
 
 type TurnActionInput<T extends ActionEventName> = T extends keyof PlayerInput ? PlayerInput[T] : never;
 type DemonstrationAllocation = Partial<Record<RoleNameNoWorkingClass, number>>;
+type MarketRefreshRole = typeof RoleEnum.middleClass | typeof RoleEnum.capitalist;
 
 interface ManualAdjustment {
 	role: RoleName;
@@ -100,6 +102,7 @@ interface GameController {
 	) => void;
 	manualAdjust: (adjustment: ManualAdjustment) => void;
 	chooseMiddleClassSetupWorker: (type: CompanyWorkerType) => void;
+	refreshCompanyMarket: (role: MarketRefreshRole, discardIds: Company['id'][]) => void;
 	finishCurrentRole: () => void;
 	autoPlayFullGame: () => void;
 	runProduction: (demonstrationAllocation?: DemonstrationAllocation) => void;
@@ -665,6 +668,21 @@ function useGameControllerValue(): GameController {
 		[appendLog, game, publishRoomState],
 	);
 
+	const refreshCompanyMarket = React.useCallback(
+		(roleName: MarketRefreshRole, discardIds: Company['id'][]) => {
+			game.data.roles[roleName].refreshCompanyMarket(discardIds);
+			appendLog({
+				type: `${roleName}:refreshMarket`,
+				role: roleName,
+				label: discardIds.length ? `Refresh ${discardIds.length} market cards` : 'Keep market',
+				payload: { discardIds },
+			});
+			setVersion(v => v + 1);
+			publishRoomState();
+		},
+		[appendLog, game, publishRoomState],
+	);
+
 	const resolveElections = React.useCallback(
 		(input: PlayerInput['game:electionsCarryOut']) => {
 			game.resolveElections(input);
@@ -860,6 +878,7 @@ function useGameControllerValue(): GameController {
 			resolveCardEffect,
 			manualAdjust,
 			chooseMiddleClassSetupWorker,
+			refreshCompanyMarket,
 			finishCurrentRole,
 			autoPlayFullGame,
 			runProduction,
@@ -880,6 +899,7 @@ function useGameControllerValue(): GameController {
 			performTurnAction,
 			playCard,
 			resolveCardEffect,
+			refreshCompanyMarket,
 			playerCount,
 			phaseEvents,
 			phaseReviewOpen,

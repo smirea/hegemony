@@ -76,6 +76,7 @@ interface MiddleClassData extends BaseData {
 	/** which companies are available to purchase */
 	companyMarket: Company['id'][];
 	choosableSkilledWorkerId: CompanyWorker['id'] | null;
+	marketRefreshAvailable: boolean;
 }
 
 export default class MiddleClassRole extends AbstractRole<typeof RoleEnum.middleClass, MiddleClassData> {
@@ -122,6 +123,7 @@ export default class MiddleClassRole extends AbstractRole<typeof RoleEnum.middle
 			},
 			storage: {},
 			choosableSkilledWorkerId: null,
+			marketRefreshAvailable: false,
 		};
 	}
 
@@ -204,14 +206,34 @@ export default class MiddleClassRole extends AbstractRole<typeof RoleEnum.middle
 		this.data.resources.money.remove(this.data.resources.money.loans * 5, { canTakeLoans: true });
 		this.data.prosperityIndex.remove(2);
 		this.refillActionHand();
-		for (let i = this.data.companyMarket.length; i < 3; ++i) {
-			const card = this.data.companyDeck.draw();
-			this.data.companyMarket.push(card.id);
-		}
+		this.refillCompanyMarket();
+		this.data.marketRefreshAvailable = true;
 		this.newWorker('unskilled');
 		this.createChoosableSkilledWorker();
 		for (let i = 0; i < this.game.getPolicy('immigration'); ++i) {
 			this.game.drawImmigrationCard(this.id);
+		}
+	}
+
+	refreshCompanyMarket(discardIds: Company['id'][]) {
+		if (!this.data.marketRefreshAvailable) throw new Error('middleClass: market refresh already used');
+		const uniqueIds = new Set(discardIds);
+		if (uniqueIds.size !== discardIds.length) throw new Error('middleClass: duplicate market refresh cards');
+		if (discardIds.some(id => !this.data.companyMarket.includes(id)))
+			throw new Error('middleClass: card not in market');
+		this.data.companyMarket = this.data.companyMarket.filter(id => !uniqueIds.has(id));
+		this.refillCompanyMarket();
+		this.data.marketRefreshAvailable = false;
+	}
+
+	private refillCompanyMarket() {
+		for (let i = this.data.companyMarket.length; i < 3; ++i) {
+			if (!this.data.companyDeck.size) {
+				this.data.companyDeck = this.data.companyDeck.clone();
+				this.data.companyDeck.shuffle();
+			}
+			const card = this.data.companyDeck.draw();
+			this.data.companyMarket.push(card.id);
 		}
 	}
 

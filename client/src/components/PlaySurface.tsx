@@ -4723,6 +4723,7 @@ const CompanyActions: React.FC<{
 	return (
 		<ActionSection>
 			<SectionTitle>Companies</SectionTitle>
+			<CompanyMarketRefresh role={role} safe={safe} />
 			<FormRow>
 				<select value={buildId} onChange={event => setBuildId(event.target.value)}>
 					{market.map(id => (
@@ -4829,6 +4830,46 @@ const CompanyActions: React.FC<{
 				</ButtonRow>
 			) : null}
 		</ActionSection>
+	);
+};
+
+const CompanyMarketRefresh: React.FC<{
+	role: typeof RoleEnum.middleClass | typeof RoleEnum.capitalist;
+	safe: (fn: () => void) => void;
+}> = ({ role, safe }) => {
+	const { game, refreshCompanyMarket } = useGameController();
+	const market = game.data.roles[role].data.companyMarket;
+	const enabled = game.data.roles[role].data.marketRefreshAvailable;
+	const [selected, setSelected] = React.useState<Record<string, boolean>>({});
+	React.useEffect(() => {
+		setSelected(current => Object.fromEntries(market.map(id => [id, !!current[id]])));
+	}, [market.join(':')]);
+	if (!enabled || !market.length) return null;
+	const discardIds = market.filter(id => selected[id]);
+	return (
+		<MarketRefreshPanel>
+			<MarketRefreshGrid>
+				{market.map(id => {
+					const def = game.getCompanyDefinition(id);
+					return (
+						<button
+							key={id}
+							type='button'
+							data-selected={!!selected[id]}
+							onClick={() => setSelected(current => ({ ...current, [id]: !current[id] }))}
+						>
+							<strong>{def.name}</strong>
+							<span>{resourceLabels[def.industry]}</span>
+						</button>
+					);
+				})}
+			</MarketRefreshGrid>
+			<ButtonRow>
+				<button type='button' onClick={() => safe(() => refreshCompanyMarket(role, discardIds))}>
+					{discardIds.length ? `Refresh ${discardIds.length}` : 'Keep Market'}
+				</button>
+			</ButtonRow>
+		</MarketRefreshPanel>
 	);
 };
 
@@ -6911,6 +6952,53 @@ const BuildPlan = styled.div`
 		color: ${colors.textMuted};
 		font-size: 0.52rem;
 		font-weight: 800;
+	}
+`;
+
+const MarketRefreshPanel = styled.div`
+	display: grid;
+	gap: 0.28rem;
+	margin-bottom: 0.34rem;
+`;
+
+const MarketRefreshGrid = styled.div`
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 0.22rem;
+
+	button {
+		display: grid;
+		gap: 0.08rem;
+		min-width: 0;
+		padding: 0.28rem;
+		border: 1px solid rgba(255, 255, 255, 0.1);
+		border-radius: 4px;
+		background: rgba(255, 255, 255, 0.045);
+		color: ${colors.textMuted};
+		text-align: left;
+	}
+
+	button[data-selected='true'] {
+		border-color: rgba(255, 190, 92, 0.65);
+		background: rgba(255, 190, 92, 0.13);
+		color: ${colors.text};
+	}
+
+	strong,
+	span {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	strong {
+		font-size: 0.54rem;
+	}
+
+	span {
+		color: ${colors.textMuted};
+		font-size: 0.46rem;
+		font-weight: 750;
 	}
 `;
 

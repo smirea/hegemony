@@ -45,6 +45,7 @@ interface CapitalistData extends BaseData<CapitalistMoneyResourceManager> {
 	companies: Company[];
 	/** which companies are available to purchase */
 	companyMarket: Company['id'][];
+	marketRefreshAvailable: boolean;
 	automationTokens: number;
 	freeTradeZoneResources: {
 		[ResourceEnum.food]: ResourceManager;
@@ -71,6 +72,7 @@ export default class CapitalistRole extends AbstractRole<typeof RoleEnum.capital
 			companyDeck: new Deck('capitalist companies', capitalistCompanies),
 			companies: [],
 			companyMarket: [],
+			marketRefreshAvailable: false,
 			availableVotingCubes: 25,
 			automationTokens: 4,
 			priceLevels: {
@@ -139,6 +141,21 @@ export default class CapitalistRole extends AbstractRole<typeof RoleEnum.capital
 	setupRound(): void {
 		this.data.resources.money.remove(this.data.resources.money.loans * 5, { canTakeLoans: true, useCapital: true });
 		this.refillActionHand();
+		this.refillCompanyMarket();
+		this.data.marketRefreshAvailable = true;
+	}
+
+	refreshCompanyMarket(discardIds: Company['id'][]) {
+		if (!this.data.marketRefreshAvailable) throw new Error('capitalist: market refresh already used');
+		const uniqueIds = new Set(discardIds);
+		if (uniqueIds.size !== discardIds.length) throw new Error('capitalist: duplicate market refresh cards');
+		if (discardIds.some(id => !this.data.companyMarket.includes(id))) throw new Error('capitalist: card not in market');
+		this.data.companyMarket = this.data.companyMarket.filter(id => !uniqueIds.has(id));
+		this.refillCompanyMarket();
+		this.data.marketRefreshAvailable = false;
+	}
+
+	private refillCompanyMarket() {
 		for (let i = this.data.companyMarket.length; i < 4; ++i) {
 			if (!this.data.companyDeck.size) {
 				this.data.companyDeck = this.data.companyDeck.clone();

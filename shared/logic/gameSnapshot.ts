@@ -90,6 +90,7 @@ export interface SerializedGameSnapshot {
 			companies: unknown[];
 			companyMarket: string[];
 			choosableSkilledWorkerId: number | null;
+			marketRefreshAvailable: boolean;
 		}>;
 		[RoleEnum.capitalist]: SerializedRoleState<{
 			availableVotingCubes: number;
@@ -98,6 +99,7 @@ export interface SerializedGameSnapshot {
 			companyDeck: SerializedDeck;
 			companies: unknown[];
 			companyMarket: string[];
+			marketRefreshAvailable: boolean;
 			automationTokens: number;
 			freeTradeZoneResources: Record<string, SerializedResource>;
 		}>;
@@ -238,6 +240,7 @@ function serializeMiddleClass(role: AnyRecord): SerializedGameSnapshot['roles'][
 			companies: clonePlain(data.companies),
 			companyMarket: clonePlain(data.companyMarket),
 			choosableSkilledWorkerId: data.choosableSkilledWorkerId,
+			marketRefreshAvailable: data.marketRefreshAvailable,
 		},
 	};
 }
@@ -254,6 +257,7 @@ function serializeCapitalist(role: AnyRecord): SerializedGameSnapshot['roles']['
 			companyDeck: serializeDeck(data.companyDeck),
 			companies: clonePlain(data.companies),
 			companyMarket: clonePlain(data.companyMarket),
+			marketRefreshAvailable: data.marketRefreshAvailable,
 			automationTokens: data.automationTokens,
 			freeTradeZoneResources: serializeResourceRecord(data.freeTradeZoneResources),
 		},
@@ -321,6 +325,7 @@ function hydrateMiddleClass(role: AnyRecord, snapshot: SerializedGameSnapshot['r
 	data.companies = clonePlain(snapshot.data.companies);
 	data.companyMarket = clonePlain(snapshot.data.companyMarket);
 	data.choosableSkilledWorkerId = snapshot.data.choosableSkilledWorkerId ?? null;
+	data.marketRefreshAvailable = snapshot.data.marketRefreshAvailable ?? false;
 }
 
 function hydrateCapitalist(role: AnyRecord, snapshot: SerializedGameSnapshot['roles']['capitalist']) {
@@ -333,6 +338,7 @@ function hydrateCapitalist(role: AnyRecord, snapshot: SerializedGameSnapshot['ro
 	hydrateDeck(data.companyDeck, snapshot.data.companyDeck);
 	data.companies = clonePlain(snapshot.data.companies);
 	data.companyMarket = clonePlain(snapshot.data.companyMarket);
+	data.marketRefreshAvailable = snapshot.data.marketRefreshAvailable ?? false;
 	data.automationTokens = snapshot.data.automationTokens;
 	hydrateResourceRecord(data.freeTradeZoneResources, snapshot.data.freeTradeZoneResources);
 }

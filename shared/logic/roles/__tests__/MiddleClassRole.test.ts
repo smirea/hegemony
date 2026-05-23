@@ -59,6 +59,19 @@ describe('setupRound', () => {
 		expect(mc.data.availableWorkers[previousType]).toBe(previousAvailable + 1);
 		expect(mc.data.availableWorkers[targetType]).toBe(targetAvailable - 1);
 	});
+
+	test('refreshes selected market cards once per round', () => {
+		mc.setupRound();
+		const [keep, ...discard] = mc.data.companyMarket;
+
+		mc.refreshCompanyMarket(discard);
+
+		expect(mc.data.companyMarket).toHaveLength(3);
+		expect(mc.data.companyMarket).toContain(keep);
+		expect(mc.data.companyMarket.some(id => discard.includes(id))).toBe(false);
+		expect(mc.data.marketRefreshAvailable).toBe(false);
+		expect(() => mc.refreshCompanyMarket([keep])).toThrow(/already used/);
+	});
 });
 
 describe('getPrice', () => {

@@ -18,10 +18,9 @@ describe.skip('setupBoard', () => {
 	// todo
 });
 
-describe.skip('setupRound', () => {
-	// meh, maybe delete it in the future
+describe('setupRound', () => {
 	beforeEach(async () => {
-		game = await initGame(undefined, { setupBoard: false, mockDefaultSetup: true });
+		game = await initGame(undefined, { setupBoard: false, mockDefaultSetup: false });
 		cap = game.data.roles.capitalist;
 	});
 	test('sets up market', () => {
@@ -39,6 +38,18 @@ describe.skip('setupRound', () => {
 		expect(cap.data.companyDeck.size).toBe(1);
 		expect(cap.data.companyMarket.length).toBe(4);
 		expect(cap.data.companyMarket).toEqual(['c-influence', 'c-market-1', 'c-market-2', 'c-market-3']);
+	});
+	test('refreshes selected market cards once per round', () => {
+		cap.setupRound();
+		const [keep, ...discard] = cap.data.companyMarket;
+
+		cap.refreshCompanyMarket(discard);
+
+		expect(cap.data.companyMarket).toHaveLength(4);
+		expect(cap.data.companyMarket).toContain(keep);
+		expect(cap.data.companyMarket.some(id => discard.includes(id))).toBe(false);
+		expect(cap.data.marketRefreshAvailable).toBe(false);
+		expect(() => cap.refreshCompanyMarket([keep])).toThrow(/already used/);
 	});
 });
 

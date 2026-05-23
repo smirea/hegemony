@@ -508,6 +508,7 @@ export function createBuildCompany(role: MiddleClassRole | CapitalistRole) {
 			},
 			run: ({ companyId, workers }) => {
 				role.data.resources.money.remove(role.game.getCompanyDefinition(companyId).cost);
+				role.data.marketRefreshAvailable = false;
 				role.data.companyMarket = role.data.companyMarket.filter(id => id !== companyId);
 				role.data.companies.push({
 					id: companyId,
