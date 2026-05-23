@@ -1,6 +1,6 @@
 import React, { useContext, useEffect, useMemo, useState } from 'react';
 import { subscribe } from 'valtio/vanilla';
-import Game, { type CoverNeedsInput, type EventPenaltyTargets } from 'shared/logic/Game';
+import Game, { type CoverNeedsInput, type EventPenaltyTargets, type ImfPriceAdjustments } from 'shared/logic/Game';
 import {
 	applyCardEffects,
 	isCardRequirementMet,
@@ -108,6 +108,7 @@ interface GameController {
 	beginProduction: (demonstrationAllocation?: DemonstrationAllocation) => void;
 	runProduction: (demonstrationAllocation?: DemonstrationAllocation) => void;
 	resolveCoverNeeds: (coverNeedsInput?: CoverNeedsInput) => void;
+	resolveImfPriceAdjustments: (adjustments?: ImfPriceAdjustments) => void;
 	resolveElections: (input: PlayerInput['game:electionsCarryOut']) => void;
 	runScoring: (eventPenaltyTargets?: EventPenaltyTargets) => void;
 }
@@ -455,16 +456,8 @@ function useGameControllerValue(): GameController {
 		[appendLog, appendPhaseEvents, game, publishRoomState],
 	);
 
-	const finishProduction = React.useCallback(
-		(beforeProduction: GameSnapshot, coverNeedsInput?: CoverNeedsInput) => {
-			game.coverNeeds(coverNeedsInput);
-			appendLog({
-				type: 'game:productionCoverNeeds',
-				label: 'Production: cover needs',
-				payload: coverNeedsInput ? { allocations: coverNeedsInput } : undefined,
-			});
-			game.data.productionStep = 'checkImf';
-			game.checkImf();
+	const finishProductionTaxes = React.useCallback(
+		(beforeProduction: GameSnapshot) => {
 			game.data.productionStep = 'payTaxes';
 			game.payTaxes();
 			appendLog({ type: 'game:productionPayTaxes', label: 'Production: taxes and IMF check' });
@@ -485,6 +478,60 @@ function useGameControllerValue(): GameController {
 			publishRoomState();
 		},
 		[appendLog, appendPhaseEvents, game, publishRoomState, runScoring],
+	);
+
+	const finishProduction = React.useCallback(
+		(
+			beforeProduction: GameSnapshot,
+			coverNeedsInput?: CoverNeedsInput,
+			options: { autoResolveImfPrices?: boolean } = {},
+		) => {
+			game.coverNeeds(coverNeedsInput);
+			appendLog({
+				type: 'game:productionCoverNeeds',
+				label: 'Production: cover needs',
+				payload: coverNeedsInput ? { allocations: coverNeedsInput } : undefined,
+			});
+			game.data.productionStep = 'checkImf';
+			const imfResult = game.checkImf();
+			if (imfResult?.intervened) {
+				appendLog({
+					type: 'game:productionCheckImf',
+					label: 'IMF intervention',
+					payload: {
+						changedPolicies: imfResult.changedPolicies,
+						priceAdjustment: imfResult.priceAdjustment,
+					},
+				});
+			}
+			if (game.data.pendingImfPriceAdjustment) {
+				if (!options.autoResolveImfPrices) {
+					game.data.productionStep = 'imfPrices';
+					setVersion(v => v + 1);
+					publishRoomState();
+					return;
+				}
+				game.resolveImfPriceAdjustments();
+				appendLog({ type: 'game:productionImfPrices', label: 'Keep IMF price levels' });
+			}
+			finishProductionTaxes(beforeProduction);
+		},
+		[appendLog, finishProductionTaxes, game, publishRoomState],
+	);
+
+	const resolveImfPriceAdjustments = React.useCallback(
+		(adjustments?: ImfPriceAdjustments) => {
+			if (game.data.phase !== GamePhaseEnum.production || game.data.productionStep !== 'imfPrices') return;
+			const beforeProduction = collectGameSnapshot(game);
+			game.resolveImfPriceAdjustments(adjustments);
+			appendLog({
+				type: 'game:productionImfPrices',
+				label: 'Resolve IMF price levels',
+				payload: adjustments ? { adjustments } : undefined,
+			});
+			finishProductionTaxes(beforeProduction);
+		},
+		[appendLog, finishProductionTaxes, game],
 	);
 
 	const beginProduction = React.useCallback(
@@ -543,7 +590,7 @@ function useGameControllerValue(): GameController {
 			game.produceGoodsAndServices();
 			game.data.productionStep = 'coverNeeds';
 			appendLog({ type: 'game:productionProduceGoods', label: 'Production: goods and wages' });
-			finishProduction(beforeProduction);
+			finishProduction(beforeProduction, undefined, { autoResolveImfPrices: true });
 		},
 		[appendLog, finishProduction, game],
 	);
@@ -847,7 +894,21 @@ function useGameControllerValue(): GameController {
 				game.coverNeeds();
 				game.data.productionStep = 'checkImf';
 				appendLog({ type: 'game:productionCoverNeeds', label: 'Auto production: needs' });
-				game.checkImf();
+				const imfResult = game.checkImf();
+				if (imfResult?.intervened) {
+					appendLog({
+						type: 'game:productionCheckImf',
+						label: 'Auto IMF intervention',
+						payload: {
+							changedPolicies: imfResult.changedPolicies,
+							priceAdjustment: imfResult.priceAdjustment,
+						},
+					});
+				}
+				if (game.data.pendingImfPriceAdjustment) {
+					game.resolveImfPriceAdjustments();
+					appendLog({ type: 'game:productionImfPrices', label: 'Auto keep IMF price levels' });
+				}
 				game.data.productionStep = 'payTaxes';
 				game.payTaxes();
 				appendLog({ type: 'game:productionPayTaxes', label: 'Auto production: taxes and IMF' });
@@ -954,6 +1015,7 @@ function useGameControllerValue(): GameController {
 			beginProduction,
 			runProduction,
 			resolveCoverNeeds,
+			resolveImfPriceAdjustments,
 			resolveElections,
 			runScoring,
 		}),
@@ -978,6 +1040,7 @@ function useGameControllerValue(): GameController {
 			phaseReviewOpen,
 			resetGame,
 			resolveCoverNeeds,
+			resolveImfPriceAdjustments,
 			resolveElections,
 			runProduction,
 			runScoring,

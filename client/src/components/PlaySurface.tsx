@@ -23,7 +23,7 @@ import {
 	type TradeableResource,
 	type WageId,
 } from 'shared/logic/types';
-import type { CoverNeedsInput, CoverNeedsSource, EventPenaltyTargets } from 'shared/logic/Game';
+import type { CoverNeedsInput, CoverNeedsSource, EventPenaltyTargets, ImfPriceAdjustments } from 'shared/logic/Game';
 import { actionCardsByRole, type ActionCard } from 'shared/logic/cards/actionCards';
 
 import { assetUrl, type GameRoom, type LoggedAction } from 'client/utils/api';
@@ -58,6 +58,7 @@ import WorkerIcon from './icons/WorkerIcon';
 type WorkingMiddleRole = typeof RoleEnum.workingClass | typeof RoleEnum.middleClass;
 type CompanyOwnerRole = typeof RoleEnum.middleClass | typeof RoleEnum.capitalist | typeof RoleEnum.state;
 type PlayerClassRole = Exclude<RoleName, typeof RoleEnum.state>;
+type PriceSetterRole = typeof RoleEnum.middleClass | typeof RoleEnum.capitalist;
 
 const tradeableResources = [
 	ResourceEnum.food,
@@ -93,6 +94,12 @@ const skilledWorkerTypes = [
 ] as const satisfies readonly CompanyWorkerType[];
 const ownerRoles = [RoleEnum.capitalist, RoleEnum.middleClass, RoleEnum.state] as const;
 const votingRoles = [RoleEnum.workingClass, RoleEnum.middleClass, RoleEnum.capitalist] as const;
+const localPriceByLevel = {
+	[ResourceEnum.food]: [9, 12, 15],
+	[ResourceEnum.healthcare]: [5, 8, 10],
+	[ResourceEnum.education]: [5, 8, 10],
+	[ResourceEnum.luxury]: [5, 8, 10],
+} as const satisfies Record<TradeableResource, readonly [number, number, number]>;
 
 const PlaySurface: React.FC = () => {
 	const controller = useGameController();
@@ -1263,6 +1270,84 @@ function coverNeedsSourceLabel(source: CoverNeedsSource) {
 	return source === 'foreign-market' ? 'Foreign Market' : roleLabels[source];
 }
 
+const ImfPriceAdjustmentPanel: React.FC<{ safe: (fn: () => void) => void }> = ({ safe }) => {
+	const controller = useGameController();
+	const { game } = controller;
+	const pending = game.data.pendingImfPriceAdjustment;
+	const defaults = pending?.defaults ?? {};
+	const defaultKey = JSON.stringify(defaults);
+	const [adjustments, setAdjustments] = React.useState<ImfPriceAdjustments>(defaults);
+	React.useEffect(() => setAdjustments(defaults), [defaultKey]);
+	if (!pending) return null;
+
+	const setPrice = (roleName: PriceSetterRole, resource: TradeableResource, value: PolicyValue) => {
+		setAdjustments(current => ({
+			...current,
+			[roleName]: {
+				...current[roleName],
+				[resource]: value,
+			},
+		}));
+	};
+
+	return (
+		<DemoResolution>
+			<div>
+				<strong>IMF prices</strong>
+				<span>{pending.changedPolicies.map(policy => policyLabels[policy]).join(', ')}</span>
+			</div>
+			<ImfPriceGrid>
+				{pending.roles.map(roleName => (
+					<ImfPriceCard key={roleName} role={roleName}>
+						<CoverNeedsSummary>
+							<RoleIcon role={roleName} size={1.35} />
+							<div>
+								<b>{roleLabels[roleName]}</b>
+								<span>Optional local price changes</span>
+							</div>
+						</CoverNeedsSummary>
+						{pending.resources.map(resource => (
+							<ImfPriceRow key={resource}>
+								<div>
+									<b>{resourceLabels[resource]}</b>
+									<span>Current {priceLevelText(resource, game.data.roles[roleName].data.priceLevels[resource])}</span>
+								</div>
+								<select
+									data-testid={`imf-price-${roleName}-${resource}`}
+									value={adjustments[roleName]?.[resource] ?? game.data.roles[roleName].data.priceLevels[resource]}
+									onChange={event => setPrice(roleName, resource, Number(event.target.value) as PolicyValue)}
+								>
+									{([0, 1, 2] as const).map(level => (
+										<option key={level} value={level}>
+											{priceLevelText(resource, level)}
+										</option>
+									))}
+								</select>
+							</ImfPriceRow>
+						))}
+					</ImfPriceCard>
+				))}
+			</ImfPriceGrid>
+			<ButtonRow>
+				<button type='button' onClick={() => setAdjustments(defaults)}>
+					Keep
+				</button>
+				<PrimaryButton
+					type='button'
+					data-testid='imf-price-resolve'
+					onClick={() => safe(() => controller.resolveImfPriceAdjustments(adjustments))}
+				>
+					Resolve Prices
+				</PrimaryButton>
+			</ButtonRow>
+		</DemoResolution>
+	);
+};
+
+function priceLevelText(resource: TradeableResource, level: PolicyValue) {
+	return `${['Low', 'Mid', 'High'][level]} ${localPriceByLevel[resource][level]}`;
+}
+
 const CurrentPlayerPanel: React.FC<{
 	canControlRole: (role: RoleName) => boolean;
 	selectedView: PlayerView;
@@ -1285,6 +1370,10 @@ const CurrentPlayerPanel: React.FC<{
 		const needsDemonstration =
 			game.data.phase === GamePhaseEnum.production && game.data.roles.workingClass.data.demonstration;
 		const needsCoverNeeds = game.data.phase === GamePhaseEnum.production && game.data.productionStep === 'coverNeeds';
+		const needsImfPrices =
+			game.data.phase === GamePhaseEnum.production &&
+			game.data.productionStep === 'imfPrices' &&
+			!!game.data.pendingImfPriceAdjustment;
 		const needsEventPenalties =
 			game.data.phase === GamePhaseEnum.scoring && game.getPendingEventPenaltyChoices().length > 0;
 		return (
@@ -1295,6 +1384,8 @@ const CurrentPlayerPanel: React.FC<{
 					<ProductionDemonstrationPanel safe={safe} />
 				) : needsCoverNeeds ? (
 					<CoverNeedsPanel safe={safe} />
+				) : needsImfPrices ? (
+					<ImfPriceAdjustmentPanel safe={safe} />
 				) : needsEventPenalties ? (
 					<EventPenaltyPanel safe={safe} />
 				) : game.data.phase === GamePhaseEnum.production ? (
@@ -6612,6 +6703,45 @@ const CoverNeedsCovered = styled.small`
 	color: ${colors.textMuted};
 	font-size: 0.56rem;
 	font-weight: 800;
+`;
+
+const ImfPriceGrid = styled.div`
+	display: grid;
+	gap: 0.36rem;
+`;
+
+const ImfPriceCard = styled.div<{ role: PriceSetterRole }>`
+	display: grid;
+	gap: 0.34rem;
+	padding: 0.36rem;
+	border-radius: 5px;
+	background: rgba(${p => colorsRGBA.role[p.role]}, 0.12);
+`;
+
+const ImfPriceRow = styled.div`
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(5.8rem, 0.55fr);
+	align-items: center;
+	gap: 0.3rem;
+	padding: 0.26rem;
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.055);
+
+	div {
+		min-width: 0;
+	}
+
+	b,
+	span {
+		display: block;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	b {
+		font-size: 0.62rem;
+	}
 `;
 
 const EventPenaltyList = styled.div`

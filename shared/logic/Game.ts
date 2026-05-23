@@ -18,12 +18,15 @@ import {
 	type RoleName,
 	type RoleNameNoWorkingClass,
 	type RoleNameWorkingMiddleClass,
+	type RoleNameMiddleCapitalist,
 	type RunContext,
 	type Action,
 	type AssignWorkersSchema,
 	type RoleNameNoState,
 	type PolicyName,
 	type PolicyValue,
+	type ResourcePriceLevel,
+	type TradeableResource,
 	type WageId,
 	type RoleMap,
 	WorkerTypeEnum,
@@ -45,7 +48,7 @@ type RunContextNoRole = Omit<RunContext<RoleName>, 'currentRole'>;
 type AssignWorkersOptions = { maxWorkers?: number };
 type WorkerFitOptions = { workerTypes?: Partial<Record<CompanyWorker['id'], CompanyWorkerType>> };
 export type EventPenaltyTargets = Partial<Record<string, RoleNameNoState[]>>;
-export type ProductionStep = 'produceGoods' | 'coverNeeds' | 'checkImf' | 'payTaxes';
+export type ProductionStep = 'produceGoods' | 'coverNeeds' | 'checkImf' | 'imfPrices' | 'payTaxes';
 export type CoverNeedsSource =
 	| typeof RoleEnum.middleClass
 	| typeof RoleEnum.capitalist
@@ -53,9 +56,24 @@ export type CoverNeedsSource =
 	| 'foreign-market';
 export type CoverNeedsAllocation = Partial<Record<CoverNeedsSource, number>>;
 export type CoverNeedsInput = Partial<Record<RoleNameWorkingMiddleClass, CoverNeedsAllocation>>;
+export type ImfPriceAdjustments = Partial<
+	Record<RoleNameMiddleCapitalist, Partial<Record<TradeableResource, ResourcePriceLevel>>>
+>;
+export type PendingImfPriceAdjustment = {
+	changedPolicies: PolicyName[];
+	resources: TradeableResource[];
+	roles: RoleNameMiddleCapitalist[];
+	defaults: ImfPriceAdjustments;
+};
 
 const coverNeedsSources = [RoleEnum.middleClass, RoleEnum.capitalist, RoleEnum.state, 'foreign-market'] as const;
 const coverNeedsSourceSet = new Set<string>(coverNeedsSources);
+const tradeableResourceNames = [
+	ResourceEnum.food,
+	ResourceEnum.healthcare,
+	ResourceEnum.education,
+	ResourceEnum.luxury,
+] as const satisfies readonly TradeableResource[];
 
 const getDefaultDecks = (): GameState['board']['decks'] => ({
 	foreignMarketDeck: new Deck('foreign market', defaultForeignMarketCards),
@@ -86,6 +104,7 @@ export interface GameState {
 	turn: number;
 	currentRoleName: null | RoleName;
 	productionStep: null | ProductionStep;
+	pendingImfPriceAdjustment: null | PendingImfPriceAdjustment;
 	winner: null | RoleName;
 	winners: RoleName[];
 	finalScores: Partial<Record<RoleName, number>>;
@@ -156,6 +175,7 @@ export default class Game {
 			turn: 0,
 			currentRoleName: null,
 			productionStep: null,
+			pendingImfPriceAdjustment: null,
 			winner: null,
 			winners: [],
 			finalScores: {},
@@ -816,14 +836,15 @@ export default class Game {
 	}
 
 	checkImf() {
+		this.data.pendingImfPriceAdjustment = null;
 		const state = this.data.roles.state;
 		const allowedLoans = this.getPolicy(PolicyEnum.fiscalPolicy) === 2 ? 1 : 2;
-		if (state.data.resources.money.loans <= allowedLoans) return;
+		if (state.data.resources.money.loans <= allowedLoans) return null;
 		while (state.data.resources.money.loans > allowedLoans && state.data.resources.money.value >= 55) {
 			state.data.resources.money.remove(55);
 			state.data.resources.money.removeLoans(1);
 		}
-		if (state.data.resources.money.loans <= allowedLoans) return;
+		if (state.data.resources.money.loans <= allowedLoans) return null;
 
 		for (const proposal of Object.values(this.data.board.policyProposals)) {
 			if (proposal && proposal.role !== RoleEnum.state) this.data.roles[proposal.role].data.resources.influence.add(1);
@@ -846,6 +867,7 @@ export default class Game {
 			this.applyPolicyChange(policy, value);
 		}
 		if (changes[PolicyEnum.laborMarket] != null) this.data.laborMarketForIncomeTax = laborMarketBeforeImf;
+		this.data.pendingImfPriceAdjustment = this.createPendingImfPriceAdjustment(changes);
 
 		while (state.data.resources.money.loans > 0 && state.data.resources.money.value >= 55) {
 			state.data.resources.money.remove(55);
@@ -855,6 +877,54 @@ export default class Game {
 		for (const roleName of Object.keys(state.data.legitimacy) as RoleNameNoState[]) {
 			state.data.legitimacy[roleName] = Math.ceil(state.data.legitimacy[roleName] / 2);
 		}
+		return {
+			intervened: true,
+			changedPolicies: changes,
+			priceAdjustment: this.data.pendingImfPriceAdjustment,
+		};
+	}
+
+	resolveImfPriceAdjustments(input: ImfPriceAdjustments = {}) {
+		const pending = this.data.pendingImfPriceAdjustment;
+		if (!pending) return;
+		for (const roleName of pending.roles) {
+			const roleInput = input[roleName] ?? {};
+			for (const resource of pending.resources) {
+				const priceLevel = roleInput[resource];
+				if (priceLevel == null) continue;
+				if (![0, 1, 2].includes(priceLevel)) throw new Error('invalid IMF price adjustment');
+				this.data.roles[roleName].data.priceLevels[resource] = priceLevel;
+			}
+		}
+		this.data.pendingImfPriceAdjustment = null;
+	}
+
+	private createPendingImfPriceAdjustment(changes: Partial<Record<PolicyName, PolicyValue>>) {
+		const resources = new Set<TradeableResource>();
+		if (changes[PolicyEnum.healthcare] != null) resources.add(ResourceEnum.healthcare);
+		if (changes[PolicyEnum.education] != null) resources.add(ResourceEnum.education);
+		if (changes[PolicyEnum.foreignTrade] != null) {
+			for (const resource of tradeableResourceNames) resources.add(resource);
+		}
+		if (!resources.size) return null;
+		const roles = ([RoleEnum.middleClass, RoleEnum.capitalist] as const).filter(
+			roleName => this.data.roles[roleName].active,
+		);
+		if (!roles.length) return null;
+		const resourceList = [...resources];
+		return {
+			changedPolicies: Object.keys(changes) as PolicyName[],
+			resources: resourceList,
+			roles,
+			defaults: Object.fromEntries(
+				roles.map(roleName => [
+					roleName,
+					Object.fromEntries(
+						resourceList.map(resource => [resource, this.data.roles[roleName].data.priceLevels[resource]]),
+					),
+				]),
+			) as ImfPriceAdjustments,
+		} satisfies PendingImfPriceAdjustment;
 	}
 
 	payTaxes() {
@@ -1683,6 +1753,7 @@ export default class Game {
 		this.data.phase = GamePhaseEnum.setup;
 		this.data.currentRoleName = null;
 		this.data.productionStep = null;
+		this.data.pendingImfPriceAdjustment = null;
 		this.data.winner = null;
 		this.data.winners = [];
 		this.data.finalScores = {};
@@ -1723,6 +1794,7 @@ export default class Game {
 	setupRound() {
 		this.data.currentRoleName = null;
 		this.data.productionStep = null;
+		this.data.pendingImfPriceAdjustment = null;
 		++this.data.round;
 		this.data.phase = this.data.round === 1 ? GamePhaseEnum.action : GamePhaseEnum.preparation;
 		if (this.debug) console.log('round:', this.data.round);
@@ -1849,6 +1921,7 @@ export default class Game {
 		productionCheckImf: createAction({
 			run: () => {
 				this.checkImf();
+				this.resolveImfPriceAdjustments();
 				this.data.productionStep = 'payTaxes';
 				this.next('game:productionPayTaxes');
 			},

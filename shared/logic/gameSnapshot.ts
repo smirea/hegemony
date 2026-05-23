@@ -1,4 +1,4 @@
-import Game, { type GameState, type ProductionStep } from './Game';
+import Game, { type GameState, type PendingImfPriceAdjustment, type ProductionStep } from './Game';
 import Deck from './cards/Deck';
 import {
 	RoleEnum,
@@ -46,6 +46,7 @@ export interface SerializedGameSnapshot {
 	turn: number;
 	currentRoleName: RoleName | null;
 	productionStep: ProductionStep | null;
+	pendingImfPriceAdjustment: PendingImfPriceAdjustment | null;
 	winner: RoleName | null;
 	winners: RoleName[];
 	finalScores: Partial<Record<RoleName, number>>;
@@ -136,6 +137,7 @@ export function serializeGame(game: Game): SerializedGameSnapshot {
 		turn: data.turn,
 		currentRoleName: data.currentRoleName,
 		productionStep: data.productionStep,
+		pendingImfPriceAdjustment: clonePlain(data.pendingImfPriceAdjustment),
 		winner: data.winner,
 		winners: clonePlain(data.winners),
 		finalScores: clonePlain(data.finalScores),
@@ -182,6 +184,7 @@ export function hydrateGame(game: Game, snapshot: SerializedGameSnapshot) {
 	data.turn = snapshot.turn;
 	data.currentRoleName = snapshot.currentRoleName;
 	data.productionStep = snapshot.productionStep ?? null;
+	data.pendingImfPriceAdjustment = clonePlain(snapshot.pendingImfPriceAdjustment ?? null);
 	data.winner = snapshot.winner;
 	data.winners = clonePlain(snapshot.winners);
 	data.finalScores = clonePlain(snapshot.finalScores);

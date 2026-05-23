@@ -406,6 +406,36 @@ describe('full game flow', () => {
 		expect(game.data.laborMarketForIncomeTax).toBe(null);
 	});
 
+	test('creates optional price adjustments when IMF changes import/service prices', async () => {
+		game = await initGame([RoleEnum.capitalist, RoleEnum.middleClass, RoleEnum.workingClass]);
+		game.data.roles.state.data.resources.money.addLoans(2);
+		game.data.board.policies.fiscalPolicy = 2;
+		game.data.board.policies.healthcare = 1;
+		game.data.board.policies.education = 2;
+		game.data.board.policies.foreignTrade = 1;
+		game.data.roles.capitalist.data.priceLevels.healthcare = 0;
+		game.data.roles.middleClass.data.priceLevels.healthcare = 1;
+
+		game.checkImf();
+
+		expect(game.data.pendingImfPriceAdjustment?.changedPolicies).toContain(PolicyEnum.healthcare);
+		expect(game.data.pendingImfPriceAdjustment?.resources).toEqual([ResourceEnum.healthcare]);
+		expect(game.data.pendingImfPriceAdjustment?.roles).toEqual([RoleEnum.middleClass, RoleEnum.capitalist]);
+		expect(game.data.pendingImfPriceAdjustment?.defaults).toEqual({
+			capitalist: { healthcare: 0 },
+			middleClass: { healthcare: 1 },
+		});
+
+		game.resolveImfPriceAdjustments({
+			capitalist: { healthcare: 2 },
+			middleClass: { healthcare: 0 },
+		});
+
+		expect(game.data.roles.capitalist.data.priceLevels.healthcare).toBe(2);
+		expect(game.data.roles.middleClass.data.priceLevels.healthcare).toBe(0);
+		expect(game.data.pendingImfPriceAdjustment).toBe(null);
+	});
+
 	test('expands the public sector when fiscal policy moves toward A', async () => {
 		game = await initGame([RoleEnum.workingClass, RoleEnum.middleClass, RoleEnum.capitalist, RoleEnum.state], {
 			setupBoard: false,
