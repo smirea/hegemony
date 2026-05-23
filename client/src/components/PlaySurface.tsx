@@ -97,7 +97,7 @@ const votingRoles = [RoleEnum.workingClass, RoleEnum.middleClass, RoleEnum.capit
 const PlaySurface: React.FC = () => {
 	const controller = useGameController();
 	const { game } = controller;
-	const { phaseEvents, phaseReviewOpen, dismissPhaseReview, showPhaseReview } = controller;
+	const { actionLog, phaseEvents, phaseReviewOpen, dismissPhaseReview, showPhaseReview } = controller;
 	const [roomId, setRoomId] = useLocalStorage('room-id', 'local-table');
 	const [playerId] = useLocalStorage('player-id', DEBUG_ID ? `debug-${DEBUG_ID}` : 'browser-player');
 	const [playerName, setPlayerName] = useLocalStorage('player-name', DEBUG_ID ? `Tester ${DEBUG_ID}` : 'Player');
@@ -247,6 +247,7 @@ const PlaySurface: React.FC = () => {
 				onLeave={() => setHoveredCard(null)}
 			/>
 			<CardZoomOverlay card={hoveredCard} open={altZoom && !!hoveredCard} />
+			<PlayedCardFlash actionLog={actionLog} />
 			<PhaseReviewPanel events={phaseEvents} open={phaseReviewOpen} onClose={dismissPhaseReview} />
 		</Root>
 	);
@@ -5615,6 +5616,86 @@ const CardZoomOverlay: React.FC<{ card: ActionCard | null; open: boolean }> = ({
 	) : null;
 };
 
+type PlayedCardPreview = {
+	key: string;
+	name: string;
+	role: RoleName;
+	label: string;
+	image: string | null;
+};
+
+const PlayedCardFlash: React.FC<{ actionLog: LoggedAction[] }> = ({ actionLog }) => {
+	const { game } = useGameController();
+	const latest = React.useMemo(() => latestPlayedCard(actionLog, game), [actionLog, game]);
+	const initialized = React.useRef(false);
+	const seenKey = React.useRef<string | null>(null);
+	const [flash, setFlash] = React.useState<PlayedCardPreview | null>(null);
+
+	React.useEffect(() => {
+		if (!latest) return;
+		if (!initialized.current) {
+			initialized.current = true;
+			seenKey.current = latest.key;
+			return;
+		}
+		if (latest.key === seenKey.current) return;
+		seenKey.current = latest.key;
+		setFlash(latest);
+		const timer = window.setTimeout(() => {
+			setFlash(current => (current?.key === latest.key ? null : current));
+		}, 1500);
+		return () => window.clearTimeout(timer);
+	}, [latest]);
+
+	if (!flash) return null;
+	return (
+		<PlayedCardRoot key={flash.key} role={flash.role}>
+			{flash.image ? <img src={flash.image} alt='' /> : <RoleIcon role={flash.role} size={3.2} />}
+			<div>
+				<span>{roleLabels[flash.role]}</span>
+				<strong>{flash.name}</strong>
+				<small>{flash.label}</small>
+			</div>
+		</PlayedCardRoot>
+	);
+};
+
+function latestPlayedCard(actionLog: LoggedAction[], game: ReturnType<typeof useGameController>['game']) {
+	for (const action of actionLog.toReversed()) {
+		if (action.type.endsWith(':playCard') && isRoleName(action.role)) {
+			const cardId = playedCardId(action.payload);
+			const card = cardId ? actionCardsByRole[action.role].find(item => item.id === cardId) : null;
+			if (!card) continue;
+			return {
+				key: `${action.id}:${card.id}`,
+				name: card.name,
+				role: action.role,
+				label: action.label,
+				image: assetUrl(card.frontImage),
+			} satisfies PlayedCardPreview;
+		}
+		if (action.type === 'state:eventAction') {
+			const cardId = playedCardId(action.payload);
+			const card = cardId ? game.data.roles.state.data.eventDeck.getOriginalCard(cardId, { safe: true }) : null;
+			if (!card) continue;
+			return {
+				key: `${action.id}:${card.id}`,
+				name: card.name,
+				role: RoleEnum.state,
+				label: action.label,
+				image: assetUrl(card.frontImage),
+			} satisfies PlayedCardPreview;
+		}
+	}
+	return null;
+}
+
+function playedCardId(payload: unknown) {
+	if (!payload || typeof payload !== 'object') return null;
+	const cardId = (payload as { cardId?: unknown }).cardId;
+	return typeof cardId === 'string' ? cardId : null;
+}
+
 const PhaseReviewPanel: React.FC<{ events: PhaseEvent[]; open: boolean; onClose: () => void }> = ({
 	events,
 	open,
@@ -8110,6 +8191,88 @@ const CardZoomRoot = styled.div`
 		to {
 			opacity: 1;
 			transform: translateY(0) scale(1);
+		}
+	}
+`;
+
+const PlayedCardRoot = styled.div<{ role: RoleName }>`
+	position: absolute;
+	left: 50%;
+	bottom: 7rem;
+	z-index: 39;
+	width: min(23rem, calc(100vw - 28rem));
+	display: grid;
+	grid-template-columns: 4.6rem minmax(0, 1fr);
+	align-items: center;
+	gap: 0.62rem;
+	padding: 0.48rem;
+	border: 1px solid rgba(${p => colorsRGBA.role[p.role]}, 0.48);
+	border-radius: 7px;
+	background: rgba(12, 14, 20, 0.96);
+	box-shadow:
+		0 22px 70px rgba(0, 0, 0, 0.48),
+		inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+	transform: translateX(-50%);
+	pointer-events: none;
+	animation: playedCardFlash 1500ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+
+	img {
+		width: 100%;
+		aspect-ratio: 63 / 88;
+		object-fit: cover;
+		border-radius: 4px;
+		box-shadow: 0 10px 24px rgba(0, 0, 0, 0.34);
+	}
+
+	div {
+		min-width: 0;
+		display: grid;
+		gap: 0.18rem;
+	}
+
+	span,
+	strong,
+	small {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	span {
+		color: ${p => colors.role[p.role]};
+		font-size: 0.58rem;
+		font-weight: 900;
+		text-transform: uppercase;
+		letter-spacing: 0;
+	}
+
+	strong {
+		color: ${colors.text};
+		font-size: 0.98rem;
+	}
+
+	small {
+		color: ${colors.textMuted};
+		font-size: 0.62rem;
+		font-weight: 780;
+	}
+
+	@keyframes playedCardFlash {
+		0% {
+			opacity: 0;
+			transform: translateX(-50%) translateY(28px) scale(0.88) rotate(-3deg);
+		}
+		16% {
+			opacity: 1;
+			transform: translateX(-50%) translateY(0) scale(1.02) rotate(0deg);
+		}
+		72% {
+			opacity: 1;
+			transform: translateX(-50%) translateY(0) scale(1) rotate(0deg);
+		}
+		100% {
+			opacity: 0;
+			transform: translateX(-50%) translateY(-32px) scale(0.96) rotate(2deg);
 		}
 	}
 `;
