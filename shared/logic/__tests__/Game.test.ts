@@ -1,6 +1,6 @@
 import { beforeEach, expect, test, describe, vi } from 'vitest';
 
-import { GamePhaseEnum, PolicyEnum, RoleEnum, type RoleName } from '../types';
+import { GamePhaseEnum, PolicyEnum, ResourceEnum, RoleEnum, type RoleName } from '../types';
 import { createGameUtils } from './testUtils';
 
 import type Game from '../Game';
@@ -361,6 +361,16 @@ describe('full game flow', () => {
 			{ target: 'company', companyId: 's-public-hospital-2', workerId: unskilledWorker },
 		]);
 		const beforeMoney = state.data.resources.money.value;
+		for (const resource of [
+			ResourceEnum.food,
+			ResourceEnum.healthcare,
+			ResourceEnum.education,
+			ResourceEnum.luxury,
+			ResourceEnum.influence,
+		] as const) {
+			state.data.resources[resource].remove(state.data.resources[resource].value);
+			state.data.resources[resource].add(15);
+		}
 
 		game.applyPolicyChange(PolicyEnum.fiscalPolicy, 2);
 
@@ -377,6 +387,11 @@ describe('full game flow', () => {
 				committed: false,
 			});
 		}
+		expect(state.data.resources.food.value).toBe(6);
+		expect(state.data.resources.luxury.value).toBe(6);
+		expect(state.data.resources.healthcare.value).toBe(12);
+		expect(state.data.resources.education.value).toBe(12);
+		expect(state.data.resources.influence.value).toBe(10);
 	});
 
 	test('draws one business deal during initial setup even when Foreign Trade starts at 6A', async () => {

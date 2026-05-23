@@ -870,7 +870,22 @@ export default class Game {
 			});
 			this.autoAssignPublicCompanyWorkers(companyId);
 		}
+		this.clampStateResourcesToCapacity();
 		this.settleWorkerPlacement();
+	}
+
+	private clampStateResourcesToCapacity() {
+		for (const resource of [
+			ResourceEnum.food,
+			ResourceEnum.healthcare,
+			ResourceEnum.education,
+			ResourceEnum.luxury,
+			ResourceEnum.influence,
+		] as const) {
+			const stored = this.data.roles.state.data.resources[resource];
+			const overflow = stored.value - this.getStateResourceCapacity(resource);
+			if (overflow > 0) stored.remove(overflow);
+		}
 	}
 
 	private publicCompanyRows() {
