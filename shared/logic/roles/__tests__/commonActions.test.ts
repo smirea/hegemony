@@ -394,6 +394,53 @@ describe('createBuyGoodsAndServices', () => {
 
 		expect(st.data.resources.money.value).toEqual(0);
 	});
+	test('buys from Middle Class produced storage', async () => {
+		wc.data.resources.money.add(100);
+		mc.data.producedResources.healthcare.add(3);
+		addInput('workingClass:buyGoodsAndServices', [{ resource: 'healthcare', count: 2, source: 'middleClass' }]);
+		await nextAndTick('workingClass:buyGoodsAndServices');
+
+		expect(wc.data.resources.healthcare.value).toBe(2);
+		expect(wc.data.resources.money.value).toBe(90);
+		expect(mc.data.producedResources.healthcare.value).toBe(1);
+		expect(mc.data.resources.healthcare.value).toBe(0);
+		expect(mc.data.resources.money.value).toBe(10);
+	});
+	test('lets the Middle Class buy from its own produced storage without money', async () => {
+		mc.data.resources.money.add(20);
+		mc.data.producedResources.education.add(3);
+		addInput('middleClass:buyGoodsAndServices', [{ resource: 'education', count: 2, source: 'middleClass' }]);
+		await nextAndTick('middleClass:buyGoodsAndServices');
+
+		expect(mc.data.producedResources.education.value).toBe(1);
+		expect(mc.data.resources.education.value).toBe(2);
+		expect(mc.data.resources.money.value).toBe(20);
+	});
+	test('validateInput:sourceSellsResource', async () => {
+		wc.data.resources.money.add(100);
+		addInput('workingClass:buyGoodsAndServices', [{ resource: 'healthcare', count: 1, source: 'foreign-market' }]);
+		await expect(nextAndTick('workingClass:buyGoodsAndServices')).rejects.toThrow(/sourceSellsResource/);
+	});
+	test('validateInput:sourceAvailable', async () => {
+		wc.data.resources.money.add(100);
+		mc.data.producedResources.luxury.add(1);
+		addInput('workingClass:buyGoodsAndServices', [{ resource: 'luxury', count: 2, source: 'middleClass' }]);
+		await expect(nextAndTick('workingClass:buyGoodsAndServices')).rejects.toThrow(/sourceAvailable/);
+	});
+	test('validateInput:sourceLimit aggregates duplicate sources', async () => {
+		wc.data.resources.money.add(1000);
+		cap.data.resources.luxury.add(20);
+		addInput('workingClass:buyGoodsAndServices', [
+			{ resource: 'luxury', count: wc.getPopulation(), source: 'capitalist' },
+			{ resource: 'luxury', count: 1, source: 'capitalist' },
+		]);
+		await expect(nextAndTick('workingClass:buyGoodsAndServices')).rejects.toThrow(/sourceLimit/);
+	});
+	test('validateInput:hasMoney', async () => {
+		cap.data.resources.luxury.add(10);
+		addInput('workingClass:buyGoodsAndServices', [{ resource: 'luxury', count: 1, source: 'capitalist' }]);
+		await expect(nextAndTick('workingClass:buyGoodsAndServices')).rejects.toThrow(/hasMoney/);
+	});
 });
 
 describe('createBuildCompany', () => {

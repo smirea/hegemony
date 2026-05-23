@@ -1351,21 +1351,33 @@ export default class Game {
 		count: number,
 		{ payTarriff, canTakeLoans = false }: { payTarriff?: boolean; canTakeLoans?: boolean } = {},
 	): void {
-		const tarriff =
-			payTarriff === false
-				? 0
-				: (
-						[
-							{ [ResourceEnum.food]: 10, [ResourceEnum.luxury]: 6 },
-							{ [ResourceEnum.food]: 5, [ResourceEnum.luxury]: 3 },
-							{ [ResourceEnum.food]: 0, [ResourceEnum.luxury]: 0 },
-						] as const
-					)[this.getPolicy('foreignTrade')][resource];
-		const base = resource === ResourceEnum.food ? 10 : 6;
-		const total = (base + tarriff) * count;
+		const tarriff = this.getForeignMarketTariff(resource, { payTarriff });
+		const total = this.getForeignMarketPrice(resource, { payTarriff }) * count;
 		this.data.roles[roleName].data.resources[resource].add(count);
 		this.data.roles[roleName].data.resources.money.remove(total, { canTakeLoans });
 		this.data.roles[RoleEnum.state].data.resources.money.add(tarriff * count);
+	}
+
+	getForeignMarketPrice(
+		resource: typeof ResourceEnum.food | typeof ResourceEnum.luxury,
+		{ payTarriff }: { payTarriff?: boolean } = {},
+	) {
+		const base = resource === ResourceEnum.food ? 10 : 6;
+		return base + this.getForeignMarketTariff(resource, { payTarriff });
+	}
+
+	getForeignMarketTariff(
+		resource: typeof ResourceEnum.food | typeof ResourceEnum.luxury,
+		{ payTarriff }: { payTarriff?: boolean } = {},
+	) {
+		if (payTarriff === false) return 0;
+		return (
+			[
+				{ [ResourceEnum.food]: 10, [ResourceEnum.luxury]: 6 },
+				{ [ResourceEnum.food]: 5, [ResourceEnum.luxury]: 3 },
+				{ [ResourceEnum.food]: 0, [ResourceEnum.luxury]: 0 },
+			] as const
+		)[this.getPolicy('foreignTrade')][resource];
 	}
 
 	assignWorkers(toAssign: z.infer<typeof AssignWorkersSchema>, options: AssignWorkersOptions = {}) {

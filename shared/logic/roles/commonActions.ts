@@ -388,11 +388,33 @@ export function createBuyGoodsAndServices(role: WorkingClassRole | MiddleClassRo
 					source: BuyGoodsAndServicesSourcesSchema,
 				}),
 			),
-			validateInput: toBuy => [
-				['oneResource', new Set(toBuy.map(item => item.resource)).size <= 1],
-				['maxTwoSources', new Set(toBuy.map(item => item.source)).size <= 2],
-				['sourceLimit', toBuy.every(item => item.count <= role.getPopulation())],
-			],
+			validateInput: toBuy => {
+				const sourceTotals = [...new Set(toBuy.map(item => item.source))].map(source => ({
+					source,
+					count: toBuy.filter(item => item.source === source).reduce((sum, item) => sum + item.count, 0),
+				}));
+				const sourceResourceTotals = toBuy.map(item => ({
+					source: item.source,
+					resource: item.resource,
+					count: toBuy
+						.filter(other => other.source === item.source && other.resource === item.resource)
+						.reduce((sum, other) => sum + other.count, 0),
+				}));
+				return [
+					['hasPurchase', toBuy.length > 0],
+					['oneResource', new Set(toBuy.map(item => item.resource)).size <= 1],
+					['maxTwoSources', new Set(toBuy.map(item => item.source)).size <= 2],
+					['sourceLimit', sourceTotals.every(item => item.count <= role.getPopulation())],
+					['sourceSellsResource', toBuy.every(item => buyGoodsSourceSells(role, item.source, item.resource))],
+					[
+						'sourceAvailable',
+						sourceResourceTotals.every(
+							item => item.count <= getBuyGoodsSourceAvailable(role, item.source, item.resource),
+						),
+					],
+					['hasMoney', getBuyGoodsCost(role, toBuy) <= role.data.resources.money.value],
+				];
+			},
 			run(toBuy) {
 				for (const { resource, count, source } of toBuy) {
 					if (source === 'foreign-market') {
@@ -404,11 +426,67 @@ export function createBuyGoodsAndServices(role: WorkingClassRole | MiddleClassRo
 						continue;
 					}
 
+					if (source === RoleEnum.middleClass) {
+						if (resource === ResourceEnumSchema.enum.influence) throw new Error('middle class does not sell influence');
+						const middleClass = role.game.data.roles.middleClass;
+						middleClass.data.producedResources[resource].remove(count);
+						role.data.resources[resource].add(count);
+						if (role.id !== RoleEnum.middleClass) {
+							role.game.transferMoney(role.id, RoleEnum.middleClass, middleClass.getPrice(resource) * count);
+						}
+						continue;
+					}
+
 					role.buyGoods(role.game.data.roles[source], resource, count);
 				}
 			},
 		}),
 	};
+}
+
+type BuyGoodsInput = Array<{
+	resource: z.infer<typeof TradeableResourceAndInfluenceSchema>;
+	count: number;
+	source: z.infer<typeof BuyGoodsAndServicesSourcesSchema>;
+}>;
+
+function buyGoodsSourceSells(
+	role: WorkingClassRole | MiddleClassRole,
+	source: z.infer<typeof BuyGoodsAndServicesSourcesSchema>,
+	resource: z.infer<typeof TradeableResourceAndInfluenceSchema>,
+) {
+	if (source === 'foreign-market')
+		return resource === ResourceEnumSchema.enum.food || resource === ResourceEnumSchema.enum.luxury;
+	if (source === RoleEnum.capitalist) return resource !== ResourceEnumSchema.enum.influence;
+	if (source === RoleEnum.middleClass)
+		return role.game.data.roles.middleClass.active && resource !== ResourceEnumSchema.enum.influence;
+	return true;
+}
+
+function getBuyGoodsSourceAvailable(
+	role: WorkingClassRole | MiddleClassRole,
+	source: z.infer<typeof BuyGoodsAndServicesSourcesSchema>,
+	resource: z.infer<typeof TradeableResourceAndInfluenceSchema>,
+) {
+	if (!buyGoodsSourceSells(role, source, resource)) return 0;
+	if (source === 'foreign-market') return Number.POSITIVE_INFINITY;
+	if (source === RoleEnum.middleClass) {
+		if (resource === ResourceEnumSchema.enum.influence) return 0;
+		return role.game.data.roles.middleClass.data.producedResources[resource].value;
+	}
+	return role.game.data.roles[source].data.resources[resource].value;
+}
+
+function getBuyGoodsCost(role: WorkingClassRole | MiddleClassRole, toBuy: BuyGoodsInput) {
+	return toBuy.reduce((sum, { source, resource, count }) => {
+		if (!buyGoodsSourceSells(role, source, resource)) return sum;
+		if (source === RoleEnum.middleClass && role.id === RoleEnum.middleClass) return sum;
+		if (source === 'foreign-market') {
+			if (resource !== ResourceEnumSchema.enum.food && resource !== ResourceEnumSchema.enum.luxury) return sum;
+			return sum + role.game.getForeignMarketPrice(resource, { payTarriff: true }) * count;
+		}
+		return sum + role.game.data.roles[source].getPrice(resource as TradeableResource) * count;
+	}, 0);
 }
 
 export function createBuildCompany(role: MiddleClassRole | CapitalistRole) {
