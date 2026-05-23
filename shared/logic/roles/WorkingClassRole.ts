@@ -210,9 +210,8 @@ export default class WorkingClassRole extends AbstractRole<typeof RoleEnum.worki
 	};
 
 	canDemonstrate() {
-		const unemployedWorkers = Object.values(this.data.workers).filter(w => !w.company).length;
-		if (unemployedWorkers < 2) return false;
-		return unemployedWorkers + 2 >= this.countOpenWorkerSlots();
+		const unemployedWorkers = Object.values(this.data.workers).filter(w => !w.company && !w.union).length;
+		return unemployedWorkers >= this.countOpenWorkerSlots() + 2;
 	}
 
 	countOpenWorkerSlots() {

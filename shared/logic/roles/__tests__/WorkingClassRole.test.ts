@@ -201,6 +201,15 @@ describe('basicActions', () => {
 			expect(wc.countOpenWorkerSlots()).toBe(9);
 			await expect(nextAndTick('workingClass:demonstration')).rejects.toThrow(/hasUnemployedWorkers/);
 		});
+		test('canDemonstrate requires two more unemployed workers than open slots', () => {
+			wc.data.workers = Array.from({ length: 10 }, () => createTestWorker());
+			expect(wc.countOpenWorkerSlots()).toBe(9);
+			expect(wc.canDemonstrate()).toBe(false);
+			wc.data.workers.push(createTestWorker());
+			expect(wc.canDemonstrate()).toBe(true);
+			wc.data.workers[0].union = true;
+			expect(wc.canDemonstrate()).toBe(false);
+		});
 		test('run', async () => {
 			game.data.roles.middleClass.data.companies = [];
 			game.data.roles.capitalist.data.companies = [];
