@@ -1533,23 +1533,14 @@ function resolveBusinessDealCardEffect(
 	if (requested.food + requested.luxury === 0) {
 		return [result(effect, [cardId], 0, false, 'business deal goods required')];
 	}
-	const capitalist = game.data.roles.capitalist.data;
-	capitalist.resources.money.remove(card.cost);
-	if (storage.food) capitalist.resources.food.add(storage.food);
-	if (storage.luxury) capitalist.resources.luxury.add(storage.luxury);
-	if (freeTradeZone.food) capitalist.freeTradeZoneResources.food.add(freeTradeZone.food);
-	if (freeTradeZone.luxury) capitalist.freeTradeZoneResources.luxury.add(freeTradeZone.luxury);
-	if (storage.food || storage.luxury) {
-		const tariff =
-			game.data.board.policies.foreignTrade === 0
-				? card.tariffs[0]
-				: game.data.board.policies.foreignTrade === 1
-					? card.tariffs[1]
-					: 0;
-		capitalist.resources.money.remove(tariff);
-		game.data.roles.state.data.resources.money.add(tariff);
+	const capitalist = game.data.roles.capitalist;
+	const storageErrors = capitalist
+		.validateBusinessDealGoods(card, storage, freeTradeZone)
+		.filter(([key, valid]) => key === 'storageCapacity' && !valid);
+	if (storageErrors.length) {
+		return [result(effect, [cardId], 0, false, 'business deal storage full')];
 	}
-	game.data.board.businessDealCards = game.data.board.businessDealCards.filter(id => id !== cardId);
+	capitalist.performBusinessDeal(cardId, storage, freeTradeZone);
 	return [result(effect, [cardId], 1, true)];
 }
 

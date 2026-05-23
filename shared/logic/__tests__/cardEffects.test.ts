@@ -1223,6 +1223,8 @@ test('searches company decks into the market before a build selection', () => {
 
 test('resolves business deal card play effects', () => {
 	const game = setupGame();
+	game.data.roles.capitalist.data.storage.food = true;
+	game.data.roles.capitalist.data.storage.luxury = true;
 	const cardId = game.data.board.businessDealCards[0];
 	const card = game.data.board.decks.businessDealDeck.getOriginalCard(cardId);
 	const money = game.data.roles.capitalist.data.resources.money.value;

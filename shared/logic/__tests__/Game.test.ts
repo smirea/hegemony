@@ -254,6 +254,21 @@ describe('full game flow', () => {
 		expect(game.data.roles.state.data.resources.food.value).toBe(12);
 	});
 
+	test('caps Capitalist production and free trade zone overflow', async () => {
+		game = await initGame();
+		const company = game.data.roles.capitalist.company('c-food');
+		const workers = addWorkers(3, { committed: false, company: null });
+		game.assignWorkers(workers.map(workerId => ({ target: 'company', companyId: company.id, workerId })));
+		game.data.roles.capitalist.data.resources.money.add(100);
+		game.data.roles.capitalist.data.resources.food.add(7);
+		game.data.roles.capitalist.data.freeTradeZoneResources.food.add(7);
+
+		game.produceCompanyById(company.id);
+
+		expect(game.data.roles.capitalist.data.resources.food.value).toBe(8);
+		expect(game.data.roles.capitalist.data.freeTradeZoneResources.food.value).toBe(8);
+	});
+
 	test('buys food from local sellers during Cover Needs before using the foreign market', async () => {
 		game = await initGame([RoleEnum.capitalist, RoleEnum.workingClass]);
 		game.data.board.policies.foreignTrade = 0;

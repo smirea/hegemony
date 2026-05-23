@@ -456,17 +456,15 @@ export default class Game {
 		}
 		if (roleName === RoleEnum.capitalist) {
 			const role = this.data.roles.capitalist;
-			if (resource === ResourceEnum.food || resource === ResourceEnum.luxury) {
-				const baseCapacity = resource === ResourceEnum.food ? 8 : 12;
-				const capacity = baseCapacity + (role.data.storage[resource] ? baseCapacity : 0);
-				const availableRegular = Math.max(0, capacity - role.data.resources[resource].value);
-				const regularAmount = Math.min(amount, availableRegular);
-				role.data.resources[resource].add(regularAmount);
-				const overflow = amount - regularAmount;
-				if (overflow > 0) role.data.freeTradeZoneResources[resource].add(overflow);
+			if (resource === ResourceEnum.influence) {
+				role.data.resources.influence.add(amount);
 				return;
 			}
-			role.data.resources[resource].add(amount);
+			const regularAmount = role.addToStorage(resource, amount);
+			const overflow = amount - regularAmount;
+			if (overflow > 0 && (resource === ResourceEnum.food || resource === ResourceEnum.luxury)) {
+				role.addToFreeTradeZone(resource, overflow);
+			}
 			return;
 		}
 

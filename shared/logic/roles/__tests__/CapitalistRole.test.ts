@@ -111,6 +111,15 @@ describe('basicActions', () => {
 			});
 			await expect(nextAndTick('capitalist:makeBusinessDeal')).rejects.toThrow(/availableGoods/);
 		});
+		test('validateInput:storageCapacity', async () => {
+			cap.data.resources.food.add(8);
+			addInput('capitalist:makeBusinessDeal', {
+				id: 'test-1',
+				storage: { food: 1 },
+				freeTradeZone: {},
+			});
+			await expect(nextAndTick('capitalist:makeBusinessDeal')).rejects.toThrow(/storageCapacity/);
+		});
 		test('all in storage', async () => {
 			addInput('capitalist:makeBusinessDeal', {
 				id: 'test-1',
@@ -138,6 +147,19 @@ describe('basicActions', () => {
 			expect(cap.data.freeTradeZoneResources.food.value).toBe(1);
 			expect(cap.data.freeTradeZoneResources.luxury.value).toBe(2);
 			expect(game.data.board.businessDealCards).toEqual(['test-1']);
+		});
+		test('loses free trade zone overflow', async () => {
+			cap.data.freeTradeZoneResources.luxury.add(11);
+			addInput('capitalist:makeBusinessDeal', {
+				id: 'test-1',
+				storage: {},
+				freeTradeZone: { luxury: 2 },
+			});
+			await nextAndTick('capitalist:makeBusinessDeal');
+			expect(cap.data.resources.money.value).toBe(90);
+			expect(cap.data.resources.luxury.value).toBe(0);
+			expect(cap.data.freeTradeZoneResources.luxury.value).toBe(12);
+			expect(game.data.board.businessDealCards).toEqual(['test-2']);
 		});
 	});
 	describe('lobby', () => {

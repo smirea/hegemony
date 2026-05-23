@@ -6,7 +6,7 @@ import {
 	type Company,
 	type CompanyCard,
 	CompanyIdSchema,
-	type ResourceEnum,
+	ResourceEnum,
 	type ResourcePriceLevel,
 	RoleEnum,
 	type RoleNameSchema,
@@ -34,6 +34,7 @@ import Deck from '../cards/Deck';
 import { capitalistCompanies } from '../cards/companyCards';
 
 import type Game from '../Game';
+import type { BusinessDealCard } from '../cards/businessDealCards';
 
 interface CapitalistData extends BaseData<CapitalistMoneyResourceManager> {
 	availableVotingCubes: number;
@@ -50,6 +51,9 @@ interface CapitalistData extends BaseData<CapitalistMoneyResourceManager> {
 		[ResourceEnum.luxury]: ResourceManager;
 	};
 }
+
+type BusinessDealResource = typeof ResourceEnum.food | typeof ResourceEnum.luxury;
+type BusinessDealGoods = Partial<Record<BusinessDealResource, number>>;
 
 export default class CapitalistRole extends AbstractRole<typeof RoleEnum.capitalist, CapitalistData> {
 	readonly id = RoleEnum.capitalist;
@@ -154,6 +158,80 @@ export default class CapitalistRole extends AbstractRole<typeof RoleEnum.capital
 		}[resource][this.data.priceLevels[resource]];
 	}
 
+	getStorageCapacity(resource: TradeableResource) {
+		const base = resource === ResourceEnum.food ? 8 : 12;
+		return base + (this.data.storage[resource] ? base : 0);
+	}
+
+	getStorageAvailable(resource: TradeableResource) {
+		return Math.max(0, this.getStorageCapacity(resource) - this.data.resources[resource].value);
+	}
+
+	addToStorage(resource: TradeableResource, amount: number) {
+		const added = Math.min(amount, this.getStorageAvailable(resource));
+		this.data.resources[resource].add(added);
+		return added;
+	}
+
+	getFreeTradeZoneCapacity(resource: BusinessDealResource) {
+		return resource === ResourceEnum.food ? 8 : 12;
+	}
+
+	getFreeTradeZoneAvailable(resource: BusinessDealResource) {
+		return Math.max(0, this.getFreeTradeZoneCapacity(resource) - this.data.freeTradeZoneResources[resource].value);
+	}
+
+	addToFreeTradeZone(resource: BusinessDealResource, amount: number) {
+		const added = Math.min(amount, this.getFreeTradeZoneAvailable(resource));
+		this.data.freeTradeZoneResources[resource].add(added);
+		return added;
+	}
+
+	validateBusinessDealGoods(card: BusinessDealCard, storage: BusinessDealGoods, freeTradeZone: BusinessDealGoods) {
+		const requested = (resource: BusinessDealResource) => (storage[resource] ?? 0) + (freeTradeZone[resource] ?? 0);
+		const numbers = [storage.food ?? 0, storage.luxury ?? 0, freeTradeZone.food ?? 0, freeTradeZone.luxury ?? 0];
+		return [
+			['validGoods', numbers.every(amount => Number.isInteger(amount) && amount >= 0)],
+			[
+				'availableGoods',
+				([ResourceEnum.food, ResourceEnum.luxury] as const).every(
+					resource => requested(resource) <= (card.goods[resource] ?? 0),
+				),
+			],
+			['takesGoods', requested(ResourceEnum.food) + requested(ResourceEnum.luxury) > 0],
+			[
+				'storageCapacity',
+				([ResourceEnum.food, ResourceEnum.luxury] as const).every(
+					resource => (storage[resource] ?? 0) <= this.getStorageAvailable(resource),
+				),
+			],
+		] as Array<[string, boolean]>;
+	}
+
+	performBusinessDeal(id: BusinessDealCard['id'], storage: BusinessDealGoods, freeTradeZone: BusinessDealGoods) {
+		const card = this.game.data.board.decks.businessDealDeck.getOriginalCard(id);
+		this.data.resources.money.remove(card.cost);
+
+		if (storage.food) this.addToStorage(ResourceEnum.food, storage.food);
+		if (storage.luxury) this.addToStorage(ResourceEnum.luxury, storage.luxury);
+
+		if (storage.food || storage.luxury) {
+			const tariff =
+				this.game.data.board.policies.foreignTrade === 0
+					? card.tariffs[0]
+					: this.game.data.board.policies.foreignTrade === 1
+						? card.tariffs[1]
+						: 0;
+			this.data.resources.money.remove(tariff);
+			this.game.data.roles.state.data.resources.money.add(tariff);
+		}
+
+		if (freeTradeZone.food) this.addToFreeTradeZone(ResourceEnum.food, freeTradeZone.food);
+		if (freeTradeZone.luxury) this.addToFreeTradeZone(ResourceEnum.luxury, freeTradeZone.luxury);
+
+		this.game.data.board.businessDealCards = this.game.data.board.businessDealCards.filter(c => c !== id);
+	}
+
 	basicActions = {
 		...createPass(this),
 		...createProposeBill(this),
@@ -186,40 +264,13 @@ export default class CapitalistRole extends AbstractRole<typeof RoleEnum.capital
 			validateInput: ({ id, storage, freeTradeZone }) => {
 				const card = this.game.data.board.decks.businessDealDeck.getOriginalCard(id, { safe: true });
 				if (!card) return [['knownDeal', false]];
-				const requested = (resource: 'food' | 'luxury') => (storage[resource] ?? 0) + (freeTradeZone[resource] ?? 0);
 				return [
 					['inMarket', this.game.data.board.businessDealCards.includes(id)],
-					[
-						'availableGoods',
-						(['food', 'luxury'] as const).every(resource => requested(resource) <= (card.goods[resource] ?? 0)),
-					],
-					['takesGoods', requested('food') + requested('luxury') > 0],
+					...this.validateBusinessDealGoods(card, storage, freeTradeZone),
 				];
 			},
 			run: ({ id, storage, freeTradeZone }) => {
-				const card = this.game.data.board.decks.businessDealDeck.getOriginalCard(id);
-				this.data.resources.money.remove(card.cost);
-
-				if (storage.food) this.data.resources.food.add(storage.food);
-				if (storage.luxury) this.data.resources.luxury.add(storage.luxury);
-
-				if (storage.food || storage.luxury) {
-					const tariff =
-						this.game.data.board.policies.foreignTrade === 0
-							? card.tariffs[0]
-							: this.game.data.board.policies.foreignTrade === 1
-								? card.tariffs[1]
-								: 0;
-					this.data.resources.money.remove(tariff);
-					this.game.data.roles.state.data.resources.money.add(tariff);
-				}
-
-				if (freeTradeZone.food || freeTradeZone.luxury) {
-					if (freeTradeZone.food) this.data.freeTradeZoneResources.food.add(freeTradeZone.food);
-					if (freeTradeZone.luxury) this.data.freeTradeZoneResources.luxury.add(freeTradeZone.luxury);
-				}
-
-				this.game.data.board.businessDealCards = this.game.data.board.businessDealCards.filter(c => c !== id);
+				this.performBusinessDeal(id, storage, freeTradeZone);
 			},
 		}),
 		/** pay 30¥ → gain 3🟣 */
