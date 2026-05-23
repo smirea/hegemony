@@ -354,9 +354,14 @@ export default class Game {
 			errors.push(['notCommitted', !worker.committed && !worker.union]);
 
 			if (assignment.target === 'union') {
+				const activeIndustryWorkers = this.countWorkingClassIndustryWorkers(worker.type);
+				const ownActiveIndustryJob =
+					!!worker.company &&
+					this.isCompanyOperationalFor(this.getCompanyById(worker.company).company) &&
+					this.getCompanyDefinition(worker.company).industry === worker.type;
 				errors.push(['workingClassUnion', worker.role === RoleEnum.workingClass]);
 				errors.push(['skilledUnionWorker', worker.type !== WorkerTypeEnum.unskilled]);
-				errors.push(['unionIndustryWorkers', this.countWorkingClassIndustryWorkers(worker.type) >= 4]);
+				errors.push(['unionIndustryWorkers', activeIndustryWorkers - (ownActiveIndustryJob ? 1 : 0) >= 4]);
 				continue;
 			}
 
@@ -381,10 +386,36 @@ export default class Game {
 	countWorkingClassIndustryWorkers(type: CompanyWorkerType) {
 		if (type === WorkerTypeEnum.unskilled) return 0;
 		return this.data.roles.workingClass.data.workers.filter(worker => {
-			if (worker.type !== type || !worker.company) return false;
+			if (!worker.company) return false;
 			const { company } = this.getCompanyById(worker.company);
+			if (this.getCompanyDefinition(company.id).industry !== type) return false;
 			return this.isCompanyOperationalFor(company);
 		}).length;
+	}
+
+	settleWorkerPlacement() {
+		this.clearInvalidStrikeTokens();
+		this.enforceWorkingClassUnionRequirements();
+	}
+
+	private clearInvalidStrikeTokens() {
+		for (const roleName of [RoleEnum.state, RoleEnum.middleClass, RoleEnum.capitalist] as const) {
+			for (const company of this.data.roles[roleName].data.companies) {
+				if (company.strike && !this.isCompanyOperationalFor(company)) company.strike = false;
+			}
+		}
+	}
+
+	private enforceWorkingClassUnionRequirements() {
+		for (const worker of this.data.roles.workingClass.data.workers) {
+			if (!worker.union) continue;
+			if (worker.type !== WorkerTypeEnum.unskilled && this.countWorkingClassIndustryWorkers(worker.type) >= 4) {
+				continue;
+			}
+			worker.union = false;
+			worker.committed = false;
+			worker.company = null;
+		}
 	}
 
 	spendMoney(roleName: RoleName, amount: number, { canTakeLoans = false, useCapital = false } = {}) {
@@ -821,6 +852,7 @@ export default class Game {
 			});
 			this.autoAssignPublicCompanyWorkers(companyId);
 		}
+		this.settleWorkerPlacement();
 	}
 
 	private publicCompanyRows() {
@@ -843,6 +875,7 @@ export default class Game {
 			this.assignWorkers(workers.map(workerId => ({ target: 'company', companyId, workerId })));
 			return;
 		}
+		this.settleWorkerPlacement();
 	}
 
 	private autofillUnemployedWorkersForCompany(companyId: Company['id'], roleName: RoleNameWorkingMiddleClass) {
@@ -1353,6 +1386,7 @@ export default class Game {
 				company.workers = [];
 			}
 		}
+		this.settleWorkerPlacement();
 	}
 
 	setupBoard() {

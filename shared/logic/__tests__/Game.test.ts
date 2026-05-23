@@ -10,6 +10,23 @@ const { tick, nextAndTick, addInput, requestPlayerInput, findAction, initGame, a
 
 let game: Game;
 
+function setupFoodUnionWorkers() {
+	const foodCompany = game.data.roles.capitalist.company('c-food');
+	const publicFoodCompany = game.data.roles.state.company('s2');
+	const companyWorkers = addWorkers(5, { type: 'unskilled', committed: false, company: null });
+	const [unionWorker] = addWorkers(1, { type: 'food', committed: false, company: null });
+	const foodCompanyWorkers = companyWorkers.slice(0, 3);
+	const supportWorkers = companyWorkers.slice(3);
+	game.assignWorkers(foodCompanyWorkers.map(workerId => ({ target: 'company', companyId: foodCompany.id, workerId })));
+	game.assignWorkers(
+		supportWorkers.map(workerId => ({ target: 'company', companyId: publicFoodCompany.id, workerId })),
+	);
+	eachWorker(companyWorkers, worker => {
+		worker.committed = false;
+	});
+	return { unionWorker, supportWorkers, publicFoodCompany };
+}
+
 describe('game:start', () => {
 	beforeEach(async () => {
 		game = await initGame(['capitalist', 'workingClass'], { setupBoard: false });
@@ -159,6 +176,49 @@ describe('full game flow', () => {
 		for (const workerId of [sourceWorkers[1], sourceWorkers[2], replacement]) {
 			expect(game.data.roles.workingClass.worker(workerId).company).toBe(source.id);
 		}
+	});
+
+	test('counts Working Class workers in the company industry for trade union eligibility', async () => {
+		game = await initGame();
+		const { unionWorker } = setupFoodUnionWorkers();
+
+		expect(game.countWorkingClassIndustryWorkers('food')).toBe(5);
+
+		game.assignWorkers([{ target: 'union', workerId: unionWorker }]);
+
+		expect(game.data.roles.workingClass.worker(unionWorker)).toMatchObject({
+			union: true,
+			committed: true,
+			company: null,
+		});
+	});
+
+	test('releases trade union workers and strike tokens when the industry is no longer staffed', async () => {
+		game = await initGame();
+		const { unionWorker, supportWorkers, publicFoodCompany } = setupFoodUnionWorkers();
+		game.assignWorkers([{ target: 'union', workerId: unionWorker }]);
+		publicFoodCompany.strike = true;
+		const [middleWorker] = addWorkers(1, {
+			role: RoleEnum.middleClass,
+			type: 'unskilled',
+			committed: false,
+			company: null,
+		});
+		const middleCompany = game.data.roles.middleClass.company('m-influence');
+
+		game.assignWorkers([
+			{ target: 'company', companyId: middleCompany.id, workerId: middleWorker },
+			{ target: 'company', companyId: middleCompany.id, workerId: supportWorkers[0] },
+		]);
+
+		expect(game.countWorkingClassIndustryWorkers('food')).toBe(3);
+		expect(publicFoodCompany.workers).toEqual([]);
+		expect(publicFoodCompany.strike).toBe(false);
+		expect(game.data.roles.workingClass.worker(unionWorker)).toMatchObject({
+			union: false,
+			committed: false,
+			company: null,
+		});
 	});
 
 	test('lets struck Middle Class companies produce their base output only', async () => {

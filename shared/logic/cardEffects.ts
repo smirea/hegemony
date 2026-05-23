@@ -1247,6 +1247,7 @@ function resolveCompanyEffect(
 			company.automationToken = false;
 		}
 		ownerData.companies = ownerData.companies.filter(item => item.id !== company.id);
+		game.settleWorkerPlacement();
 		return [result(effect, [resolution.companyId], 1, true)];
 	}
 	return [result(effect, [resolution.companyId], amount, false, 'company action not applicable')];
@@ -1437,6 +1438,7 @@ function resolveWorkerSelectionEffect(
 	const invalid = resolution.workerIds.find(workerId => !workerMatchesEffect(game, workerId, effect));
 	if (invalid != null) return [result(effect, [String(invalid)], 0, false, 'worker does not match effect')];
 	for (const workerId of resolution.workerIds) removeEffectWorker(game, workerId, 'supply');
+	game.settleWorkerPlacement();
 	return [result(effect, resolution.workerIds.map(String), resolution.workerIds.length, true)];
 }
 

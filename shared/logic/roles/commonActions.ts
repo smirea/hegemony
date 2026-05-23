@@ -498,6 +498,7 @@ export function createSellCompany(role: MiddleClassRole | CapitalistRole) {
 					company.automationToken = false;
 				}
 				role.data.companies = role.data.companies.filter(c => c.id !== companyId);
+				role.game.settleWorkerPlacement();
 			},
 		}),
 	};
