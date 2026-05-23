@@ -23,7 +23,7 @@ import {
 	type TradeableResource,
 	type WageId,
 } from 'shared/logic/types';
-import type { EventPenaltyTargets } from 'shared/logic/Game';
+import type { CoverNeedsInput, CoverNeedsSource, EventPenaltyTargets } from 'shared/logic/Game';
 import { actionCardsByRole, type ActionCard } from 'shared/logic/cards/actionCards';
 
 import { assetUrl, type GameRoom, type LoggedAction } from 'client/utils/api';
@@ -1005,7 +1005,7 @@ const ProductionDemonstrationPanel: React.FC<{ safe: (fn: () => void) => void }>
 				<PrimaryButton
 					type='button'
 					disabled={assigned !== maxLoss}
-					onClick={() => safe(() => controller.runProduction(allocation))}
+					onClick={() => safe(() => controller.beginProduction(allocation))}
 				>
 					Resolve & Produce
 				</PrimaryButton>
@@ -1104,6 +1104,165 @@ const EventPenaltyPanel: React.FC<{ safe: (fn: () => void) => void }> = ({ safe 
 	);
 };
 
+const CoverNeedsPanel: React.FC<{ safe: (fn: () => void) => void }> = ({ safe }) => {
+	const controller = useGameController();
+	const { game, version } = controller;
+	const plans = React.useMemo(() => game.getCoverNeedsPlans(), [game, version]);
+	const defaults = React.useMemo(
+		() => Object.fromEntries(plans.map(plan => [plan.roleName, plan.defaultAllocation])) as CoverNeedsInput,
+		[plans],
+	);
+	const defaultKey = JSON.stringify(defaults);
+	const [allocations, setAllocations] = React.useState<CoverNeedsInput>(defaults);
+	React.useEffect(() => setAllocations(defaults), [defaultKey]);
+
+	const assignedFor = (roleName: WorkingMiddleRole) => {
+		const allocation = allocations[roleName] ?? {};
+		return Object.values(allocation).reduce((sum, amount) => sum + (amount ?? 0), 0);
+	};
+	const totalNeeded = plans.reduce((sum, plan) => sum + plan.requiredExternalFood, 0);
+	const totalAssigned = plans.reduce((sum, plan) => sum + assignedFor(plan.roleName), 0);
+	const canResolve = plans.every(plan => assignedFor(plan.roleName) === plan.requiredExternalFood);
+	const setAmount = (
+		roleName: WorkingMiddleRole,
+		source: CoverNeedsSource,
+		available: number,
+		required: number,
+		amount: number,
+	) => {
+		const currentAllocation = allocations[roleName] ?? {};
+		const currentAmount = currentAllocation[source] ?? 0;
+		const otherAssigned = assignedFor(roleName) - currentAmount;
+		const requested = Number.isFinite(amount) ? Math.trunc(amount) : 0;
+		const sourceLimit = source === 'foreign-market' ? required : available;
+		const next = Math.min(sourceLimit, Math.max(0, requested), Math.max(0, required - otherAssigned));
+		setAllocations(current => ({
+			...current,
+			[roleName]: {
+				...current[roleName],
+				[source]: next,
+			},
+		}));
+	};
+
+	return (
+		<DemoResolution>
+			<div>
+				<strong>Cover needs</strong>
+				<span>
+					{totalAssigned}/{totalNeeded} external food assigned
+				</span>
+			</div>
+			<CoverNeedsGrid>
+				{plans.map(plan => {
+					const assigned = assignedFor(plan.roleName);
+					const allocation = allocations[plan.roleName] ?? {};
+					return (
+						<CoverNeedsCard key={plan.roleName} role={plan.roleName}>
+							<CoverNeedsSummary>
+								<RoleIcon role={plan.roleName} size={1.35} />
+								<div>
+									<b>{roleLabels[plan.roleName]}</b>
+									<span>
+										Pop {plan.population} / Own {plan.ownFood + plan.ownProducedFood} / Need {plan.requiredExternalFood}
+									</span>
+								</div>
+								<strong>
+									{assigned}/{plan.requiredExternalFood}
+								</strong>
+							</CoverNeedsSummary>
+							{plan.requiredExternalFood > 0 ? (
+								<CoverNeedsSourceList>
+									{plan.sources.map(source => {
+										const value = allocation[source.source] ?? 0;
+										return (
+											<CoverNeedsSourceRow key={source.source}>
+												<div>
+													<b>{coverNeedsSourceLabel(source.source)}</b>
+													<span>
+														{source.available} available / {source.price} each
+													</span>
+												</div>
+												<button
+													type='button'
+													disabled={value <= 0}
+													onClick={() =>
+														setAmount(
+															plan.roleName,
+															source.source,
+															source.available,
+															plan.requiredExternalFood,
+															value - 1,
+														)
+													}
+												>
+													-
+												</button>
+												<input
+													type='number'
+													min={0}
+													max={source.source === 'foreign-market' ? plan.requiredExternalFood : source.available}
+													value={value}
+													onChange={event =>
+														setAmount(
+															plan.roleName,
+															source.source,
+															source.available,
+															plan.requiredExternalFood,
+															Number(event.target.value),
+														)
+													}
+												/>
+												<button
+													type='button'
+													disabled={
+														value >=
+															(source.source === 'foreign-market' ? plan.requiredExternalFood : source.available) ||
+														assigned >= plan.requiredExternalFood
+													}
+													onClick={() =>
+														setAmount(
+															plan.roleName,
+															source.source,
+															source.available,
+															plan.requiredExternalFood,
+															value + 1,
+														)
+													}
+												>
+													+
+												</button>
+											</CoverNeedsSourceRow>
+										);
+									})}
+								</CoverNeedsSourceList>
+							) : (
+								<CoverNeedsCovered>Covered from stored and produced food.</CoverNeedsCovered>
+							)}
+						</CoverNeedsCard>
+					);
+				})}
+			</CoverNeedsGrid>
+			<ButtonRow>
+				<button type='button' onClick={() => setAllocations(defaults)}>
+					Auto
+				</button>
+				<PrimaryButton
+					type='button'
+					disabled={!canResolve}
+					onClick={() => safe(() => controller.resolveCoverNeeds(allocations))}
+				>
+					Resolve Production
+				</PrimaryButton>
+			</ButtonRow>
+		</DemoResolution>
+	);
+};
+
+function coverNeedsSourceLabel(source: CoverNeedsSource) {
+	return source === 'foreign-market' ? 'Foreign Market' : roleLabels[source];
+}
+
 const CurrentPlayerPanel: React.FC<{
 	canControlRole: (role: RoleName) => boolean;
 	selectedView: PlayerView;
@@ -1125,6 +1284,7 @@ const CurrentPlayerPanel: React.FC<{
 	if (!role) {
 		const needsDemonstration =
 			game.data.phase === GamePhaseEnum.production && game.data.roles.workingClass.data.demonstration;
+		const needsCoverNeeds = game.data.phase === GamePhaseEnum.production && game.data.productionStep === 'coverNeeds';
 		const needsEventPenalties =
 			game.data.phase === GamePhaseEnum.scoring && game.getPendingEventPenaltyChoices().length > 0;
 		return (
@@ -1133,12 +1293,19 @@ const CurrentPlayerPanel: React.FC<{
 				<PanelSubtitle>{game.data.phase}</PanelSubtitle>
 				{needsDemonstration ? (
 					<ProductionDemonstrationPanel safe={safe} />
+				) : needsCoverNeeds ? (
+					<CoverNeedsPanel safe={safe} />
 				) : needsEventPenalties ? (
 					<EventPenaltyPanel safe={safe} />
 				) : game.data.phase === GamePhaseEnum.production ? (
-					<PrimaryButton type='button' onClick={() => safe(controller.runProduction)}>
-						Run Production
-					</PrimaryButton>
+					<ButtonRow>
+						<PrimaryButton type='button' onClick={() => safe(() => controller.beginProduction())}>
+							Start Production
+						</PrimaryButton>
+						<button type='button' onClick={() => safe(controller.runProduction)}>
+							Auto
+						</button>
+					</ButtonRow>
 				) : game.data.phase === GamePhaseEnum.scoring ? (
 					<PrimaryButton type='button' onClick={() => safe(controller.runScoring)}>
 						Run Scoring
@@ -6360,6 +6527,91 @@ const DemoAllocationRow = styled.div<{ role: RoleName }>`
 		border-radius: 4px;
 		text-align: center;
 	}
+`;
+
+const CoverNeedsGrid = styled.div`
+	display: grid;
+	gap: 0.36rem;
+`;
+
+const CoverNeedsCard = styled.div<{ role: WorkingMiddleRole }>`
+	display: grid;
+	gap: 0.34rem;
+	padding: 0.36rem;
+	border-radius: 5px;
+	background: rgba(${p => colorsRGBA.role[p.role]}, 0.12);
+`;
+
+const CoverNeedsSummary = styled.div`
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 0.42rem;
+
+	div {
+		min-width: 0;
+	}
+
+	b,
+	span {
+		display: block;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	b {
+		font-size: 0.68rem;
+	}
+
+	strong {
+		font-size: 0.72rem;
+	}
+`;
+
+const CoverNeedsSourceList = styled.div`
+	display: grid;
+	gap: 0.24rem;
+`;
+
+const CoverNeedsSourceRow = styled.div`
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 1.55rem 2.45rem 1.55rem;
+	align-items: center;
+	gap: 0.24rem;
+	padding: 0.26rem;
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.055);
+
+	div {
+		min-width: 0;
+	}
+
+	b,
+	span {
+		display: block;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	b {
+		font-size: 0.62rem;
+	}
+
+	input,
+	button {
+		min-width: 0;
+		height: 1.55rem;
+		border-radius: 4px;
+		text-align: center;
+	}
+`;
+
+const CoverNeedsCovered = styled.small`
+	color: ${colors.textMuted};
+	font-size: 0.56rem;
+	font-weight: 800;
 `;
 
 const EventPenaltyList = styled.div`

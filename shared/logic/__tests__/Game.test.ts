@@ -351,6 +351,41 @@ describe('full game flow', () => {
 		expect(game.data.roles.state.data.resources.money.value).toBe(0);
 	});
 
+	test('uses chosen food sources during Cover Needs', async () => {
+		game = await initGame([RoleEnum.capitalist, RoleEnum.workingClass]);
+		game.data.board.policies.foreignTrade = 2;
+		game.data.roles.workingClass.data.resources.money.add(100);
+		game.data.roles.capitalist.data.resources.food.add(3);
+		game.data.roles.state.data.resources.food.add(3);
+
+		game.coverNeeds({
+			workingClass: {
+				state: 2,
+				'foreign-market': 1,
+			},
+		});
+
+		expect(game.data.roles.workingClass.data.resources.money.value).toBe(66);
+		expect(game.data.roles.capitalist.data.resources.food.value).toBe(3);
+		expect(game.data.roles.capitalist.data.resources.money.value).toBe(0);
+		expect(game.data.roles.state.data.resources.food.value).toBe(1);
+		expect(game.data.roles.state.data.resources.money.value).toBe(24);
+	});
+
+	test('rejects Cover Needs allocations that overdraw a local source', async () => {
+		game = await initGame([RoleEnum.capitalist, RoleEnum.workingClass]);
+		game.data.roles.workingClass.data.resources.money.add(100);
+		game.data.roles.capitalist.data.resources.food.add(1);
+
+		expect(() =>
+			game.coverNeeds({
+				workingClass: {
+					capitalist: 3,
+				},
+			}),
+		).toThrow('capitalist does not have 3 food for cover needs');
+	});
+
 	test('uses the pre-IMF labor market for income taxes when IMF changes it', async () => {
 		game = await initGame([RoleEnum.capitalist, RoleEnum.workingClass]);
 		game.data.roles.capitalist.data.companies = [];

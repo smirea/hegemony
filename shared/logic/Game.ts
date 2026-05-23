@@ -45,6 +45,17 @@ type RunContextNoRole = Omit<RunContext<RoleName>, 'currentRole'>;
 type AssignWorkersOptions = { maxWorkers?: number };
 type WorkerFitOptions = { workerTypes?: Partial<Record<CompanyWorker['id'], CompanyWorkerType>> };
 export type EventPenaltyTargets = Partial<Record<string, RoleNameNoState[]>>;
+export type ProductionStep = 'produceGoods' | 'coverNeeds' | 'checkImf' | 'payTaxes';
+export type CoverNeedsSource =
+	| typeof RoleEnum.middleClass
+	| typeof RoleEnum.capitalist
+	| typeof RoleEnum.state
+	| 'foreign-market';
+export type CoverNeedsAllocation = Partial<Record<CoverNeedsSource, number>>;
+export type CoverNeedsInput = Partial<Record<RoleNameWorkingMiddleClass, CoverNeedsAllocation>>;
+
+const coverNeedsSources = [RoleEnum.middleClass, RoleEnum.capitalist, RoleEnum.state, 'foreign-market'] as const;
+const coverNeedsSourceSet = new Set<string>(coverNeedsSources);
 
 const getDefaultDecks = (): GameState['board']['decks'] => ({
 	foreignMarketDeck: new Deck('foreign market', defaultForeignMarketCards),
@@ -74,6 +85,7 @@ export interface GameState {
 	round: number;
 	turn: number;
 	currentRoleName: null | RoleName;
+	productionStep: null | ProductionStep;
 	winner: null | RoleName;
 	winners: RoleName[];
 	finalScores: Partial<Record<RoleName, number>>;
@@ -143,6 +155,7 @@ export default class Game {
 			round: 0,
 			turn: 0,
 			currentRoleName: null,
+			productionStep: null,
 			winner: null,
 			winners: [],
 			finalScores: {},
@@ -628,7 +641,65 @@ export default class Game {
 		return { roleName, company };
 	}
 
-	coverNeeds() {
+	getCoverNeedsPlans() {
+		const middleProducedFoodReserved = this.data.roles.middleClass.active
+			? this.getCoverNeedsFoodUse(RoleEnum.middleClass).ownProducedFood
+			: 0;
+		return ([RoleEnum.middleClass, RoleEnum.workingClass] as const)
+			.filter(roleName => this.data.roles[roleName].active)
+			.map(roleName =>
+				this.getCoverNeedsPlan(roleName, {
+					middleProducedFoodReserved: roleName === RoleEnum.workingClass ? middleProducedFoodReserved : 0,
+				}),
+			);
+	}
+
+	getCoverNeedsPlan(
+		roleName: RoleNameWorkingMiddleClass,
+		{ middleProducedFoodReserved = 0 }: { middleProducedFoodReserved?: number } = {},
+	) {
+		const foodUse = this.getCoverNeedsFoodUse(roleName);
+		const sources = this.getCoverNeedsSources(roleName, middleProducedFoodReserved).map(source => ({
+			source: source.source,
+			price: source.price,
+			available:
+				source.source === 'foreign-market'
+					? foodUse.requiredExternalFood
+					: Math.min(source.available(), foodUse.requiredExternalFood),
+		}));
+		return {
+			roleName,
+			...foodUse,
+			sources,
+			defaultAllocation: this.getDefaultCoverNeedsAllocation(
+				roleName,
+				foodUse.requiredExternalFood,
+				middleProducedFoodReserved,
+			),
+		};
+	}
+
+	getDefaultCoverNeedsAllocation(
+		roleName: RoleNameWorkingMiddleClass,
+		count?: number,
+		middleProducedFoodReserved = 0,
+	): CoverNeedsAllocation {
+		let remaining = count ?? this.getCoverNeedsFoodUse(roleName).requiredExternalFood;
+		const allocation: CoverNeedsAllocation = {};
+		for (const source of this.getCoverNeedsSources(roleName, middleProducedFoodReserved)
+			.filter(source => source.source !== 'foreign-market')
+			.sort((a, b) => a.price - b.price)) {
+			const amount = Math.min(remaining, source.available());
+			if (amount <= 0) continue;
+			allocation[source.source] = amount;
+			remaining -= amount;
+			if (remaining <= 0) return allocation;
+		}
+		if (remaining > 0) allocation['foreign-market'] = remaining;
+		return allocation;
+	}
+
+	coverNeeds(input: CoverNeedsInput = {}) {
 		for (const roleName of [RoleEnum.middleClass, RoleEnum.workingClass] as const) {
 			const role = this.data.roles[roleName];
 			if (!role.active) continue;
@@ -644,48 +715,104 @@ export default class Game {
 			}
 
 			if (remaining > 0) {
-				this.buyFoodForNeeds(roleName, remaining);
+				this.buyFoodForNeeds(roleName, remaining, input[roleName]);
 			}
 		}
 	}
 
-	private buyFoodForNeeds(roleName: RoleNameWorkingMiddleClass, count: number) {
-		let remaining = count;
-		const localSources = [
+	private getCoverNeedsFoodUse(roleName: RoleNameWorkingMiddleClass) {
+		const role = this.data.roles[roleName];
+		const population = role.getPopulation();
+		const ownFood = Math.min(role.data.resources.food.value, population);
+		const afterOwnFood = population - ownFood;
+		const ownProducedFood =
+			roleName === RoleEnum.middleClass
+				? Math.min(this.data.roles.middleClass.data.producedResources.food.value, afterOwnFood)
+				: 0;
+		return {
+			population,
+			ownFood,
+			ownProducedFood,
+			requiredExternalFood: Math.max(0, afterOwnFood - ownProducedFood),
+		};
+	}
+
+	private getCoverNeedsSources(roleName: RoleNameWorkingMiddleClass, middleProducedFoodReserved = 0) {
+		return [
 			{
-				roleName: RoleEnum.middleClass,
+				source: RoleEnum.middleClass,
 				price: this.data.roles.middleClass.getPrice(ResourceEnum.food),
 				available: () =>
 					this.data.roles.middleClass.active && roleName !== RoleEnum.middleClass
-						? this.data.roles.middleClass.data.producedResources.food.value
+						? Math.max(0, this.data.roles.middleClass.data.producedResources.food.value - middleProducedFoodReserved)
 						: 0,
 				remove: (amount: number) => this.data.roles.middleClass.data.producedResources.food.remove(amount),
 			},
 			{
-				roleName: RoleEnum.capitalist,
+				source: RoleEnum.capitalist,
 				price: this.data.roles.capitalist.getPrice(ResourceEnum.food),
 				available: () => this.data.roles.capitalist.data.resources.food.value,
 				remove: (amount: number) => this.data.roles.capitalist.data.resources.food.remove(amount),
 			},
 			{
-				roleName: RoleEnum.state,
+				source: RoleEnum.state,
 				price: this.data.roles.state.getPrice(ResourceEnum.food),
 				available: () => this.data.roles.state.data.resources.food.value,
 				remove: (amount: number) => this.data.roles.state.data.resources.food.remove(amount),
 			},
-		].sort((a, b) => a.price - b.price);
+			{
+				source: 'foreign-market',
+				price: this.getForeignMarketPrice(ResourceEnum.food),
+				available: () => Number.POSITIVE_INFINITY,
+				remove: (_amount: number) => {},
+			},
+		] satisfies Array<{
+			source: CoverNeedsSource;
+			price: number;
+			available: () => number;
+			remove: (amount: number) => void;
+		}>;
+	}
 
-		for (const source of localSources) {
-			const amount = Math.min(remaining, source.available());
+	private buyFoodForNeeds(roleName: RoleNameWorkingMiddleClass, count: number, allocation?: CoverNeedsAllocation) {
+		const normalized = this.normalizeCoverNeedsAllocation(roleName, count, allocation);
+		for (const source of this.getCoverNeedsSources(roleName)) {
+			const amount = normalized[source.source] ?? 0;
 			if (amount <= 0) continue;
-			this.transferMoney(roleName, source.roleName, source.price * amount, { canTakeLoans: true });
+			if (source.source === 'foreign-market') {
+				this.buyFromForeignMarket(roleName, ResourceEnum.food, amount, { canTakeLoans: true });
+				this.data.roles[roleName].data.resources.food.remove(amount);
+				continue;
+			}
+			this.transferMoney(roleName, source.source, source.price * amount, { canTakeLoans: true });
 			source.remove(amount);
-			remaining -= amount;
-			if (remaining <= 0) return;
 		}
+	}
 
-		this.buyFromForeignMarket(roleName, ResourceEnum.food, remaining, { canTakeLoans: true });
-		this.data.roles[roleName].data.resources.food.remove(remaining);
+	private normalizeCoverNeedsAllocation(
+		roleName: RoleNameWorkingMiddleClass,
+		count: number,
+		allocation?: CoverNeedsAllocation,
+	) {
+		const selected = allocation ?? this.getDefaultCoverNeedsAllocation(roleName, count);
+		for (const source of Object.keys(selected)) {
+			if (!coverNeedsSourceSet.has(source)) throw new Error(`invalid cover needs source: ${source}`);
+		}
+		const normalized: CoverNeedsAllocation = {};
+		let total = 0;
+		for (const source of this.getCoverNeedsSources(roleName)) {
+			const amount = selected[source.source] ?? 0;
+			if (!Number.isInteger(amount) || amount < 0) {
+				throw new Error('cover needs allocation must use non-negative whole food amounts');
+			}
+			if (source.source !== 'foreign-market' && amount > source.available()) {
+				throw new Error(`${source.source} does not have ${amount} food for cover needs`);
+			}
+			normalized[source.source] = amount;
+			total += amount;
+		}
+		if (total !== count) throw new Error(`cover needs allocation must total ${count} food`);
+		return normalized;
 	}
 
 	checkImf() {
@@ -1555,6 +1682,7 @@ export default class Game {
 		this.data.turn = 0;
 		this.data.phase = GamePhaseEnum.setup;
 		this.data.currentRoleName = null;
+		this.data.productionStep = null;
 		this.data.winner = null;
 		this.data.winners = [];
 		this.data.finalScores = {};
@@ -1594,6 +1722,7 @@ export default class Game {
 
 	setupRound() {
 		this.data.currentRoleName = null;
+		this.data.productionStep = null;
 		++this.data.round;
 		this.data.phase = this.data.round === 1 ? GamePhaseEnum.action : GamePhaseEnum.preparation;
 		if (this.debug) console.log('round:', this.data.round);
@@ -1699,30 +1828,35 @@ export default class Game {
 			run: () => {
 				this.data.phase = GamePhaseEnum.production;
 				this.data.currentRoleName = null;
+				this.data.productionStep = 'produceGoods';
 				this.next('game:productionProduceGoods');
 			},
 		}),
 		productionProduceGoods: createAction({
 			run: () => {
 				this.produceGoodsAndServices();
+				this.data.productionStep = 'coverNeeds';
 				this.next('game:productionCoverNeeds');
 			},
 		}),
 		productionCoverNeeds: createAction({
 			run: () => {
 				this.coverNeeds();
+				this.data.productionStep = 'checkImf';
 				this.next('game:productionCheckImf');
 			},
 		}),
 		productionCheckImf: createAction({
 			run: () => {
 				this.checkImf();
+				this.data.productionStep = 'payTaxes';
 				this.next('game:productionPayTaxes');
 			},
 		}),
 		productionPayTaxes: createAction({
 			run: () => {
 				this.payTaxes();
+				this.data.productionStep = null;
 				this.next('game:electionsStart');
 			},
 		}),
