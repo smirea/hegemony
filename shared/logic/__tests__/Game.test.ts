@@ -55,11 +55,12 @@ describe('started game', () => {
 		addInput('game:roleTurn', 'workingClass:proposeBill');
 		addInput('workingClass:proposeBill', { value: 2, policy: 'fiscalPolicy' });
 		addInput('game:roleTurn', 'workingClass:useHealthcare');
+		addInput('workingClass:useHealthcare', {});
 		addInput('game:roleTurn', 'capitalist:proposeBill');
 		addInput('capitalist:proposeBill', { value: 0, policy: 'healthcare' });
 		addInput('game:roleTurn', 'capitalist:skip');
 		await tick('game:turnEnd');
-		expect(requestPlayerInput).toHaveBeenCalledTimes(6);
+		expect(requestPlayerInput).toHaveBeenCalledTimes(7);
 		expect(game.data.roles.workingClass.data.resources.healthcare.value).toBe(7);
 		expect(game.data.roles.workingClass.data.score).toBe(3);
 		expect(game.data.board.policyProposals.fiscalPolicy).toEqual({

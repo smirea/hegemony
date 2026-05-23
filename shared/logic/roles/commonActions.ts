@@ -127,17 +127,34 @@ export function createPayLoan(role: WorkingClassRole | MiddleClassRole | Capital
 export function createUseHealthcare(role: WorkingClassRole | MiddleClassRole) {
 	return {
 		useHealthcare: createAction({
-			condition: () => [['hasHealthcare', role.data.resources.healthcare.value >= role.getPopulation()]],
-			run: () => {
+			playerInputSchema: z
+				.object({
+					workerType: CompanyWorkerTypeSchema.optional(),
+				})
+				.optional()
+				.default({}),
+			condition: () => [
+				['hasHealthcare', role.data.resources.healthcare.value >= role.getPopulation()],
+				['hasAvailableWorker', Object.values(role.data.availableWorkers).some(count => count > 0)],
+			],
+			validateInput: ({ workerType }) => [
+				[
+					'hasAvailableHealthcareWorker',
+					role.data.availableWorkers.unskilled > 0 ||
+						(!!workerType && workerType !== WorkerTypeEnum.unskilled && role.data.availableWorkers[workerType] > 0),
+				],
+			],
+			run: ({ workerType }) => {
 				role.data.resources.healthcare.remove(role.getPopulation());
 				role.increaseProsperity({ withHealthcare: true });
-				// todo: edge-case when there are no more unskilled workers
-				role.data.availableWorkers.unskilled -= 1;
+				const type = role.data.availableWorkers.unskilled > 0 ? WorkerTypeEnum.unskilled : workerType;
+				if (!type) throw new Error('useHealthcare requires an available worker type');
+				role.data.availableWorkers[type] -= 1;
 				const id = ++role.game.data.nextWorkerId;
 				role.data.workers.push({
 					id,
 					role: role.id,
-					type: WorkerTypeEnum.unskilled,
+					type,
 					company: null,
 				});
 			},

@@ -377,6 +377,9 @@ export type PlayerInput = {
     'workingClass:strike': z.infer<
         NonNullable<WorkingClassRole['basicActions']['strike']['playerInputSchema']>
     >;
+    'workingClass:useHealthcare': z.infer<
+        NonNullable<WorkingClassRole['freeActions']['useHealthcare']['playerInputSchema']>
+    >;
     'workingClass:useEducation': z.infer<
         NonNullable<WorkingClassRole['freeActions']['useEducation']['playerInputSchema']>
     >;
@@ -403,6 +406,9 @@ export type PlayerInput = {
     >;
     'middleClass:extraShift': z.infer<
         NonNullable<MiddleClassRole['basicActions']['extraShift']['playerInputSchema']>
+    >;
+    'middleClass:useHealthcare': z.infer<
+        NonNullable<MiddleClassRole['freeActions']['useHealthcare']['playerInputSchema']>
     >;
     'middleClass:useEducation': z.infer<
         NonNullable<MiddleClassRole['freeActions']['useEducation']['playerInputSchema']>

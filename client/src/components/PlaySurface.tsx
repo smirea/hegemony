@@ -4059,13 +4059,37 @@ const BuyGoods: React.FC<{ role: WorkingMiddleRole; safe: (fn: () => void) => vo
 const UseServices: React.FC<{ role: WorkingMiddleRole; safe: (fn: () => void) => void }> = ({ role, safe }) => {
 	const { game, performTurnAction } = useGameController();
 	const workers = game.data.roles[role].data.workers;
+	const availableWorkers = game.data.roles[role].data.availableWorkers;
+	const healthcareWorkerTypes = Object.values(WorkerTypeEnum).filter(
+		item => item !== WorkerTypeEnum.unskilled && availableWorkers[item] > 0,
+	);
+	const needsHealthcareWorkerType = availableWorkers.unskilled <= 0;
+	const [healthcareType, setHealthcareType] = React.useState<CompanyWorkerType>(
+		healthcareWorkerTypes[0] ?? WorkerTypeEnum.food,
+	);
 	const [workerId, setWorkerId] = React.useState(workers[0]?.id ?? 0);
 	const [type, setType] = React.useState<CompanyWorkerType>(WorkerTypeEnum.food);
+	React.useEffect(() => {
+		if (healthcareWorkerTypes.length && !healthcareWorkerTypes.includes(healthcareType)) {
+			setHealthcareType(healthcareWorkerTypes[0]);
+		}
+	}, [healthcareType, healthcareWorkerTypes]);
 	return (
 		<ActionSection>
 			<SectionTitle>Needs</SectionTitle>
 			<ButtonRow>
-				<button type='button' onClick={() => safe(() => performTurnAction(`${role}:useHealthcare` as any))}>
+				<button
+					type='button'
+					onClick={() =>
+						safe(() =>
+							performTurnAction(
+								`${role}:useHealthcare` as any,
+								needsHealthcareWorkerType ? ({ workerType: healthcareType } as any) : ({} as any),
+								'Use Health',
+							),
+						)
+					}
+				>
 					Use Health
 				</button>
 				<button type='button' onClick={() => safe(() => performTurnAction(`${role}:useLuxury` as any))}>
@@ -4075,6 +4099,17 @@ const UseServices: React.FC<{ role: WorkingMiddleRole; safe: (fn: () => void) =>
 					Pay Loan
 				</button>
 			</ButtonRow>
+			{needsHealthcareWorkerType ? (
+				<FormRow>
+					<select value={healthcareType} onChange={event => setHealthcareType(event.target.value as CompanyWorkerType)}>
+						{healthcareWorkerTypes.map(item => (
+							<option key={item} value={item}>
+								{industryLabels[item as Industry]}
+							</option>
+						))}
+					</select>
+				</FormRow>
+			) : null}
 			<FormRow>
 				<select value={workerId} onChange={event => setWorkerId(Number(event.target.value))}>
 					{workers.map(worker => (

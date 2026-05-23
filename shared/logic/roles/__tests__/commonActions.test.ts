@@ -112,12 +112,30 @@ describe('createUseHealthcare', () => {
 	});
 	test('run', async () => {
 		wc.data.resources.healthcare.add(5);
+		addInput('workingClass:useHealthcare', {});
 		await nextAndTick('workingClass:useHealthcare');
 		expect(wc.data.resources.healthcare.value).toEqual(2);
 		expect(wc.data.workers).toHaveLength(1);
 		expect(wc.data.workers[0].type).toEqual(WorkerTypeEnum.unskilled);
 		expect(wc.data.score).toEqual(3);
 		expect(wc.data.availableWorkers.unskilled).toEqual(9);
+	});
+	test('run - skilled worker when unskilled supply is empty', async () => {
+		wc.data.resources.healthcare.add(5);
+		wc.data.availableWorkers.unskilled = 0;
+		wc.data.availableWorkers.healthcare = 2;
+		addInput('workingClass:useHealthcare', { workerType: WorkerTypeEnum.healthcare });
+		await nextAndTick('workingClass:useHealthcare');
+		expect(wc.data.workers).toHaveLength(1);
+		expect(wc.data.workers[0].type).toEqual(WorkerTypeEnum.healthcare);
+		expect(wc.data.availableWorkers.unskilled).toEqual(0);
+		expect(wc.data.availableWorkers.healthcare).toEqual(1);
+	});
+	test('validateInput:hasAvailableHealthcareWorker', async () => {
+		wc.data.resources.healthcare.add(5);
+		wc.data.availableWorkers.unskilled = 0;
+		addInput('workingClass:useHealthcare', {});
+		await expect(nextAndTick('workingClass:useHealthcare')).rejects.toThrow(/hasAvailableHealthcareWorker/);
 	});
 });
 
