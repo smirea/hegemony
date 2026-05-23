@@ -1,6 +1,6 @@
 import React, { useContext, useEffect, useMemo, useState } from 'react';
 import { subscribe } from 'valtio/vanilla';
-import Game from 'shared/logic/Game';
+import Game, { type EventPenaltyTargets } from 'shared/logic/Game';
 import {
 	applyCardEffects,
 	isCardRequirementMet,
@@ -107,7 +107,7 @@ interface GameController {
 	autoPlayFullGame: () => void;
 	runProduction: (demonstrationAllocation?: DemonstrationAllocation) => void;
 	resolveElections: (input: PlayerInput['game:electionsCarryOut']) => void;
-	runScoring: () => void;
+	runScoring: (eventPenaltyTargets?: EventPenaltyTargets) => void;
 }
 
 const GameContext = React.createContext<GameController>(null as any);
@@ -398,49 +398,60 @@ function useGameControllerValue(): GameController {
 		game.data.turn += 1;
 	}, [game]);
 
-	const runScoring = React.useCallback(() => {
-		const beforeScoring = collectGameSnapshot(game);
-		game.data.phase = GamePhaseEnum.scoring;
-		game.scoreRound();
-		const scoringEvents = createDeltaPhaseEvents(
-			game,
-			beforeScoring,
-			GamePhaseEnum.scoring,
-			'Scoring phase',
-			'Round scoring, prosperity, wealth, legitimacy, and cleanup effects resolved.',
-		);
-		appendLog({ type: 'game:scoringStart', label: 'Scoring phase' });
-		game.cleanupRound();
-		if (game.data.round >= 5) {
-			const beforeFinal = collectGameSnapshot(game);
-			game.finalizeGame();
-			appendPhaseEvents([
-				...scoringEvents,
-				...createDeltaPhaseEvents(
-					game,
-					beforeFinal,
-					GamePhaseEnum.finished,
-					'Endgame scoring',
-					'Loan penalties, final policy scoring, stored goods, and tie breakers resolved.',
-				),
-				createFinishedEvent(game),
-			]);
-			appendLog({ type: 'game:end', label: 'Game end' });
+	const runScoring = React.useCallback(
+		(eventPenaltyTargets?: EventPenaltyTargets) => {
+			if (game.getPendingEventPenaltyChoices().length && !eventPenaltyTargets) {
+				game.data.phase = GamePhaseEnum.scoring;
+				game.data.currentRoleName = null;
+				appendLog({ type: 'game:eventPenaltiesStart', label: 'Scoring: resolve event penalties' });
+				setVersion(v => v + 1);
+				publishRoomState();
+				return;
+			}
+			const beforeScoring = collectGameSnapshot(game);
+			game.data.phase = GamePhaseEnum.scoring;
+			game.scoreRound({ eventPenaltyTargets });
+			const scoringEvents = createDeltaPhaseEvents(
+				game,
+				beforeScoring,
+				GamePhaseEnum.scoring,
+				'Scoring phase',
+				'Round scoring, prosperity, wealth, legitimacy, and cleanup effects resolved.',
+			);
+			appendLog({ type: 'game:scoringStart', label: 'Scoring phase' });
+			game.cleanupRound();
+			if (game.data.round >= 5) {
+				const beforeFinal = collectGameSnapshot(game);
+				game.finalizeGame();
+				appendPhaseEvents([
+					...scoringEvents,
+					...createDeltaPhaseEvents(
+						game,
+						beforeFinal,
+						GamePhaseEnum.finished,
+						'Endgame scoring',
+						'Loan penalties, final policy scoring, stored goods, and tie breakers resolved.',
+					),
+					createFinishedEvent(game),
+				]);
+				appendLog({ type: 'game:end', label: 'Game end' });
+				setVersion(v => v + 1);
+				publishRoomState();
+				return;
+			}
+			const beforePreparation = collectGameSnapshot(game);
+			game.setupRound();
+			game.data.turn = 1;
+			game.data.phase = GamePhaseEnum.action;
+			game.data.currentRoleName = game.activeRoleNames[0] ?? null;
+			for (const role of Object.values(game.data.roles)) role.data.usedActions = [];
+			appendPhaseEvents([...scoringEvents, ...createPreparationEvents(game, beforePreparation)]);
+			appendLog({ type: 'game:roundStart', label: `Round ${game.data.round} start` });
 			setVersion(v => v + 1);
 			publishRoomState();
-			return;
-		}
-		const beforePreparation = collectGameSnapshot(game);
-		game.setupRound();
-		game.data.turn = 1;
-		game.data.phase = GamePhaseEnum.action;
-		game.data.currentRoleName = game.activeRoleNames[0] ?? null;
-		for (const role of Object.values(game.data.roles)) role.data.usedActions = [];
-		appendPhaseEvents([...scoringEvents, ...createPreparationEvents(game, beforePreparation)]);
-		appendLog({ type: 'game:roundStart', label: `Round ${game.data.round} start` });
-		setVersion(v => v + 1);
-		publishRoomState();
-	}, [appendLog, appendPhaseEvents, game, publishRoomState]);
+		},
+		[appendLog, appendPhaseEvents, game, publishRoomState],
+	);
 
 	const runProduction = React.useCallback(
 		(demonstrationAllocation?: DemonstrationAllocation) => {

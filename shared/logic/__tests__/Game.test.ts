@@ -573,6 +573,48 @@ describe('full game flow', () => {
 		});
 	});
 
+	test('applies chosen any-two event no-action penalty targets', async () => {
+		game = await initGame();
+		const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-1';
+		game.data.roles.state.data.eventDeck.drawById(eventId);
+		game.data.roles.state.data.eventCards = [eventId];
+		game.data.roles.state.data.legitimacy = {
+			workingClass: 2,
+			middleClass: 8,
+			capitalist: 6,
+		};
+
+		game.scoreRound({
+			eventPenaltyTargets: {
+				[eventId]: [RoleEnum.workingClass, RoleEnum.capitalist],
+			},
+		});
+
+		expect(game.data.roles.state.data.eventCards).toEqual([]);
+		expect(game.data.roles.state.data.eventDiscard).toContain(eventId);
+		expect(game.data.roles.state.data.score).toBe(6);
+		expect(game.data.roles.state.data.legitimacy).toEqual({
+			workingClass: 1,
+			middleClass: 4,
+			capitalist: 3,
+		});
+	});
+
+	test('rejects invalid any-two event no-action penalty targets', async () => {
+		game = await initGame();
+		const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-1';
+		game.data.roles.state.data.eventDeck.drawById(eventId);
+		game.data.roles.state.data.eventCards = [eventId];
+
+		expect(() =>
+			game.scoreRound({
+				eventPenaltyTargets: {
+					[eventId]: [RoleEnum.workingClass, RoleEnum.workingClass],
+				},
+			}),
+		).toThrow('event no-action penalty needs two different classes');
+	});
+
 	test('plays five complete rounds with basic pass and free skip actions', async () => {
 		game = await initGame([RoleEnum.capitalist, RoleEnum.workingClass], {
 			setupBoard: false,

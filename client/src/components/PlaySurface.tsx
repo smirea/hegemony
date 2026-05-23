@@ -23,6 +23,7 @@ import {
 	type TradeableResource,
 	type WageId,
 } from 'shared/logic/types';
+import type { EventPenaltyTargets } from 'shared/logic/Game';
 import { actionCardsByRole, type ActionCard } from 'shared/logic/cards/actionCards';
 
 import { assetUrl, type GameRoom, type LoggedAction } from 'client/utils/api';
@@ -74,6 +75,7 @@ const buyGoodsSources = [
 	RoleEnum.state,
 	'foreign-market',
 ] as const satisfies readonly BuyGoodsAndServicesSources[];
+const playerClassRoles = [RoleEnum.workingClass, RoleEnum.middleClass, RoleEnum.capitalist] as const;
 const allResources = [
 	ResourceEnum.money,
 	ResourceEnum.food,
@@ -1011,6 +1013,96 @@ const ProductionDemonstrationPanel: React.FC<{ safe: (fn: () => void) => void }>
 	);
 };
 
+function normalizedPenaltyTargets(targets: readonly string[]) {
+	return targets.filter((role): role is PlayerClassRole => isPlayerClassRole(role)).slice(0, 2);
+}
+
+const EventPenaltyPanel: React.FC<{ safe: (fn: () => void) => void }> = ({ safe }) => {
+	const controller = useGameController();
+	const { game } = controller;
+	const choices = game.getPendingEventPenaltyChoices();
+	const choiceKey = choices.map(choice => choice.eventId).join('|');
+	const choiceIds = React.useMemo(() => new Set(choices.map(choice => choice.eventId)), [choiceKey]);
+	const defaults = React.useMemo(
+		() => Object.fromEntries(choices.map(choice => [choice.eventId, choice.defaultTargets])) as EventPenaltyTargets,
+		[choiceKey],
+	);
+	const [targets, setTargets] = React.useState<EventPenaltyTargets>(defaults);
+
+	React.useEffect(() => {
+		setTargets(current => {
+			const next = { ...defaults, ...current };
+			for (const eventId of Object.keys(next)) {
+				if (!choiceIds.has(eventId)) delete next[eventId];
+			}
+			return next;
+		});
+	}, [choiceIds, defaults]);
+
+	const selectedTargets = (eventId: string) => normalizedPenaltyTargets(targets[eventId] ?? []);
+	const resolvedTargets = Object.fromEntries(
+		choices.map(choice => [choice.eventId, selectedTargets(choice.eventId)]),
+	) as EventPenaltyTargets;
+	const canResolve = choices.length > 0 && choices.every(choice => selectedTargets(choice.eventId).length === 2);
+	const toggleTarget = (eventId: string, role: PlayerClassRole) => {
+		setTargets(current => {
+			const selected = normalizedPenaltyTargets(current[eventId] ?? []);
+			const nextTargets = selected.includes(role)
+				? selected.filter(target => target !== role)
+				: [...selected.slice(Math.max(0, selected.length - 1)), role];
+			return { ...current, [eventId]: nextTargets };
+		});
+	};
+
+	return (
+		<DemoResolution>
+			<div>
+				<strong>Event penalties</strong>
+				<span>{choices.length} unresolved</span>
+			</div>
+			<EventPenaltyList>
+				{choices.map(choice => {
+					const selected = selectedTargets(choice.eventId);
+					return (
+						<EventPenaltyCard key={choice.eventId}>
+							<div>
+								<strong>{choice.name}</strong>
+								<span>{selected.length}/2 classes</span>
+							</div>
+							<EventPenaltyRoles>
+								{playerClassRoles.map(role => (
+									<button
+										key={role}
+										type='button'
+										data-selected={selected.includes(role)}
+										onClick={() => toggleTarget(choice.eventId, role)}
+									>
+										<RoleIcon role={role} size={1} />
+										<span>{roleLabels[role]}</span>
+										<b>{game.data.roles.state.data.legitimacy[role]}</b>
+									</button>
+								))}
+							</EventPenaltyRoles>
+						</EventPenaltyCard>
+					);
+				})}
+			</EventPenaltyList>
+			<ButtonRow>
+				<button type='button' onClick={() => setTargets(defaults)}>
+					Auto
+				</button>
+				<PrimaryButton
+					type='button'
+					disabled={!canResolve}
+					onClick={() => safe(() => controller.runScoring(resolvedTargets))}
+				>
+					Resolve Scoring
+				</PrimaryButton>
+			</ButtonRow>
+		</DemoResolution>
+	);
+};
+
 const CurrentPlayerPanel: React.FC<{
 	canControlRole: (role: RoleName) => boolean;
 	selectedView: PlayerView;
@@ -1032,15 +1124,23 @@ const CurrentPlayerPanel: React.FC<{
 	if (!role) {
 		const needsDemonstration =
 			game.data.phase === GamePhaseEnum.production && game.data.roles.workingClass.data.demonstration;
+		const needsEventPenalties =
+			game.data.phase === GamePhaseEnum.scoring && game.getPendingEventPenaltyChoices().length > 0;
 		return (
 			<CurrentPanel>
 				<PanelTitle>System Phase</PanelTitle>
 				<PanelSubtitle>{game.data.phase}</PanelSubtitle>
 				{needsDemonstration ? (
 					<ProductionDemonstrationPanel safe={safe} />
+				) : needsEventPenalties ? (
+					<EventPenaltyPanel safe={safe} />
 				) : game.data.phase === GamePhaseEnum.production ? (
 					<PrimaryButton type='button' onClick={() => safe(controller.runProduction)}>
 						Run Production
+					</PrimaryButton>
+				) : game.data.phase === GamePhaseEnum.scoring ? (
+					<PrimaryButton type='button' onClick={() => safe(controller.runScoring)}>
+						Run Scoring
 					</PrimaryButton>
 				) : null}
 			</CurrentPanel>
@@ -6178,6 +6278,72 @@ const DemoAllocationRow = styled.div<{ role: RoleName }>`
 		height: 1.65rem;
 		border-radius: 4px;
 		text-align: center;
+	}
+`;
+
+const EventPenaltyList = styled.div`
+	display: grid;
+	gap: 0.32rem;
+`;
+
+const EventPenaltyCard = styled.div`
+	display: grid;
+	gap: 0.28rem;
+	padding: 0.34rem;
+	border-radius: 5px;
+	background: rgba(${colorsRGBA.role.state}, 0.12);
+
+	> div:first-of-type {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.35rem;
+	}
+
+	strong,
+	span {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+`;
+
+const EventPenaltyRoles = styled.div`
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 0.24rem;
+
+	button {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 0.22rem;
+		min-width: 0;
+		padding: 0.28rem;
+		border: 1px solid rgba(255, 255, 255, 0.12);
+		border-radius: 4px;
+		background: rgba(255, 255, 255, 0.06);
+		color: ${colors.textMuted};
+		font-size: 0.56rem;
+		font-weight: 850;
+		cursor: pointer;
+	}
+
+	button[data-selected='true'] {
+		background: rgba(${colorsRGBA.role.state}, 0.26);
+		border-color: rgba(${colorsRGBA.role.state}, 0.46);
+		color: ${colors.text};
+	}
+
+	span {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	b {
+		font-size: 0.62rem;
 	}
 `;
 

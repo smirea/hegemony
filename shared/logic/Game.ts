@@ -44,6 +44,7 @@ import { resolvePendingCardEffect, type AppliedCardEffect } from './cardEffects'
 type RunContextNoRole = Omit<RunContext<RoleName>, 'currentRole'>;
 type AssignWorkersOptions = { maxWorkers?: number };
 type WorkerFitOptions = { workerTypes?: Partial<Record<CompanyWorker['id'], CompanyWorkerType>> };
+export type EventPenaltyTargets = Partial<Record<string, RoleNameNoState[]>>;
 
 const getDefaultDecks = (): GameState['board']['decks'] => ({
 	foreignMarketDeck: new Deck('foreign market', defaultForeignMarketCards),
@@ -1017,7 +1018,7 @@ export default class Game {
 		return this.canWorkersFillCompany(result, companyId) ? result : [];
 	}
 
-	scoreRound() {
+	scoreRound(options: { eventPenaltyTargets?: EventPenaltyTargets } = {}) {
 		const workingClassUnions = this.data.roles.workingClass.data.workers.filter(worker => worker.union).length;
 		this.data.roles.workingClass.data.score += workingClassUnions * 2;
 
@@ -1037,7 +1038,7 @@ export default class Game {
 		this.data.roles.capitalist.data.score += wealthLevel;
 
 		if (this.data.roles.state.active) {
-			this.applyEventPenalties();
+			this.applyEventPenalties(options.eventPenaltyTargets);
 			const legitimacy = Object.values(this.data.roles.state.data.legitimacy).sort((a, b) => a - b);
 			this.data.roles.state.data.score += legitimacy[0] + legitimacy[1];
 			for (const roleName of Object.keys(this.data.roles.state.data.legitimacy) as RoleNameNoState[]) {
@@ -1050,7 +1051,22 @@ export default class Game {
 		}
 	}
 
-	private applyEventPenalties() {
+	getPendingEventPenaltyChoices() {
+		const state = this.data.roles.state;
+		return state.data.eventCards.flatMap(eventId => {
+			const card = state.data.eventDeck.getOriginalCard(eventId);
+			if (!this.eventHasAnyTwoNoActionPenalty(card)) return [];
+			return [
+				{
+					eventId,
+					name: card.name,
+					defaultTargets: this.defaultAnyTwoEventPenaltyTargets(),
+				},
+			];
+		});
+	}
+
+	private applyEventPenalties(eventPenaltyTargets: EventPenaltyTargets = {}) {
 		const state = this.data.roles.state;
 		for (const eventId of state.data.eventCards) {
 			const card = state.data.eventDeck.getOriginalCard(eventId);
@@ -1063,11 +1079,31 @@ export default class Game {
 					if (effect.type === 'state:legitimacy-increment') state.updateLegitimacy(effect.className, value);
 					if (effect.type === 'state:legitimacy-decrement') state.updateLegitimacy(effect.className, -value);
 				}
-			} else if (card.noAction?.text.toLowerCase().includes('any two classes lose 1 legitimacy')) {
-				for (const roleName of this.defaultAnyTwoEventPenaltyTargets()) state.updateLegitimacy(roleName, -1);
+			} else if (this.eventHasAnyTwoNoActionPenalty(card)) {
+				const targets = eventPenaltyTargets[eventId] ?? this.defaultAnyTwoEventPenaltyTargets();
+				this.validateAnyTwoEventPenaltyTargets(targets);
+				for (const roleName of targets) state.updateLegitimacy(roleName, -1);
 			}
 		}
 		state.discardEvents();
+	}
+
+	private eventHasAnyTwoNoActionPenalty(card: { noAction?: { text: string; stateEffects?: unknown[] } }) {
+		return (
+			!card.noAction?.stateEffects?.length &&
+			card.noAction?.text.toLowerCase().includes('any two classes lose 1 legitimacy')
+		);
+	}
+
+	private validateAnyTwoEventPenaltyTargets(targets: RoleNameNoState[]) {
+		const playerClasses = [RoleEnum.workingClass, RoleEnum.middleClass, RoleEnum.capitalist] as RoleNameNoState[];
+		if (
+			targets.length !== 2 ||
+			new Set(targets).size !== 2 ||
+			!targets.every(target => playerClasses.includes(target))
+		) {
+			throw new Error('event no-action penalty needs two different classes');
+		}
 	}
 
 	private defaultAnyTwoEventPenaltyTargets(): RoleNameNoState[] {
