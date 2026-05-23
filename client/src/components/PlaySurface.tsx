@@ -4849,12 +4849,15 @@ const CapitalistActions: React.FC<{ safe: (fn: () => void) => void }> = ({ safe 
 
 const WorkingClassActions: React.FC<{ safe: (fn: () => void) => void }> = ({ safe }) => {
 	const { game, performTurnAction } = useGameController();
+	const workingClass = game.data.roles.workingClass;
 	const strikeTargets = ownerRoles
 		.flatMap(role => game.data.roles[role].data.companies)
-		.filter(company =>
-			company.workers.some(workerId => game.getWorkerById(workerId).roleName === RoleEnum.workingClass),
-		);
+		.filter(company => canStrikeCompany(game, company));
 	const [companyId, setCompanyId] = React.useState(strikeTargets[0]?.id ?? '');
+	const canDemonstrate = !workingClass.data.demonstration && workingClass.canDemonstrate();
+	React.useEffect(() => {
+		if (!strikeTargets.some(company => company.id === companyId)) setCompanyId(strikeTargets[0]?.id ?? '');
+	}, [companyId, strikeTargets]);
 	return (
 		<ActionSection>
 			<SectionTitle>Labor Pressure</SectionTitle>
@@ -4868,20 +4871,32 @@ const WorkingClassActions: React.FC<{ safe: (fn: () => void) => void }> = ({ saf
 				</select>
 				<button
 					type='button'
-					disabled={!companyId}
+					disabled={!companyId || workingClass.data.strikeTokens <= 0}
 					onClick={() => safe(() => performTurnAction('workingClass:strike', [companyId]))}
 				>
 					Strike
 				</button>
 			</FormRow>
 			<ButtonRow>
-				<button type='button' onClick={() => safe(() => performTurnAction('workingClass:demonstration'))}>
-					Demonstrate
+				<button
+					type='button'
+					disabled={!canDemonstrate}
+					onClick={() => safe(() => performTurnAction('workingClass:demonstration'))}
+				>
+					{workingClass.data.demonstration ? 'Active' : 'Demonstrate'}
 				</button>
 			</ButtonRow>
 		</ActionSection>
 	);
 };
+
+function canStrikeCompany(game: ReturnType<typeof useGameController>['game'], company: Company) {
+	if (company.strike || company.wages === 'l3') return false;
+	const { roleName } = game.getCompanyById(company.id);
+	if (roleName === RoleEnum.state && !game.data.roles.state.active) return false;
+	if (!company.workers.some(workerId => game.getWorkerById(workerId).roleName === RoleEnum.workingClass)) return false;
+	return company.workers.every(workerId => !game.getWorkerById(workerId).worker.committed);
+}
 
 const StateActions: React.FC<{ safe: (fn: () => void) => void }> = ({ safe }) => {
 	const { game, performEventAction, performTurnAction } = useGameController();
