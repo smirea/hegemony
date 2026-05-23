@@ -259,11 +259,28 @@ describe('createAdjustWages', () => {
 		addInput('capitalist:adjustWages', [{ companyId: 'c-food', wages: 'l2' }]);
 		await expect(nextAndTick('capitalist:adjustWages')).rejects.toThrow(/minWage/);
 	});
+	test('validateInput:noCommittedWorkersOnLowerWage', async () => {
+		game.data.board.policies.laborMarket = 2;
+		const company = cap.company('c-food');
+		const workers = addWorkers(3, { committed: false, company: null });
+		game.assignWorkers(workers.map(workerId => ({ target: 'company', companyId: company.id, workerId })));
+		company.wages = 'l3';
+		addInput('capitalist:adjustWages', [{ companyId: company.id, wages: 'l2' }]);
+
+		await expect(nextAndTick('capitalist:adjustWages')).rejects.toThrow(/noCommittedWorkersOnLowerWage/);
+	});
 	test('run', async () => {
-		cap.company('c-food').wages = 'l1';
-		addInput('capitalist:adjustWages', [{ companyId: 'c-food', wages: 'l2' }]);
+		const company = cap.company('c-food');
+		const workers = addWorkers(3, { committed: false, company: null });
+		game.assignWorkers(workers.map(workerId => ({ target: 'company', companyId: company.id, workerId })));
+		eachWorker(workers, worker => {
+			worker.committed = false;
+		});
+		company.wages = 'l1';
+		addInput('capitalist:adjustWages', [{ companyId: company.id, wages: 'l2' }]);
 		await nextAndTick('capitalist:adjustWages');
-		expect(cap.company('c-food').wages).toEqual('l2');
+		expect(company.wages).toEqual('l2');
+		for (const workerId of workers) expect(wc.worker(workerId).committed).toBe(true);
 	});
 });
 

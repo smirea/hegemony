@@ -5,6 +5,7 @@ import { objectEntries } from 'shared/utils/ts';
 import {
 	AssignWorkersSchema,
 	BuyGoodsAndServicesSourcesSchema,
+	type Company,
 	CompanyIdSchema,
 	type CompanyCard,
 	type CompanyWorker,
@@ -235,7 +236,16 @@ export function createAdjustWages(role: MiddleClassRole | CapitalistRole | State
 					wages: WageIdSchema,
 				}),
 			),
-			validateInput: toAdjust => toAdjust.map(({ wages }) => ['minWage', role.game.isWageAllowed(wages)]),
+			validateInput: toAdjust =>
+				toAdjust.flatMap(({ companyId, wages }) => {
+					const company = role.company(companyId, { safe: true });
+					const isLower = !!company && Number(wages.slice(1)) < Number(company.wages.slice(1));
+					return [
+						['knownCompany', !!company],
+						['minWage', role.game.isWageAllowed(wages)],
+						['noCommittedWorkersOnLowerWage', !company || !isLower || !hasCommittedWageWorker(role, company)],
+					] satisfies Array<[string, boolean]>;
+				}),
 			run: toAdjust => {
 				for (const { companyId, wages } of toAdjust) {
 					const company = role.company(companyId);
@@ -251,6 +261,14 @@ export function createAdjustWages(role: MiddleClassRole | CapitalistRole | State
 			},
 		}),
 	};
+}
+
+function hasCommittedWageWorker(role: MiddleClassRole | CapitalistRole | StateRole, company: Company) {
+	return company.workers.some(workerId => {
+		const { worker } = role.game.getWorkerById(workerId);
+		if (!worker.committed) return false;
+		return role.id !== RoleEnum.middleClass || worker.role === RoleEnum.workingClass;
+	});
 }
 
 /** skilled worker(s) in unskilled slot ↔ unemployed worker (keep committed or non-committed) */
