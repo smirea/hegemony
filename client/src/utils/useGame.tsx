@@ -14,6 +14,7 @@ import {
 	PolicyEnum,
 	ResourceEnum,
 	RoleEnum,
+	type CompanyWorkerType,
 	type GamePhase,
 	type Resource,
 	type RoleName,
@@ -98,6 +99,7 @@ interface GameController {
 		sourceGroupId?: string,
 	) => void;
 	manualAdjust: (adjustment: ManualAdjustment) => void;
+	chooseMiddleClassSetupWorker: (type: CompanyWorkerType) => void;
 	finishCurrentRole: () => void;
 	autoPlayFullGame: () => void;
 	runProduction: (demonstrationAllocation?: DemonstrationAllocation) => void;
@@ -648,6 +650,21 @@ function useGameControllerValue(): GameController {
 		[appendLog, game, publishRoomState],
 	);
 
+	const chooseMiddleClassSetupWorker = React.useCallback(
+		(type: CompanyWorkerType) => {
+			const worker = game.data.roles.middleClass.chooseSkilledWorker(type);
+			appendLog({
+				type: 'middleClass:chooseSetupWorker',
+				role: RoleEnum.middleClass,
+				label: `Choose ${type} setup worker`,
+				payload: { workerId: worker.id, type },
+			});
+			setVersion(v => v + 1);
+			publishRoomState();
+		},
+		[appendLog, game, publishRoomState],
+	);
+
 	const resolveElections = React.useCallback(
 		(input: PlayerInput['game:electionsCarryOut']) => {
 			game.resolveElections(input);
@@ -842,6 +859,7 @@ function useGameControllerValue(): GameController {
 			performEventAction,
 			resolveCardEffect,
 			manualAdjust,
+			chooseMiddleClassSetupWorker,
 			finishCurrentRole,
 			autoPlayFullGame,
 			runProduction,
@@ -852,6 +870,7 @@ function useGameControllerValue(): GameController {
 			actionLog,
 			apiError,
 			autoPlayFullGame,
+			chooseMiddleClassSetupWorker,
 			connectRoom,
 			dismissPhaseReview,
 			finishCurrentRole,

@@ -82,6 +82,13 @@ const allResources = [
 	ResourceEnum.education,
 	ResourceEnum.influence,
 ] as const;
+const skilledWorkerTypes = [
+	ResourceEnum.food,
+	ResourceEnum.healthcare,
+	ResourceEnum.education,
+	ResourceEnum.luxury,
+	ResourceEnum.influence,
+] as const satisfies readonly CompanyWorkerType[];
 const ownerRoles = [RoleEnum.capitalist, RoleEnum.middleClass, RoleEnum.state] as const;
 const votingRoles = [RoleEnum.workingClass, RoleEnum.middleClass, RoleEnum.capitalist] as const;
 
@@ -3913,6 +3920,7 @@ const ActionControls: React.FC<{ role: RoleName; safe: (fn: () => void) => void 
 	return (
 		<ActionSections>
 			<TurnActions role={role} safe={safe} />
+			{role === RoleEnum.middleClass ? <MiddleClassSetupWorkerChoice safe={safe} /> : null}
 			{role === RoleEnum.workingClass || role === RoleEnum.middleClass ? (
 				<>
 					<WorkerAssignment role={role} safe={safe} />
@@ -3934,6 +3942,45 @@ const ActionControls: React.FC<{ role: RoleName; safe: (fn: () => void) => void 
 		</ActionSections>
 	);
 };
+
+const MiddleClassSetupWorkerChoice: React.FC<{ safe: (fn: () => void) => void }> = ({ safe }) => {
+	const { game, chooseMiddleClassSetupWorker } = useGameController();
+	const role = game.data.roles.middleClass;
+	const workerId = role.data.choosableSkilledWorkerId;
+	const worker = workerId ? role.worker(workerId, { safe: true }) : null;
+	if (!worker || worker.company || worker.union || worker.committed) return null;
+	return (
+		<ActionSection>
+			<SectionTitle>Setup Worker</SectionTitle>
+			<SetupWorkerChoice>
+				{skilledWorkerTypes.map(type => {
+					const available = role.data.availableWorkers[type] + (worker.type === type ? 1 : 0);
+					const demand = middleClassMarketDemand(game, type);
+					return (
+						<button
+							key={type}
+							type='button'
+							data-selected={worker.type === type}
+							disabled={available <= 0}
+							onClick={() => safe(() => chooseMiddleClassSetupWorker(type))}
+						>
+							<WorkerIcon role={RoleEnum.middleClass} type={type} height={0.92} />
+							<span>{resourceLabels[type]}</span>
+							<small>{demand ? `${demand} market` : `${available} left`}</small>
+						</button>
+					);
+				})}
+			</SetupWorkerChoice>
+		</ActionSection>
+	);
+};
+
+function middleClassMarketDemand(game: ReturnType<typeof useGameController>['game'], type: CompanyWorkerType) {
+	return game.data.roles.middleClass.data.companyMarket.reduce((count, companyId) => {
+		const def = game.getCompanyDefinition(companyId);
+		return count + def.workers.filter(slot => slot.roles.includes(RoleEnum.middleClass) && slot.type === type).length;
+	}, 0);
+}
 
 const TurnActions: React.FC<{ role: RoleName; safe: (fn: () => void) => void }> = ({ role, safe }) => {
 	const controller = useGameController();
@@ -7059,6 +7106,49 @@ const ActionSection = styled.div`
 	padding: 0.38rem;
 	border-radius: 5px;
 	background: rgba(255, 255, 255, 0.045);
+`;
+
+const SetupWorkerChoice = styled.div`
+	display: grid;
+	grid-template-columns: repeat(5, minmax(0, 1fr));
+	gap: 0.22rem;
+
+	button {
+		display: grid;
+		justify-items: center;
+		gap: 0.08rem;
+		min-width: 0;
+		padding: 0.26rem 0.18rem;
+		border: 1px solid rgba(255, 255, 255, 0.1);
+		border-radius: 4px;
+		background: rgba(255, 255, 255, 0.045);
+		color: ${colors.textMuted};
+	}
+
+	button[data-selected='true'] {
+		border-color: ${colors.role.middleClass};
+		background: rgba(${colorsRGBA.role.middleClass}, 0.16);
+		color: ${colors.text};
+	}
+
+	span,
+	small {
+		max-width: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	span {
+		font-size: 0.54rem;
+		font-weight: 850;
+	}
+
+	small {
+		color: ${colors.textMuted};
+		font-size: 0.44rem;
+		font-weight: 750;
+	}
 `;
 
 const SectionTitle = styled.h3`

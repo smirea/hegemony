@@ -7,6 +7,7 @@ import {
 	type CompanyTradeableResource,
 	type CompanyWorker,
 	type CompanyWorkerType,
+	WorkerTypeEnum,
 	ResourceEnumSchema,
 	type ResourcePriceLevel,
 	RoleEnum,
@@ -47,6 +48,16 @@ import ResourceManager from '../utils/ResourceManager';
 
 import type Game from '../Game';
 
+const skilledWorkerTypes = [
+	WorkerTypeEnum.food,
+	WorkerTypeEnum.healthcare,
+	WorkerTypeEnum.education,
+	WorkerTypeEnum.luxury,
+	WorkerTypeEnum.influence,
+] as const;
+
+type SkilledWorkerType = (typeof skilledWorkerTypes)[number];
+
 interface MiddleClassData extends BaseData {
 	/**
 	 * multiple prosperity levels can have the same value, thus needing to store an index and a mapping
@@ -64,6 +75,7 @@ interface MiddleClassData extends BaseData {
 	companies: Company[];
 	/** which companies are available to purchase */
 	companyMarket: Company['id'][];
+	choosableSkilledWorkerId: CompanyWorker['id'] | null;
 }
 
 export default class MiddleClassRole extends AbstractRole<typeof RoleEnum.middleClass, MiddleClassData> {
@@ -109,6 +121,7 @@ export default class MiddleClassRole extends AbstractRole<typeof RoleEnum.middle
 				luxury: 0,
 			},
 			storage: {},
+			choosableSkilledWorkerId: null,
 		};
 	}
 
@@ -181,7 +194,7 @@ export default class MiddleClassRole extends AbstractRole<typeof RoleEnum.middle
 		fillCompany(RoleEnum.state, 's-technical-university-1');
 		fillCompany(RoleEnum.capitalist, 'c-shopping-mall-2');
 
-		this.newWorker('food');
+		this.createChoosableSkilledWorker();
 
 		this.game.drawImmigrationCard(this.id);
 		this.game.drawImmigrationCard(this.id);
@@ -196,10 +209,56 @@ export default class MiddleClassRole extends AbstractRole<typeof RoleEnum.middle
 			this.data.companyMarket.push(card.id);
 		}
 		this.newWorker('unskilled');
-		this.newWorker('food');
+		this.createChoosableSkilledWorker();
 		for (let i = 0; i < this.game.getPolicy('immigration'); ++i) {
 			this.game.drawImmigrationCard(this.id);
 		}
+	}
+
+	createChoosableSkilledWorker() {
+		const workerId = this.newWorker(this.recommendSkilledWorkerType());
+		this.data.choosableSkilledWorkerId = workerId;
+		return workerId;
+	}
+
+	recommendSkilledWorkerType() {
+		const demand = Object.fromEntries(skilledWorkerTypes.map(resource => [resource, 0])) as Record<
+			SkilledWorkerType,
+			number
+		>;
+		for (const companyId of this.data.companyMarket) {
+			const def = this.game.getCompanyDefinition(companyId);
+			for (const slot of def.workers) {
+				if (!slot.roles.includes(RoleEnum.middleClass) || slot.type === WorkerTypeEnum.unskilled) continue;
+				demand[slot.type] += 1;
+			}
+		}
+		const [type] = Object.entries(demand)
+			.filter(([workerType]) => this.data.availableWorkers[workerType as CompanyWorkerType] > 0)
+			.toSorted(
+				([typeA, countA], [typeB, countB]) =>
+					countB - countA ||
+					this.data.availableWorkers[typeB as CompanyWorkerType] -
+						this.data.availableWorkers[typeA as CompanyWorkerType] ||
+					typeA.localeCompare(typeB),
+			)[0] ?? [WorkerTypeEnum.food];
+		return type as CompanyWorkerType;
+	}
+
+	chooseSkilledWorker(type: CompanyWorkerType) {
+		if (!skilledWorkerTypes.includes(type as SkilledWorkerType))
+			throw new Error('middleClass: setup worker must be skilled');
+		const workerId = this.data.choosableSkilledWorkerId;
+		if (!workerId) throw new Error('middleClass: no setup worker to choose');
+		const worker = this.worker(workerId);
+		if (worker.company || worker.union || worker.committed)
+			throw new Error('middleClass: setup worker is already assigned');
+		if (worker.type === type) return worker;
+		if (this.data.availableWorkers[type] <= 0) throw new Error(`middleClass: no ${type} workers available`);
+		++this.data.availableWorkers[worker.type];
+		--this.data.availableWorkers[type];
+		worker.type = type;
+		return worker;
 	}
 
 	getPrice(resource: TradeableResource) {

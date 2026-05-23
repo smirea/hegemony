@@ -1,5 +1,6 @@
 import { createGameUtils } from 'shared/logic/__tests__/testUtils';
 import { beforeEach, describe, expect, test } from 'vitest';
+import { WorkerTypeEnum, type CompanyWorkerType } from 'shared/logic/types';
 
 import type Game from 'shared/logic/Game';
 import type MiddleClassRole from '../MiddleClassRole';
@@ -38,6 +39,25 @@ describe('setupRound', () => {
 		expect(mc.data.companyDeck.size).toBe(1);
 		expect(mc.data.companyMarket.length).toBe(3);
 		expect(mc.data.companyMarket).toEqual(['m-influence', 'm-market-1', 'm-market-2']);
+	});
+
+	test('tracks the chosen skilled worker for the round', () => {
+		mc.setupRound();
+		const workerId = mc.data.choosableSkilledWorkerId;
+		expect(workerId).toBeTypeOf('number');
+		const worker = mc.worker(workerId!);
+		const previousType = worker.type;
+		const targetType: CompanyWorkerType =
+			previousType === WorkerTypeEnum.education ? WorkerTypeEnum.luxury : WorkerTypeEnum.education;
+		const previousAvailable = mc.data.availableWorkers[previousType];
+		const targetAvailable = mc.data.availableWorkers[targetType];
+
+		mc.chooseSkilledWorker(targetType);
+
+		expect(worker.type).toBe(targetType);
+		expect(worker.company).toBe(null);
+		expect(mc.data.availableWorkers[previousType]).toBe(previousAvailable + 1);
+		expect(mc.data.availableWorkers[targetType]).toBe(targetAvailable - 1);
 	});
 });
 

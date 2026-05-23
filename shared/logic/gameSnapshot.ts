@@ -89,6 +89,7 @@ export interface SerializedGameSnapshot {
 			companyDeck: SerializedDeck;
 			companies: unknown[];
 			companyMarket: string[];
+			choosableSkilledWorkerId: number | null;
 		}>;
 		[RoleEnum.capitalist]: SerializedRoleState<{
 			availableVotingCubes: number;
@@ -236,6 +237,7 @@ function serializeMiddleClass(role: AnyRecord): SerializedGameSnapshot['roles'][
 			companyDeck: serializeDeck(data.companyDeck),
 			companies: clonePlain(data.companies),
 			companyMarket: clonePlain(data.companyMarket),
+			choosableSkilledWorkerId: data.choosableSkilledWorkerId,
 		},
 	};
 }
@@ -318,6 +320,7 @@ function hydrateMiddleClass(role: AnyRecord, snapshot: SerializedGameSnapshot['r
 	hydrateDeck(data.companyDeck, snapshot.data.companyDeck);
 	data.companies = clonePlain(snapshot.data.companies);
 	data.companyMarket = clonePlain(snapshot.data.companyMarket);
+	data.choosableSkilledWorkerId = snapshot.data.choosableSkilledWorkerId ?? null;
 }
 
 function hydrateCapitalist(role: AnyRecord, snapshot: SerializedGameSnapshot['roles']['capitalist']) {
