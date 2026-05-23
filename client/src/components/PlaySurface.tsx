@@ -4479,6 +4479,66 @@ function autofillBuildWorkersForRole(
 	return game.canWorkersFillCompany(result, companyId) ? result : [];
 }
 
+function autofillMiddleClassEmployee(
+	game: ReturnType<typeof useGameController>['game'],
+	companyId: Company['id'],
+	requiredWorkers: CompanyWorker['id'][],
+) {
+	const def = game.getCompanyDefinition(companyId);
+	const selected = new Set(requiredWorkers);
+	const result: CompanyWorker['id'][] = [];
+	const candidates = getUnemployedWorkers(game, RoleEnum.workingClass).filter(worker => !worker.committed);
+	for (const slot of def.workers.filter(slot => slot.optional && slot.roles.includes(RoleEnum.workingClass))) {
+		const pool = [...candidates].sort((a, b) => {
+			if (a.type === WorkerTypeEnum.unskilled && b.type !== WorkerTypeEnum.unskilled) return -1;
+			if (a.type !== WorkerTypeEnum.unskilled && b.type === WorkerTypeEnum.unskilled) return 1;
+			return 0;
+		});
+		const worker = pool.find(candidate => {
+			if (selected.has(candidate.id) || result.includes(candidate.id)) return false;
+			return slot.type === WorkerTypeEnum.unskilled || slot.type === candidate.type;
+		});
+		if (worker) result.push(worker.id);
+	}
+	return game.canWorkersFillCompany([...requiredWorkers, ...result], companyId) ? result : [];
+}
+
+function buildHasOptionalWorkingEmployee(def: CompanyCard) {
+	return def.workers.some(slot => slot.optional && slot.roles.includes(RoleEnum.workingClass));
+}
+
+function validateBuildPlan(
+	game: ReturnType<typeof useGameController>['game'],
+	role: typeof RoleEnum.middleClass | typeof RoleEnum.capitalist,
+	companyId: Company['id'],
+	workers: CompanyWorker['id'][],
+) {
+	if (!companyId) return ['inMarket'];
+	const action = game.data.roles[role].basicActions.buildCompany;
+	return [...(action.condition?.() ?? []), ...(action.validateInput?.({ companyId, workers }) ?? [])]
+		.filter(([, valid]) => !valid)
+		.map(([message]) => message);
+}
+
+function buildIssueLabel(issue: string) {
+	return (
+		(
+			{
+				hasSpace: 'No board space',
+				hasMarket: 'Market empty',
+				inMarket: 'Not in market',
+				workersExist: 'Workers missing',
+				workersFit: 'Workers do not fit',
+				middleClassRequiredWorkers: 'Needs Middle workers',
+				workingEmployeeUnemployed: 'Employee must be unemployed',
+				singleWorkerClass: 'Choose one class',
+				buildWorkersUnemployed: 'Workers must be unemployed',
+				unskilledWorkerPriority: 'Use unskilled first',
+			} satisfies Record<string, string>
+		)[issue] ?? issue
+	);
+}
+
 const CompanyActions: React.FC<{
 	role: typeof RoleEnum.middleClass | typeof RoleEnum.capitalist;
 	safe: (fn: () => void) => void;
@@ -4488,6 +4548,9 @@ const CompanyActions: React.FC<{
 	const companies = game.data.roles[role].data.companies;
 	const [buildId, setBuildId] = React.useState(market[0] ?? '');
 	const [sellId, setSellId] = React.useState(companies[0]?.id ?? '');
+	const [buildWorkerRole, setBuildWorkerRole] = React.useState<WorkingMiddleRole>(RoleEnum.workingClass);
+	const [includeEmployee, setIncludeEmployee] = React.useState(true);
+	const buildDef = buildId ? game.getCompanyDefinition(buildId) : null;
 
 	React.useEffect(() => {
 		setBuildId(market[0] ?? '');
@@ -4497,25 +4560,32 @@ const CompanyActions: React.FC<{
 	const autofillWorkers = () => {
 		if (!buildId) return [];
 		if (role === RoleEnum.middleClass) {
-			return autofillBuildWorkersForRole(
+			const requiredWorkers = autofillBuildWorkersForRole(
 				game,
 				buildId,
 				RoleEnum.middleClass,
 				getAssignableWorkers(game, RoleEnum.middleClass),
 			);
+			if (!includeEmployee) return requiredWorkers;
+			return [...requiredWorkers, ...autofillMiddleClassEmployee(game, buildId, requiredWorkers)];
 		}
-		for (const workerRole of [RoleEnum.workingClass, RoleEnum.middleClass] as const) {
-			if (!game.data.roles[workerRole].active) continue;
-			const workers = autofillBuildWorkersForRole(
-				game,
-				buildId,
-				workerRole,
-				getUnemployedWorkers(game, workerRole).filter(worker => !worker.committed),
-			);
-			if (workers.length) return workers;
+		if (!game.data.roles[buildWorkerRole].active) {
+			return [];
 		}
-		return [];
+		return autofillBuildWorkersForRole(
+			game,
+			buildId,
+			buildWorkerRole,
+			getUnemployedWorkers(game, buildWorkerRole).filter(worker => !worker.committed),
+		);
 	};
+	const buildWorkers = autofillWorkers();
+	const buildIssues = validateBuildPlan(game, role, buildId, buildWorkers);
+	const canBuild = !!buildId && buildIssues.length === 0;
+	const selectedBuildWorkers = buildWorkers.map(workerId => game.getWorkerById(workerId).worker);
+	const capitalistWorkerRoles = ([RoleEnum.workingClass, RoleEnum.middleClass] as const).filter(
+		workerRole => game.data.roles[workerRole].active,
+	);
 
 	return (
 		<ActionSection>
@@ -4530,12 +4600,12 @@ const CompanyActions: React.FC<{
 				</select>
 				<button
 					type='button'
-					disabled={!buildId}
+					disabled={!canBuild}
 					onClick={() =>
 						safe(() =>
 							performTurnAction(
 								`${role}:buildCompany` as any,
-								{ companyId: buildId, workers: autofillWorkers() } as any,
+								{ companyId: buildId, workers: buildWorkers } as any,
 								'Build company',
 							),
 						)
@@ -4544,6 +4614,60 @@ const CompanyActions: React.FC<{
 					Build
 				</button>
 			</FormRow>
+			{buildDef ? (
+				<BuildPlan data-ready={canBuild}>
+					<BuildPlanHeader>
+						<strong>{buildDef.name}</strong>
+						<span>Cost {buildDef.cost}</span>
+					</BuildPlanHeader>
+					{role === RoleEnum.capitalist && capitalistWorkerRoles.length > 1 ? (
+						<BuildRolePicker>
+							{capitalistWorkerRoles.map(workerRole => (
+								<button
+									key={workerRole}
+									type='button'
+									data-selected={buildWorkerRole === workerRole}
+									onClick={() => setBuildWorkerRole(workerRole)}
+								>
+									<RoleIcon role={workerRole} size={0.78} />
+									{roleLabels[workerRole]}
+								</button>
+							))}
+						</BuildRolePicker>
+					) : null}
+					{role === RoleEnum.middleClass && buildHasOptionalWorkingEmployee(buildDef) ? (
+						<label>
+							<input
+								type='checkbox'
+								checked={includeEmployee}
+								onChange={event => setIncludeEmployee(event.target.checked)}
+							/>
+							Working employee
+						</label>
+					) : null}
+					<BuildSlotRow>
+						{buildDef.workers.map((slot, index) => (
+							<BuildSlot key={`${slot.type}:${index}`} data-optional={slot.optional}>
+								<AnyWorkerIcon type={slot.type} height={0.72} />
+								<span>{slot.roles.map(slotRole => roleLabels[slotRole]).join('/')}</span>
+							</BuildSlot>
+						))}
+					</BuildSlotRow>
+					<BuildWorkerRow>
+						{selectedBuildWorkers.length ? (
+							selectedBuildWorkers.map(worker => (
+								<BuildWorkerChip key={worker.id} role={worker.role}>
+									<WorkerIcon role={worker.role} type={worker.type} height={0.82} />
+									<span>#{worker.id}</span>
+								</BuildWorkerChip>
+							))
+						) : (
+							<BuildPlanIssue>No workers</BuildPlanIssue>
+						)}
+					</BuildWorkerRow>
+					{buildIssues.length ? <BuildPlanIssue>{buildIssueLabel(buildIssues[0])}</BuildPlanIssue> : null}
+				</BuildPlan>
+			) : null}
 			<FormRow>
 				<select value={sellId} onChange={event => setSellId(event.target.value)}>
 					{companies.map(company => (
@@ -6531,6 +6655,129 @@ const DealSplitGrid = styled.div`
 		font-size: 0.5rem;
 		font-weight: 800;
 	}
+`;
+
+const BuildPlan = styled.div`
+	display: grid;
+	gap: 0.26rem;
+	margin-top: 0.25rem;
+	padding: 0.3rem;
+	border: 1px solid rgba(255, 255, 255, 0.1);
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.05);
+
+	&[data-ready='true'] {
+		border-color: rgba(126, 231, 135, 0.48);
+	}
+
+	label {
+		display: flex;
+		align-items: center;
+		gap: 0.25rem;
+		color: ${colors.textMuted};
+		font-size: 0.52rem;
+		font-weight: 800;
+	}
+`;
+
+const BuildPlanHeader = styled.div`
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.4rem;
+
+	strong {
+		min-width: 0;
+		overflow: hidden;
+		color: ${colors.text};
+		font-size: 0.62rem;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	span {
+		flex: 0 0 auto;
+		color: ${colors.textMuted};
+		font-size: 0.52rem;
+		font-weight: 850;
+	}
+`;
+
+const BuildRolePicker = styled.div`
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 0.22rem;
+
+	button {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.25rem;
+		min-width: 0;
+		padding: 0.24rem;
+		font-size: 0.5rem;
+	}
+
+	button[data-selected='true'] {
+		background: rgba(255, 255, 255, 0.2);
+	}
+`;
+
+const BuildSlotRow = styled.div`
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.18rem;
+`;
+
+const BuildSlot = styled.div`
+	display: flex;
+	align-items: center;
+	gap: 0.14rem;
+	max-width: 100%;
+	padding: 0.16rem 0.22rem;
+	border-radius: 999px;
+	background: rgba(0, 0, 0, 0.18);
+	opacity: 1;
+
+	&[data-optional='true'] {
+		opacity: 0.62;
+	}
+
+	span {
+		overflow: hidden;
+		color: ${colors.textMuted};
+		font-size: 0.43rem;
+		font-weight: 750;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+`;
+
+const BuildWorkerRow = styled.div`
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.18rem;
+`;
+
+const BuildWorkerChip = styled.div<{ role: WorkingMiddleRole }>`
+	display: flex;
+	align-items: center;
+	gap: 0.16rem;
+	padding: 0.16rem 0.24rem;
+	border-radius: 999px;
+	background: rgba(${p => colorsRGBA.role[p.role]}, 0.16);
+
+	span {
+		color: ${colors.text};
+		font-size: 0.5rem;
+		font-weight: 850;
+	}
+`;
+
+const BuildPlanIssue = styled.small`
+	color: ${colors.textMuted};
+	font-size: 0.5rem;
+	font-weight: 800;
 `;
 
 const DealSplitRow = styled.div`
