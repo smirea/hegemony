@@ -4171,6 +4171,41 @@ function canEducateWorkerToType(
 	});
 }
 
+function autofillBuildWorkersForRole(
+	game: ReturnType<typeof useGameController>['game'],
+	companyId: Company['id'],
+	workerRole: WorkingMiddleRole,
+	candidates: CompanyWorker[],
+) {
+	const def = game.getCompanyDefinition(companyId);
+	const requiredSlots = def.workers.filter(slot => !slot.optional && slot.roles.includes(workerRole));
+	const skilledSlots = requiredSlots.filter(slot => slot.type !== WorkerTypeEnum.unskilled);
+	const unskilledSlots = requiredSlots.filter(slot => slot.type === WorkerTypeEnum.unskilled);
+	const unskilledFirst = [...candidates].sort((a, b) => {
+		if (a.type === WorkerTypeEnum.unskilled && b.type !== WorkerTypeEnum.unskilled) return -1;
+		if (a.type !== WorkerTypeEnum.unskilled && b.type === WorkerTypeEnum.unskilled) return 1;
+		return 0;
+	});
+	const result: CompanyWorker['id'][] = [];
+	const fillSlot = (slot: CompanyCard['workers'][number], pool: CompanyWorker[]) => {
+		const candidate = pool.find(worker => {
+			if (result.includes(worker.id)) return false;
+			if (!slot.roles.includes(worker.role)) return false;
+			return slot.type === WorkerTypeEnum.unskilled || slot.type === worker.type;
+		});
+		if (!candidate) return false;
+		result.push(candidate.id);
+		return true;
+	};
+	for (const slot of skilledSlots) {
+		if (!fillSlot(slot, candidates)) return [];
+	}
+	for (const slot of unskilledSlots) {
+		if (!fillSlot(slot, unskilledFirst)) return [];
+	}
+	return game.canWorkersFillCompany(result, companyId) ? result : [];
+}
+
 const CompanyActions: React.FC<{
 	role: typeof RoleEnum.middleClass | typeof RoleEnum.capitalist;
 	safe: (fn: () => void) => void;
@@ -4188,24 +4223,25 @@ const CompanyActions: React.FC<{
 
 	const autofillWorkers = () => {
 		if (!buildId) return [];
-		const def = game.getCompanyDefinition(buildId);
-		const candidates =
-			role === RoleEnum.middleClass
-				? getAssignableWorkers(game, RoleEnum.middleClass)
-				: [
-						...getAssignableWorkers(game, RoleEnum.workingClass),
-						...(game.data.roles.middleClass.active ? getAssignableWorkers(game, RoleEnum.middleClass) : []),
-					];
-		const result: number[] = [];
-		for (const slot of def.workers.filter(slot => !slot.optional)) {
-			const candidate = candidates.find(worker => {
-				if (result.includes(worker.id)) return false;
-				if (!slot.roles.includes(worker.role)) return false;
-				return slot.type === WorkerTypeEnum.unskilled || slot.type === worker.type;
-			});
-			if (candidate) result.push(candidate.id);
+		if (role === RoleEnum.middleClass) {
+			return autofillBuildWorkersForRole(
+				game,
+				buildId,
+				RoleEnum.middleClass,
+				getAssignableWorkers(game, RoleEnum.middleClass),
+			);
 		}
-		return game.canWorkersFillCompany(result, buildId) ? result : [];
+		for (const workerRole of [RoleEnum.workingClass, RoleEnum.middleClass] as const) {
+			if (!game.data.roles[workerRole].active) continue;
+			const workers = autofillBuildWorkersForRole(
+				game,
+				buildId,
+				workerRole,
+				getUnemployedWorkers(game, workerRole).filter(worker => !worker.committed),
+			);
+			if (workers.length) return workers;
+		}
+		return [];
 	};
 
 	return (

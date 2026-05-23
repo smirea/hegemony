@@ -6,6 +6,8 @@ import {
 	AssignWorkersSchema,
 	BuyGoodsAndServicesSourcesSchema,
 	CompanyIdSchema,
+	type CompanyCard,
+	type CompanyWorker,
 	CompanyWorkerIdSchema,
 	CompanyWorkerTypeSchema,
 	IndustrySchema,
@@ -15,6 +17,7 @@ import {
 	RoleEnum,
 	RoleNameSchema,
 	type RoleName,
+	type RoleNameWorkingMiddleClass,
 	type TradeableResource,
 	TradeableResourceAndInfluenceSchema,
 	TradeableResourceSchema,
@@ -363,10 +366,12 @@ export function createBuildCompany(role: MiddleClassRole | CapitalistRole) {
 				['hasSpace', role.data.companies.length < (role.id === RoleEnum.capitalist ? 12 : 8)],
 				['hasMarket', role.data.companyMarket.length > 0],
 			],
-			validateInput: ({ companyId, workers }) => [
-				['inMarket', role.data.companyMarket.includes(companyId)],
-				['workersFit', workers.length === 0 || role.game.canWorkersFillCompany(workers, companyId)],
-			],
+			validateInput: ({ companyId, workers }) => {
+				const inMarket = role.data.companyMarket.includes(companyId);
+				const result: Array<[string, boolean]> = [['inMarket', inMarket]];
+				if (inMarket) result.push(...validateBuildWorkers(role, companyId, workers));
+				return result;
+			},
 			run: ({ companyId, workers }) => {
 				role.data.resources.money.remove(role.game.getCompanyDefinition(companyId).cost);
 				role.data.companyMarket = role.data.companyMarket.filter(id => id !== companyId);
@@ -387,6 +392,85 @@ export function createBuildCompany(role: MiddleClassRole | CapitalistRole) {
 			},
 		}),
 	};
+}
+
+function validateBuildWorkers(
+	role: MiddleClassRole | CapitalistRole,
+	companyId: string,
+	workerIds: number[],
+): Array<[string, boolean]> {
+	const lookups = workerIds.map(workerId => {
+		try {
+			return role.game.getWorkerById(workerId);
+		} catch {
+			return null;
+		}
+	});
+	const selected = lookups.flatMap(item => (item ? [item] : []));
+	const workersExist = selected.length === workerIds.length;
+	const workersFit = workerIds.length === 0 || (workersExist && role.game.canWorkersFillCompany(workerIds, companyId));
+	const def = role.game.getCompanyDefinition(companyId);
+
+	if (role.id === RoleEnum.middleClass) {
+		const middleWorkerIds = selected
+			.filter(({ roleName }) => roleName === RoleEnum.middleClass)
+			.map(({ worker }) => worker.id);
+		const workingEmployees = selected
+			.filter(({ roleName }) => roleName === RoleEnum.workingClass)
+			.map(({ worker }) => worker);
+		return [
+			['workersExist', workersExist],
+			['workersFit', workersFit],
+			['middleClassRequiredWorkers', workersExist && role.game.canWorkersFillCompany(middleWorkerIds, companyId)],
+			['workingEmployeeUnemployed', workingEmployees.every(isBuildUnemployedWorker)],
+			[
+				'unskilledWorkerPriority',
+				workingEmployees.length === 0 ||
+					buildWorkersFollowUnskilledPriority(role, def, workingEmployees, RoleEnum.workingClass),
+			],
+		];
+	}
+
+	const selectedRoles = new Set(selected.map(({ roleName }) => roleName));
+	const selectedRole = selected[0]?.roleName;
+	return [
+		['workersExist', workersExist],
+		['workersFit', workersFit],
+		['singleWorkerClass', workerIds.length === 0 || selectedRoles.size === 1],
+		['buildWorkersUnemployed', selected.every(({ worker }) => isBuildUnemployedWorker(worker))],
+		[
+			'unskilledWorkerPriority',
+			workerIds.length === 0 ||
+				selectedRoles.size !== 1 ||
+				buildWorkersFollowUnskilledPriority(
+					role,
+					def,
+					selected.map(({ worker }) => worker),
+					selectedRole!,
+				),
+		],
+	];
+}
+
+function isBuildUnemployedWorker(worker: CompanyWorker) {
+	return !worker.company && !worker.union && !worker.committed;
+}
+
+function buildWorkersFollowUnskilledPriority(
+	role: MiddleClassRole | CapitalistRole,
+	def: CompanyCard,
+	selectedWorkers: CompanyWorker[],
+	workerRole: RoleNameWorkingMiddleClass,
+) {
+	const unskilledSlots = def.workers.filter(
+		slot => slot.type === WorkerTypeEnum.unskilled && slot.roles.includes(workerRole),
+	);
+	if (!unskilledSlots.length) return true;
+	const availableUnskilled = role.game.data.roles[workerRole].data.workers.filter(
+		worker => worker.type === WorkerTypeEnum.unskilled && isBuildUnemployedWorker(worker),
+	).length;
+	const selectedUnskilled = selectedWorkers.filter(worker => worker.type === WorkerTypeEnum.unskilled).length;
+	return selectedUnskilled >= Math.min(availableUnskilled, unskilledSlots.length);
 }
 
 /** company with non-committed workers → gain ¥ + workers to unemployed */
