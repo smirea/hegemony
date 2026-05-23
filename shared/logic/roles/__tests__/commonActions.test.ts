@@ -43,6 +43,11 @@ describe('createProposeBill', () => {
 		addInput('workingClass:proposeBill', { policy: 'education', value: 1 });
 		await expect(nextAndTick('workingClass:proposeBill')).rejects.toThrow(/notProposed/);
 	});
+	test('validateInput:notBlocked', async () => {
+		game.data.board.policyProposalLocks.education = 'capitalist';
+		addInput('workingClass:proposeBill', { policy: 'education', value: 1 });
+		await expect(nextAndTick('workingClass:proposeBill')).rejects.toThrow(/notBlocked/);
+	});
 	test('validateInput:isDifferent', async () => {
 		addInput('workingClass:proposeBill', { policy: 'education', value: game.data.board.policies.education });
 		await expect(nextAndTick('workingClass:proposeBill')).rejects.toThrow(/isDifferent/);

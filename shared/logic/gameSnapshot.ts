@@ -60,6 +60,8 @@ export interface SerializedGameSnapshot {
 		};
 		policies: Record<PolicyName, PolicyValue>;
 		policyProposals: Partial<Record<PolicyName, { role: RoleName; value: PolicyValue }>>;
+		policyProposalLocks?: Partial<Record<PolicyName, RoleName>>;
+		lastDiscardedPolicyProposal?: null | { policy: PolicyName; role: RoleName; value: PolicyValue };
 		availableInfluence: number;
 		foreignMarketCard: string;
 		businessDealCards: string[];
@@ -148,6 +150,8 @@ export function serializeGame(game: Game): SerializedGameSnapshot {
 			revealedCards: clonePlain(data.board.revealedCards),
 			policies: clonePlain(data.board.policies),
 			policyProposals: clonePlain(data.board.policyProposals),
+			policyProposalLocks: clonePlain(data.board.policyProposalLocks),
+			lastDiscardedPolicyProposal: clonePlain(data.board.lastDiscardedPolicyProposal),
 			availableInfluence: data.board.availableInfluence,
 			foreignMarketCard: data.board.foreignMarketCard,
 			businessDealCards: clonePlain(data.board.businessDealCards),
@@ -194,6 +198,8 @@ export function hydrateGame(game: Game, snapshot: SerializedGameSnapshot) {
 	data.board.revealedCards = clonePlain(snapshot.board.revealedCards ?? { foreignMarket: [], event: [] });
 	data.board.policies = clonePlain(snapshot.board.policies);
 	data.board.policyProposals = clonePlain(snapshot.board.policyProposals);
+	data.board.policyProposalLocks = clonePlain(snapshot.board.policyProposalLocks ?? {});
+	data.board.lastDiscardedPolicyProposal = clonePlain(snapshot.board.lastDiscardedPolicyProposal ?? null);
 	data.board.availableInfluence = snapshot.board.availableInfluence;
 	data.board.foreignMarketCard = snapshot.board.foreignMarketCard as GameState['board']['foreignMarketCard'];
 	data.board.businessDealCards = clonePlain(snapshot.board.businessDealCards);

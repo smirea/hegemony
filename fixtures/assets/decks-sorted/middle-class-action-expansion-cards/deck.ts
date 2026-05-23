@@ -74,8 +74,45 @@ const middleClassActionExpansionCards = [
 			'Then, you may both Propose\n' +
 			'another Bill, with you going first.\n' +
 			'BT a',
-		stateEffects: [],
-		stateEffectsCoverage: 'unparsed',
+		stateEffects: [
+			{
+				type: 'policy',
+				action: 'discard-proposal',
+				condition: {
+					type: 'proposed-bills',
+					operator: '<=',
+					count: 3,
+				},
+			},
+			{
+				type: 'choice',
+				options: ['Propose a Bill', 'Skip your proposal'],
+				branches: [
+					[
+						{
+							type: 'policy',
+							action: 'propose',
+						},
+					],
+					[],
+				],
+			},
+			{
+				type: 'choice',
+				options: ['Discarded player proposes a Bill', 'Skip discarded player proposal'],
+				branches: [
+					[
+						{
+							type: 'policy',
+							action: 'propose',
+							proposer: 'last-discarded-proposal-owner',
+						},
+					],
+					[],
+				],
+			},
+		],
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'middle-class-action-expansion-protect-the-status-quo-1',
@@ -153,8 +190,20 @@ const middleClassActionExpansionCards = [
 			'current section as a reminder.)\n' +
 			'Then, get 1®.\n' +
 			'he a',
-		stateEffects: [],
-		stateEffectsCoverage: 'unparsed',
+		stateEffects: [
+			{
+				type: 'policy',
+				action: 'block-proposals',
+			},
+			{
+				type: 'resource',
+				action: 'gain',
+				resource: 'influence',
+				amount: 1,
+				target: 'self',
+			},
+		],
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'middle-class-action-expansion-momentum-for-change-1',
@@ -223,15 +272,16 @@ const middleClassActionExpansionCards = [
 			'We <a',
 		stateEffects: [
 			{
-				type: 'vote',
-				action: 'add-cubes',
-				target: 'bag',
+				type: 'resource',
+				action: 'gain',
+				resource: 'influence',
 				amount: {
 					type: 'per',
 					amount: 1,
 					per: 'proposed-bill',
 					target: 'self',
 				},
+				target: 'self',
 			},
 			{
 				type: 'policy',
@@ -239,7 +289,7 @@ const middleClassActionExpansionCards = [
 				immediateVoteAllowed: false,
 			},
 		],
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'middle-class-action-expansion-covid-19-stimulus-package-1',
@@ -314,12 +364,29 @@ const middleClassActionExpansionCards = [
 			{
 				type: 'money',
 				action: 'gain',
-				amount: 2,
+				amount: {
+					type: 'per',
+					amount: 2,
+					per: 'public-or-capitalist-sector-worker',
+					target: 'self',
+				},
+				source: 'state',
+				target: 'self',
+			},
+			{
+				type: 'money',
+				action: 'gain',
+				amount: {
+					type: 'per',
+					amount: 4,
+					per: 'company',
+					target: 'self',
+				},
 				source: 'state',
 				target: 'self',
 			},
 		],
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'middle-class-action-expansion-reveal-political-scandal-1',
@@ -348,8 +415,17 @@ const middleClassActionExpansionCards = [
 		category: 'expansion',
 		name: 'REVEAL POLITICAL SCANDAL',
 		content: 'REVEAL POLITICAL SCANDAL\nTake 2 @ from another player.\nhe Cu',
-		stateEffects: [],
-		stateEffectsCoverage: 'unparsed',
+		stateEffects: [
+			{
+				type: 'resource',
+				action: 'gain',
+				resource: 'influence',
+				amount: 2,
+				source: 'any',
+				target: 'self',
+			},
+		],
+		stateEffectsCoverage: 'complete',
 	},
 ] satisfies MiddleClassActionExpansionCardsCard[];
 

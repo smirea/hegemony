@@ -25,6 +25,12 @@ test('hydrates a playable game snapshot with decks, resources, and role helpers 
 		role: RoleEnum.workingClass,
 		value: 1,
 	};
+	game.data.board.policyProposalLocks.healthcare = RoleEnum.capitalist;
+	game.data.board.lastDiscardedPolicyProposal = {
+		policy: 'education',
+		role: RoleEnum.middleClass,
+		value: 0,
+	};
 
 	const snapshot = serializeGame(game);
 	const restored = createGameFromSnapshot(snapshot);
@@ -42,6 +48,12 @@ test('hydrates a playable game snapshot with decks, resources, and role helpers 
 	expect(restored.data.board.policyProposals.taxation).toEqual({
 		role: RoleEnum.workingClass,
 		value: 1,
+	});
+	expect(restored.data.board.policyProposalLocks.healthcare).toBe(RoleEnum.capitalist);
+	expect(restored.data.board.lastDiscardedPolicyProposal).toEqual({
+		policy: 'education',
+		role: RoleEnum.middleClass,
+		value: 0,
 	});
 	expect((restored.data.roles.capitalist.data.companyDeck as any).order).toEqual(
 		(game.data.roles.capitalist.data.companyDeck as any).order,

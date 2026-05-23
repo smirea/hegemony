@@ -93,6 +93,205 @@ test('resolves per-worker amounts and policy-gated effects', () => {
 	expect(effects[1]).toMatchObject({ applied: false, note: 'condition not met' });
 });
 
+test('blocks policy proposals for the rest of the round', () => {
+	const game = setupGame();
+	const influence = game.data.roles.workingClass.data.resources.influence.value;
+	const [pending, gained] = applyCardEffects(
+		game,
+		RoleEnum.workingClass,
+		testCard([
+			{ type: 'policy', action: 'block-proposals' },
+			{ type: 'resource', action: 'gain', resource: 'influence', amount: 1, target: 'self' },
+		]),
+	);
+
+	expect(pending).toMatchObject({ applied: false, note: 'policy choice needs table input' });
+	expect(gained).toMatchObject({ applied: true, amount: 1 });
+
+	const [blocked] = resolvePendingCardEffect(game, RoleEnum.workingClass, pending.effect, {
+		type: 'policy',
+		policy: PolicyEnum.healthcare,
+		value: game.data.board.policies.healthcare,
+	});
+	expect(blocked).toMatchObject({ applied: true, targets: [PolicyEnum.healthcare] });
+	expect(game.data.board.policyProposalLocks.healthcare).toBe(RoleEnum.workingClass);
+	expect(game.data.roles.workingClass.data.resources.influence.value).toBe(influence + 1);
+
+	const [proposal] = resolvePendingCardEffect(
+		game,
+		RoleEnum.middleClass,
+		testCard([{ type: 'policy', action: 'propose' }]).stateEffects[0],
+		{
+			type: 'policy',
+			policy: PolicyEnum.healthcare,
+			value: 2,
+		},
+	);
+	expect(proposal).toMatchObject({ applied: false, note: 'policy proposal blocked' });
+
+	game.cleanupRound();
+	expect(game.data.board.policyProposalLocks).toEqual({});
+});
+
+test('discards another bill and lets the discarded owner propose again', () => {
+	const game = setupGame();
+	game.data.board.policyProposals.taxation = { role: RoleEnum.middleClass, value: 1 };
+
+	const card = testCard([
+		{
+			type: 'policy',
+			action: 'discard-proposal',
+			condition: { type: 'proposed-bills', operator: '<=', count: 3 },
+		},
+		{
+			type: 'choice',
+			options: ['Propose a Bill', 'Skip your proposal'],
+			branches: [[{ type: 'policy', action: 'propose' }], []],
+		},
+		{
+			type: 'choice',
+			options: ['Discarded player proposes a Bill', 'Skip discarded player proposal'],
+			branches: [[{ type: 'policy', action: 'propose', proposer: 'last-discarded-proposal-owner' }], []],
+		},
+	]);
+	const [discardPending, selfChoice, discardedChoice] = applyCardEffects(game, RoleEnum.capitalist, card);
+
+	const [discarded] = resolvePendingCardEffect(game, RoleEnum.capitalist, discardPending.effect, {
+		type: 'policy',
+		policy: PolicyEnum.taxation,
+		value: 1,
+	});
+	expect(discarded).toMatchObject({ applied: true, targets: [PolicyEnum.taxation] });
+	expect(game.data.board.policyProposals.taxation).toBeUndefined();
+	expect(game.data.board.lastDiscardedPolicyProposal?.role).toBe(RoleEnum.middleClass);
+
+	const selfProposal = resolvePendingCardEffect(game, RoleEnum.capitalist, selfChoice.effect, {
+		type: 'choice',
+		optionIndex: 0,
+	}).find(effect => effect.type === 'policy');
+	expect(selfProposal).toMatchObject({ applied: false, note: 'policy choice needs table input' });
+	resolvePendingCardEffect(game, RoleEnum.capitalist, selfProposal!.effect, {
+		type: 'policy',
+		policy: PolicyEnum.taxation,
+		value: 1,
+	});
+	expect(game.data.board.policyProposals.taxation).toEqual({ role: RoleEnum.capitalist, value: 1 });
+
+	const ownerProposal = resolvePendingCardEffect(game, RoleEnum.capitalist, discardedChoice.effect, {
+		type: 'choice',
+		optionIndex: 0,
+	}).find(effect => effect.type === 'policy');
+	expect(ownerProposal).toMatchObject({ applied: false, note: 'policy choice needs table input' });
+	resolvePendingCardEffect(game, RoleEnum.capitalist, ownerProposal!.effect, {
+		type: 'policy',
+		policy: PolicyEnum.healthcare,
+		value: 2,
+	});
+	expect(game.data.board.policyProposals.healthcare).toEqual({ role: RoleEnum.middleClass, value: 2 });
+});
+
+test('counts only the active player bills for Momentum for Change', () => {
+	const game = setupGame();
+	game.data.board.policyProposals.taxation = { role: RoleEnum.workingClass, value: 1 };
+	game.data.board.policyProposals.education = { role: RoleEnum.middleClass, value: 1 };
+	const influence = game.data.roles.workingClass.data.resources.influence.value;
+
+	applyCardEffects(
+		game,
+		RoleEnum.workingClass,
+		testCard([
+			{
+				type: 'resource',
+				action: 'gain',
+				resource: 'influence',
+				amount: { type: 'per', amount: 1, per: 'proposed-bill', target: 'self' },
+				target: 'self',
+			},
+		]),
+	);
+
+	expect(game.data.roles.workingClass.data.resources.influence.value).toBe(influence + 1);
+});
+
+test('places State influence gains into personal influence', () => {
+	const game = setupGame();
+	const media = game.data.roles.state.data.resources.influence.value;
+	const personal = game.data.roles.state.data.resources.personalInfluence.value;
+
+	applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([{ type: 'resource', action: 'gain', resource: 'influence', amount: 2, target: 'self' }]),
+	);
+
+	expect(game.data.roles.state.data.resources.influence.value).toBe(media);
+	expect(game.data.roles.state.data.resources.personalInfluence.value).toBe(personal + 2);
+});
+
+test('counts expansion COVID company and worker payouts', () => {
+	const game = setupGame();
+	const middleMoney = game.data.roles.middleClass.data.resources.money.value;
+	const capitalistMoney = game.data.roles.capitalist.data.resources.money.value;
+	const middlePublicOrCapitalistWorkers = game.data.roles.middleClass.data.workers.filter(worker => {
+		if (!worker.company) return false;
+		const owner = game.getCompanyById(worker.company).roleName;
+		return owner === RoleEnum.state || owner === RoleEnum.capitalist;
+	}).length;
+	const middleCompanies = game.data.roles.middleClass.data.companies.length;
+	const clinic = game.data.roles.capitalist.data.companies.find(company => {
+		const def = game.getCompanyDefinition(company.id);
+		return def.industry === ResourceEnum.healthcare;
+	})!;
+	const healthcareWorker = game.data.roles.workingClass.data.workers.find(
+		item => item.type === ResourceEnum.healthcare,
+	)!;
+	const unskilledWorker = game.data.roles.workingClass.data.workers.find(
+		item => item.type === 'unskilled' && !item.company,
+	)!;
+	healthcareWorker.company = clinic.id;
+	unskilledWorker.company = clinic.id;
+	clinic.workers = [healthcareWorker.id, unskilledWorker.id];
+
+	applyCardEffects(
+		game,
+		RoleEnum.middleClass,
+		testCard([
+			{
+				type: 'money',
+				action: 'gain',
+				amount: { type: 'per', amount: 2, per: 'public-or-capitalist-sector-worker', target: 'self' },
+				source: 'state',
+				target: 'self',
+			},
+			{
+				type: 'money',
+				action: 'gain',
+				amount: { type: 'per', amount: 4, per: 'company', target: 'self' },
+				source: 'state',
+				target: 'self',
+			},
+		]),
+	);
+	applyCardEffects(
+		game,
+		RoleEnum.capitalist,
+		testCard([
+			{
+				type: 'money',
+				action: 'gain',
+				amount: { type: 'per', amount: 15, per: 'operational-healthcare-company', target: 'self' },
+				source: 'state',
+				target: 'self',
+			},
+		]),
+	);
+
+	expect(game.data.roles.middleClass.data.resources.money.value).toBe(
+		middleMoney + middlePublicOrCapitalistWorkers * 2 + middleCompanies * 4,
+	);
+	expect(game.data.roles.capitalist.data.resources.money.value).toBe(capitalistMoney + 15);
+});
+
 test('treats supply and foreign market targets as costs paid by the player', () => {
 	const game = setupGame();
 	const money = game.data.roles.workingClass.data.resources.money.value;

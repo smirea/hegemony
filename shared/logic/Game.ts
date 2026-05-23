@@ -118,6 +118,8 @@ export interface GameState {
 		};
 		policies: Record<PolicyName, PolicyValue>;
 		policyProposals: Partial<Record<PolicyName, { role: RoleName; value: PolicyValue }>>;
+		policyProposalLocks: Partial<Record<PolicyName, RoleName>>;
+		lastDiscardedPolicyProposal: null | { policy: PolicyName; role: RoleName; value: PolicyValue };
 		availableInfluence: number;
 		foreignMarketCard: ForeignMarketCard['id'];
 		businessDealCards: BusinessDealCard['id'][];
@@ -204,6 +206,8 @@ export default class Game {
 					[PolicyEnum.immigration]: 1,
 				},
 				policyProposals: {},
+				policyProposalLocks: {},
+				lastDiscardedPolicyProposal: null,
 				decks: this.config.decks,
 			},
 			roles: {
@@ -1323,6 +1327,8 @@ export default class Game {
 	cleanupRound() {
 		this.data.currentRoleName = null;
 		this.data.board.policyProposals = {};
+		this.data.board.policyProposalLocks = {};
+		this.data.board.lastDiscardedPolicyProposal = null;
 		for (const role of Object.values(this.data.roles)) role.data.usedActions = [];
 		this.data.roles.workingClass.data.demonstration = false;
 		for (const role of [this.data.roles.state, this.data.roles.capitalist, this.data.roles.middleClass]) {

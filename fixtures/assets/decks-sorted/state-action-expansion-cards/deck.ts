@@ -80,8 +80,20 @@ const stateActionExpansionCards = [
 			'current section as a reminder.)\n' +
 			'Then, get 1®.\n' +
 			'‘ee aa',
-		stateEffects: [],
-		stateEffectsCoverage: 'unparsed',
+		stateEffects: [
+			{
+				type: 'policy',
+				action: 'block-proposals',
+			},
+			{
+				type: 'resource',
+				action: 'gain',
+				resource: 'influence',
+				amount: 1,
+				target: 'self',
+			},
+		],
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'state-action-expansion-change-of-government-agenda-1',
@@ -150,8 +162,45 @@ const stateActionExpansionCards = [
 			'Then, you may both Propose\n' +
 			'another Bill, with you going first.\n' +
 			'She <4',
-		stateEffects: [],
-		stateEffectsCoverage: 'unparsed',
+		stateEffects: [
+			{
+				type: 'policy',
+				action: 'discard-proposal',
+				condition: {
+					type: 'proposed-bills',
+					operator: '<=',
+					count: 3,
+				},
+			},
+			{
+				type: 'choice',
+				options: ['Propose a Bill', 'Skip your proposal'],
+				branches: [
+					[
+						{
+							type: 'policy',
+							action: 'propose',
+						},
+					],
+					[],
+				],
+			},
+			{
+				type: 'choice',
+				options: ['Discarded player proposes a Bill', 'Skip discarded player proposal'],
+				branches: [
+					[
+						{
+							type: 'policy',
+							action: 'propose',
+							proposer: 'last-discarded-proposal-owner',
+						},
+					],
+					[],
+				],
+			},
+		],
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'state-action-expansion-reveal-political-scandal-1',
@@ -179,8 +228,17 @@ const stateActionExpansionCards = [
 		category: 'expansion',
 		name: 'REVEAL POLITICAL SCANDAL',
 		content: 'REVEAL POLITICAL SCANDAL\nTake 2 @® from another player.\nYk aa',
-		stateEffects: [],
-		stateEffectsCoverage: 'unparsed',
+		stateEffects: [
+			{
+				type: 'resource',
+				action: 'gain',
+				resource: 'influence',
+				amount: 2,
+				source: 'any',
+				target: 'self',
+			},
+		],
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'state-action-expansion-momentum-for-change-1',
@@ -251,15 +309,16 @@ const stateActionExpansionCards = [
 			'Vil aa',
 		stateEffects: [
 			{
-				type: 'vote',
-				action: 'add-cubes',
-				target: 'bag',
+				type: 'resource',
+				action: 'gain',
+				resource: 'influence',
 				amount: {
 					type: 'per',
 					amount: 1,
 					per: 'proposed-bill',
 					target: 'self',
 				},
+				target: 'self',
 			},
 			{
 				type: 'policy',
@@ -267,7 +326,7 @@ const stateActionExpansionCards = [
 				immediateVoteAllowed: false,
 			},
 		],
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'state-action-expansion-covid-19-vaccination-program-1',

@@ -102,10 +102,12 @@ export type StateEffectAmount =
 			per:
 				| 'population'
 				| 'employed-worker'
+				| 'public-or-capitalist-sector-worker'
 				| 'public-sector-worker'
 				| 'unemployed-worker'
 				| 'company'
 				| 'operational-company'
+				| 'operational-healthcare-company'
 				| 'trade-union'
 				| 'matching-policy'
 				| 'loan'
@@ -188,12 +190,13 @@ export type StateEffect =
 	  }
 	| {
 			type: 'policy';
-			action: 'change' | 'propose' | 'score';
+			action: 'change' | 'propose' | 'score' | 'block-proposals' | 'discard-proposal';
 			policy?: PolicyName;
 			value?: PolicyValue | PolicyString;
 			placement?: 'normal' | 'any-section';
 			immediateVoteAllowed?: boolean;
 			chosenBy?: PlayerClass;
+			proposer?: TargetRole | 'last-discarded-proposal-owner';
 			condition?: CardRequirement;
 	  }
 	| {

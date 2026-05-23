@@ -405,7 +405,7 @@ function applyResourceEffect(
 			}
 			return effectResultsWithReward(game, roleName, effect.reward, result(effect, benefitTargets, amount, true));
 		}
-		for (const target of targets) game.data.roles[target].data.resources[resource]?.add(amount);
+		for (const target of targets) addRoleResource(game, target, resource, amount, effect.action);
 		if ((effect.action === 'provide' || effect.source) && !isExternalTarget(effect.source)) {
 			for (const source of sources) game.data.roles[source].data.resources[resource]?.remove(amount * targets.length);
 		}
@@ -455,6 +455,20 @@ function resourceAmountNeedsInput(effect: Extract<StateEffect, { type: 'resource
 		typeof effect.amount === 'object' &&
 		effect.amount.type === 'up-to'
 	);
+}
+
+function addRoleResource(
+	game: Game,
+	roleName: RoleName,
+	resource: Resource,
+	amount: number,
+	action?: Extract<StateEffect, { type: 'resource' }>['action'],
+) {
+	if (roleName === RoleEnum.state && resource === ResourceEnum.influence && action === 'gain') {
+		game.data.roles.state.data.resources.personalInfluence.add(amount);
+		return;
+	}
+	game.data.roles[roleName].data.resources[resource]?.add(amount);
 }
 
 function resolveResourceCombinationAmount(
@@ -720,11 +734,23 @@ function returnVotingCubeToAvailable(game: Game, roleName: RoleNameNoState) {
 }
 
 function applyPolicyEffect(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'policy' }>) {
+	if (effect.action === 'block-proposals') {
+		return [result(effect, Object.values(PolicyEnum), 0, false, 'policy choice needs table input')];
+	}
+	if (effect.action === 'discard-proposal') {
+		return [result(effect, discardablePolicyProposals(game, roleName), 0, false, 'policy choice needs table input')];
+	}
 	const target = effect.value != null ? policyValue(effect.policy, effect.value) : null;
 	if (!target) return [result(effect, [], 0, false, 'policy choice needs table input')];
 	if (effect.action === 'change') game.applyPolicyChange(target.policy, target.value);
-	if (effect.action === 'propose')
-		game.data.board.policyProposals[target.policy] = { role: roleName, value: target.value };
+	if (effect.action === 'propose') {
+		const proposer = policyProposer(game, roleName, effect);
+		if (!proposer) return [result(effect, [target.policy], target.value, false, 'proposal role not found')];
+		if (game.data.board.policyProposalLocks[target.policy]) {
+			return [result(effect, [target.policy], target.value, false, 'policy proposal blocked')];
+		}
+		game.data.board.policyProposals[target.policy] = { role: proposer, value: target.value };
+	}
 	return [result(effect, [target.policy], target.value, effect.action === 'change' || effect.action === 'propose')];
 }
 
@@ -737,16 +763,31 @@ function resolvePolicyEffect(
 	if (effect.policy && effect.policy !== resolution.policy) {
 		return [result(effect, [resolution.policy], resolution.value, false, 'wrong policy')];
 	}
-	if (!isPolicyMoveAllowed(game, effect, resolution.policy, resolution.value)) {
+	if (!isPolicyMoveAllowed(game, roleName, effect, resolution.policy, resolution.value)) {
 		return [result(effect, [resolution.policy], resolution.value, false, 'illegal policy move')];
 	}
 	if (effect.action === 'change') {
 		game.applyPolicyChange(resolution.policy, resolution.value);
 		return [result(effect, [resolution.policy], resolution.value, true)];
 	}
+	if (effect.action === 'block-proposals') {
+		game.data.board.policyProposalLocks[resolution.policy] = roleName;
+		return [result(effect, [resolution.policy], game.data.board.policies[resolution.policy], true)];
+	}
+	if (effect.action === 'discard-proposal') {
+		const proposal = game.data.board.policyProposals[resolution.policy];
+		if (!proposal) return [result(effect, [resolution.policy], 0, false, 'policy proposal not found')];
+		if (proposal.role === roleName) return [result(effect, [resolution.policy], 0, false, 'own proposal not eligible')];
+		game.data.board.lastDiscardedPolicyProposal = { policy: resolution.policy, ...proposal };
+		delete game.data.board.policyProposals[resolution.policy];
+		return [result(effect, [resolution.policy], proposal.value, true, `discarded ${proposal.role}`)];
+	}
 	if (effect.action === 'propose') {
 		if (game.data.board.policyProposals[resolution.policy]) {
 			return [result(effect, [resolution.policy], resolution.value, false, 'policy already proposed')];
+		}
+		if (game.data.board.policyProposalLocks[resolution.policy]) {
+			return [result(effect, [resolution.policy], resolution.value, false, 'policy proposal blocked')];
 		}
 		if (resolution.immediateVote && effect.immediateVoteAllowed === false) {
 			return [result(effect, [resolution.policy], resolution.value, false, 'immediate vote not allowed')];
@@ -754,7 +795,9 @@ function resolvePolicyEffect(
 		if (resolution.immediateVote && policyImmediateVoteInfluence(game, roleName) < 1) {
 			return [result(effect, [resolution.policy], resolution.value, false, 'immediate vote influence unavailable')];
 		}
-		game.data.board.policyProposals[resolution.policy] = { role: roleName, value: resolution.value };
+		const proposer = policyProposer(game, roleName, effect);
+		if (!proposer) return [result(effect, [resolution.policy], resolution.value, false, 'proposal role not found')];
+		game.data.board.policyProposals[resolution.policy] = { role: proposer, value: resolution.value };
 		if (resolution.immediateVote) {
 			removePolicyImmediateVoteInfluence(game, roleName);
 			const vote = game.resolveElection(resolution.policy, {
@@ -769,6 +812,24 @@ function resolvePolicyEffect(
 		return [result(effect, [resolution.policy], resolution.value, true)];
 	}
 	return [result(effect, [resolution.policy], resolution.value, false, 'policy action not supported')];
+}
+
+function discardablePolicyProposals(game: Game, roleName: RoleName) {
+	return Object.entries(game.data.board.policyProposals)
+		.filter((entry): entry is [PolicyName, { role: RoleName; value: PolicyValue }] => {
+			const [, proposal] = entry;
+			return !!proposal && proposal.role !== roleName;
+		})
+		.map(([policy]) => policy);
+}
+
+function policyProposer(game: Game, roleName: RoleName, effect: Extract<StateEffect, { type: 'policy' }>) {
+	if (!effect.proposer || effect.proposer === 'self') return roleName;
+	if (effect.proposer === 'last-discarded-proposal-owner') {
+		return game.data.board.lastDiscardedPolicyProposal?.role ?? null;
+	}
+	const roles = resolveTargetRoles(game, roleName, effect.proposer);
+	return roles.length === 1 ? roles[0] : null;
 }
 
 function policyImmediateVoteInfluence(game: Game, roleName: RoleName) {
@@ -787,10 +848,16 @@ function removePolicyImmediateVoteInfluence(game: Game, roleName: RoleName) {
 
 function isPolicyMoveAllowed(
 	game: Game,
+	roleName: RoleName,
 	effect: Extract<StateEffect, { type: 'policy' }>,
 	policy: PolicyName,
 	value: PolicyValue,
 ) {
+	if (effect.action === 'block-proposals') return true;
+	if (effect.action === 'discard-proposal') {
+		const proposal = game.data.board.policyProposals[policy];
+		return !!proposal && proposal.role !== roleName;
+	}
 	const current = game.data.board.policies[policy];
 	if (current === value) return false;
 	if (effect.placement === 'any-section') return true;
@@ -2313,7 +2380,12 @@ function amountValue(
 
 function countPer(game: Game, roleName: RoleName, per: string, target: TargetRole | string | undefined) {
 	const roles = resolveTargetRoles(game, roleName, target);
-	if (per === 'proposed-bill') return Object.values(game.data.board.policyProposals).filter(Boolean).length;
+	if (per === 'proposed-bill') {
+		return Object.values(game.data.board.policyProposals).filter(proposal => {
+			if (!proposal) return false;
+			return roles.length ? roles.includes(proposal.role) : true;
+		}).length;
+	}
 	if (per === 'trade-union') return Object.values(game.data.roles.workingClass.data.unions).filter(Boolean).length;
 	if (per === 'matching-policy') return 0;
 	return roles.reduce((total, role) => {
@@ -2324,7 +2396,26 @@ function countPer(game: Game, roleName: RoleName, per: string, target: TargetRol
 		if (per === 'operational-company' && role !== RoleEnum.workingClass) {
 			return total + game.countOperationalCompanies(role as Exclude<RoleName, 'workingClass'>);
 		}
+		if (per === 'operational-healthcare-company' && role !== RoleEnum.workingClass) {
+			return (
+				total +
+				game.data.roles[role].data.companies.filter(company => {
+					const def = game.getCompanyDefinition(company.id);
+					return def.industry === ResourceEnum.healthcare && game.isCompanyOperationalFor(company);
+				}).length
+			);
+		}
 		if (per === 'employed-worker') return total + (data.workers?.filter((worker: any) => worker.company).length ?? 0);
+		if (per === 'public-or-capitalist-sector-worker') {
+			return (
+				total +
+				(data.workers?.filter((worker: any) => {
+					if (!worker.company) return false;
+					const owner = game.getCompanyById(worker.company).roleName;
+					return owner === RoleEnum.state || owner === RoleEnum.capitalist;
+				}).length ?? 0)
+			);
+		}
 		if (per === 'public-sector-worker') return total + countPublicSectorWorkers(game, role);
 		if (per === 'unemployed-worker') {
 			return total + (data.workers?.filter((worker: any) => !worker.company && !worker.union).length ?? 0);

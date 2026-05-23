@@ -51,6 +51,7 @@ export function createProposeBill(role: WorkingClassRole | MiddleClassRole | Cap
 			],
 			validateInput: ({ policy, value, immediateVote, influence }) => [
 				['notProposed', !role.game.data.board.policyProposals[policy]],
+				['notBlocked', !role.game.data.board.policyProposalLocks[policy]],
 				['isDifferent', role.game.data.board.policies[policy] !== value],
 				['isAdjacent', Math.abs(role.game.data.board.policies[policy] - value) === 1],
 				['hasImmediateVoteInfluence', !immediateVote || immediateVoteInfluence(role).value >= 1],

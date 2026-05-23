@@ -434,6 +434,7 @@ const PoliciesPanel: React.FC = () => {
 			<PolicyGrid>
 				{Object.entries(game.data.board.policies).map(([policy, value], index) => {
 					const proposal = game.data.board.policyProposals[policy as PolicyName];
+					const lockedBy = game.data.board.policyProposalLocks[policy as PolicyName];
 					return (
 						<PolicyTrack key={policy}>
 							<PolicyNameCell policy={policy as PolicyName}>
@@ -444,6 +445,11 @@ const PoliciesPanel: React.FC = () => {
 								<PolicyCell key={section} data-active={value === section}>
 									{'ABC'[section]}
 									{proposal?.value === section ? <RoleIcon role={proposal.role} size={1.05} /> : null}
+									{lockedBy && value === section ? (
+										<PolicyLockMark title={`Bills blocked by ${roleLabels[lockedBy]}`}>
+											<RoleIcon role={lockedBy} size={0.82} />
+										</PolicyLockMark>
+									) : null}
 								</PolicyCell>
 							))}
 						</PolicyTrack>
@@ -1652,7 +1658,7 @@ const CardEffectDecision: React.FC<{
 	const workerTypeSource = pendingWorkerTypeEffect(effect, game, role);
 	const workerAssignmentSource = pendingWorkerAssignmentEffect(effect, game);
 	const workerSelectionSource = pendingWorkerSelectionEffect(effect, game);
-	const policyOptions = policySource ? policyChoices(game, policySource) : [];
+	const policyOptions = policySource ? policyChoices(game, role, policySource) : [];
 	const [policy, setPolicy] = React.useState<PolicyName>(policyOptions[0]?.policy ?? PolicyEnum.fiscalPolicy);
 	const [value, setValue] = React.useState<PolicyValue>(policyOptions[0]?.values[0] ?? 0);
 	const [optionIndex, setOptionIndex] = React.useState(0);
@@ -3530,6 +3536,32 @@ function stateEffectAmountValue(
 					0,
 				)
 			);
+		if (amount.per === 'operational-healthcare-company')
+			return (
+				amount.amount *
+				targetRolesForEffect(game, role, effect.target).reduce(
+					(total, targetRole) => total + operationalHealthcareCompanyCount(game, targetRole),
+					0,
+				)
+			);
+		if (amount.per === 'public-or-capitalist-sector-worker')
+			return (
+				amount.amount *
+				targetRolesForEffect(game, role, effect.target).reduce(
+					(total, targetRole) => total + publicOrCapitalistSectorWorkerCount(game, targetRole),
+					0,
+				)
+			);
+		if (amount.per === 'proposed-bill')
+			return (
+				amount.amount *
+				targetRolesForEffect(game, role, amount.target ?? effect.target).reduce(
+					(total, targetRole) =>
+						total +
+						Object.values(game.data.board.policyProposals).filter(proposal => proposal?.role === targetRole).length,
+					0,
+				)
+			);
 	}
 	return 0;
 }
@@ -3578,6 +3610,23 @@ function operationalCompanyCount(game: ReturnType<typeof useGameController>['gam
 	return game.countOperationalCompanies(role as Exclude<RoleName, typeof RoleEnum.workingClass>);
 }
 
+function operationalHealthcareCompanyCount(game: ReturnType<typeof useGameController>['game'], role: RoleName) {
+	if (role === RoleEnum.workingClass) return 0;
+	return game.data.roles[role].data.companies.filter(company => {
+		const def = game.getCompanyDefinition(company.id);
+		return def.industry === ResourceEnum.healthcare && game.isCompanyOperationalFor(company);
+	}).length;
+}
+
+function publicOrCapitalistSectorWorkerCount(game: ReturnType<typeof useGameController>['game'], role: RoleName) {
+	if (role !== RoleEnum.workingClass && role !== RoleEnum.middleClass) return 0;
+	return game.data.roles[role].data.workers.filter(worker => {
+		if (!worker.company) return false;
+		const owner = game.getCompanyById(worker.company).roleName;
+		return owner === RoleEnum.state || owner === RoleEnum.capitalist;
+	}).length;
+}
+
 function pendingResourceSourceSplitEffect(
 	effect: CardEffectResultPayload,
 	game: ReturnType<typeof useGameController>['game'],
@@ -3611,7 +3660,7 @@ function resourcePurchaseSourceOptions(
 	resource: Resource,
 ) {
 	return (Object.values(RoleEnum) as RoleName[])
-		.filter(sourceRole => sourceRole !== role && sourceRole !== RoleEnum.state && game.data.roles[sourceRole].active)
+		.filter(sourceRole => sourceRole !== role && (sourceRole === RoleEnum.state || game.data.roles[sourceRole].active))
 		.filter(sourceRole => roleCanPriceResource(game, sourceRole, resource))
 		.map(sourceRole => ({
 			id: sourceRole,
@@ -4206,8 +4255,12 @@ function isObjectRecord(value: unknown): value is Record<string, unknown> {
 	return !!value && typeof value === 'object';
 }
 
-function policyChoices(game: ReturnType<typeof useGameController>['game'], effect: PendingPolicyEffect) {
-	const policies = effect.policy ? [effect.policy] : (Object.values(PolicyEnum) as PolicyName[]);
+function policyChoices(
+	game: ReturnType<typeof useGameController>['game'],
+	role: RoleName,
+	effect: PendingPolicyEffect,
+) {
+	const policies = effect.policy ? [effect.policy] : policyOptionsForEffect(game, role, effect);
 	return policies
 		.map(policy => ({
 			policy,
@@ -4216,12 +4269,38 @@ function policyChoices(game: ReturnType<typeof useGameController>['game'], effec
 		.filter(item => item.values.length);
 }
 
+function policyOptionsForEffect(
+	game: ReturnType<typeof useGameController>['game'],
+	role: RoleName,
+	effect: PendingPolicyEffect,
+) {
+	if (effect.action === 'discard-proposal') {
+		return Object.entries(game.data.board.policyProposals)
+			.filter((entry): entry is [PolicyName, { role: RoleName; value: PolicyValue }] => {
+				const [policy, proposal] = entry;
+				return isPolicyName(policy) && !!proposal && proposal.role !== role;
+			})
+			.map(([policy]) => policy);
+	}
+	return Object.values(PolicyEnum) as PolicyName[];
+}
+
 function policyValuesForEffect(
 	game: ReturnType<typeof useGameController>['game'],
 	effect: PendingPolicyEffect,
 	policy: PolicyName,
 ) {
-	if (effect.action === 'propose' && game.data.board.policyProposals[policy]) return [];
+	if (effect.action === 'discard-proposal') {
+		const proposal = game.data.board.policyProposals[policy];
+		return proposal ? [proposal.value] : [];
+	}
+	if (effect.action === 'block-proposals') return [game.data.board.policies[policy]];
+	if (
+		effect.action === 'propose' &&
+		(game.data.board.policyProposals[policy] || game.data.board.policyProposalLocks[policy])
+	) {
+		return [];
+	}
 	const current = game.data.board.policies[policy];
 	const values =
 		effect.placement === 'any-section'
@@ -4379,10 +4458,11 @@ const TurnActions: React.FC<{ role: RoleName; safe: (fn: () => void) => void }> 
 
 const PoliticalActions: React.FC<{ role: RoleName; safe: (fn: () => void) => void }> = ({ role, safe }) => {
 	const { game, performTurnAction } = useGameController();
-	const firstPolicy = Object.values(PolicyEnum).find(policy => {
-		const value = game.data.board.policies[policy];
-		return value < 2 && !game.data.board.policyProposals[policy];
-	});
+	const proposalPolicyOptions = Object.values(PolicyEnum).filter(
+		policy => !game.data.board.policyProposals[policy] && !game.data.board.policyProposalLocks[policy],
+	);
+	const proposalPolicySignature = proposalPolicyOptions.join('|');
+	const firstPolicy = proposalPolicyOptions[0];
 	const [policy, setPolicy] = React.useState<PolicyName>(firstPolicy ?? PolicyEnum.fiscalPolicy);
 	const current = game.data.board.policies[policy];
 	const values = ([current - 1, current + 1] as PolicyValue[]).filter(value => value >= 0 && value <= 2);
@@ -4394,11 +4474,12 @@ const PoliticalActions: React.FC<{ role: RoleName; safe: (fn: () => void) => voi
 	const useImmediateVote = immediateVote && immediateVoteInfluence > 0;
 
 	React.useEffect(() => {
+		if (firstPolicy && !proposalPolicyOptions.includes(policy)) setPolicy(firstPolicy);
 		const nextValues = (
 			[game.data.board.policies[policy] - 1, game.data.board.policies[policy] + 1] as PolicyValue[]
 		).filter(item => item >= 0 && item <= 2);
 		setValue((nextValues[0] ?? game.data.board.policies[policy]) as PolicyValue);
-	}, [game.data.board.policies, policy]);
+	}, [firstPolicy, game.data.board.policies, policy, proposalPolicySignature]);
 
 	const toggleVote = (roleName: RoleName) => {
 		setVotes(current => ({
@@ -4419,7 +4500,7 @@ const PoliticalActions: React.FC<{ role: RoleName; safe: (fn: () => void) => voi
 			<SectionTitle>Politics</SectionTitle>
 			<FormRow>
 				<select value={policy} onChange={event => setPolicy(event.target.value as PolicyName)}>
-					{Object.values(PolicyEnum).map(item => (
+					{proposalPolicyOptions.map(item => (
 						<option key={item} value={item}>
 							{policyLabels[item]}
 						</option>
@@ -4434,6 +4515,7 @@ const PoliticalActions: React.FC<{ role: RoleName; safe: (fn: () => void) => voi
 				</select>
 				<button
 					type='button'
+					disabled={!proposalPolicyOptions.includes(policy)}
 					onClick={() =>
 						safe(() =>
 							performTurnAction(
@@ -7643,6 +7725,18 @@ const PolicyCell = styled.div`
 		background: rgba(255, 255, 255, 0.22);
 		color: ${colors.text};
 	}
+`;
+
+const PolicyLockMark = styled.span`
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 0.98rem;
+	height: 0.98rem;
+	border-radius: 999px;
+	border: 1px solid rgba(255, 255, 255, 0.42);
+	background: rgba(10, 17, 32, 0.74);
+	box-shadow: 0 0 0 1px rgba(10, 17, 32, 0.48);
 `;
 
 const VoteBagStrip = styled.div`
