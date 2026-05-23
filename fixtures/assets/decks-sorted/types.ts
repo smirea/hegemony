@@ -94,7 +94,7 @@ export type StateEffectAmount =
 	| 'any'
 	| {
 			type: 'up-to';
-			amount: number | 'population' | 'public-company' | 'available';
+			amount: number | 'population' | 'public-company' | 'available' | 'state-resource-available';
 	  }
 	| {
 			type: 'per';
@@ -157,6 +157,7 @@ export type StateEffect =
 			amount: StateEffectAmount;
 			target?: TargetRole | 'foreign-market' | 'market' | 'supply';
 			source?: TargetRole | 'foreign-market' | 'bank' | 'supply';
+			price?: number;
 			split?: boolean;
 			reward?: AmountEffectReward;
 			condition?: CardRequirement;

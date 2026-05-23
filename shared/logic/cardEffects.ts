@@ -406,11 +406,22 @@ function applyResourceEffect(
 			return effectResultsWithReward(game, roleName, effect.reward, result(effect, benefitTargets, amount, true));
 		}
 		for (const target of targets) addRoleResource(game, target, resource, amount, effect.action);
+		const foreignMarketCost = foreignMarketBuyCost(game, effect, resource, amount * targetRoles.length);
+		if (foreignMarketCost) {
+			game.data.roles[roleName].data.resources.money.remove(foreignMarketCost, { canTakeLoans: true } as any);
+		}
 		if ((effect.action === 'provide' || effect.source) && !isExternalTarget(effect.source)) {
 			for (const source of sources) game.data.roles[source].data.resources[resource]?.remove(amount * targets.length);
 		}
-		if (effect.action === 'buy') runtime.lastCost = resourceTradeCost(game, sources[0], resource, amount);
-		return effectResultsWithReward(game, roleName, effect.reward, result(effect, targets, amount, targets.length > 0));
+		if (effect.action === 'buy')
+			runtime.lastCost = foreignMarketCost || resourceTradeCost(game, sources[0], resource, amount);
+		const note = foreignMarketCost ? `paid ${foreignMarketCost} money` : undefined;
+		return effectResultsWithReward(
+			game,
+			roleName,
+			effect.reward,
+			result(effect, targets, amount, targets.length > 0, note),
+		);
 	}
 
 	if (!amount && effect.amount !== 0) return [result(effect, targets, amount, false, 'zero amount')];
@@ -469,6 +480,24 @@ function addRoleResource(
 		return;
 	}
 	game.data.roles[roleName].data.resources[resource]?.add(amount);
+}
+
+function foreignMarketBuyCost(
+	game: Game,
+	effect: Extract<StateEffect, { type: 'resource' }>,
+	resource: Resource,
+	amount: number,
+) {
+	if (effect.action !== 'buy' || effect.source !== 'foreign-market' || amount <= 0) return 0;
+	const price = effect.price ?? foreignMarketPrice(game, resource);
+	return price * amount;
+}
+
+function foreignMarketPrice(game: Game, resource: Resource) {
+	if (resource === ResourceEnum.food || resource === ResourceEnum.luxury) {
+		return game.getForeignMarketPrice(resource, { payTarriff: false });
+	}
+	return 0;
 }
 
 function resolveResourceCombinationAmount(
@@ -2312,7 +2341,7 @@ function resolveAmount(
 		const available =
 			amount.amount === 'available'
 				? availableAmount(game, roleName, context)
-				: amountValue(game, roleName, amount.amount);
+				: amountValue(game, roleName, amount.amount, context);
 		return typeof amount.amount === 'number'
 			? Math.min(amount.amount, availableAmount(game, roleName, context) || amount.amount)
 			: available;
@@ -2349,9 +2378,10 @@ function amountValue(
 		| 'operational-company'
 		| 'population-or-operational-company'
 		| 'available'
+		| 'state-resource-available'
 		| 'cost'
 		| 'revenue',
-	context: { cost?: number; target?: TargetRole | string } = {},
+	context: { cost?: number; resource?: Resource; target?: TargetRole | string } = {},
 ) {
 	if (typeof value === 'number') return value;
 	if (value === 'public-company') return game.data.roles.state.data.companies.length;
@@ -2363,6 +2393,11 @@ function amountValue(
 		return targetPopulation || population(game, roleName);
 	}
 	if (value === 'operational-company') return countPer(game, roleName, value, context.target);
+	if (value === 'state-resource-available') {
+		return context.resource && isStateStorageResource(context.resource)
+			? game.getStateResourceAvailable(context.resource)
+			: 0;
+	}
 	if (value === 'population-or-operational-company') {
 		return (
 			resolveTargetRoles(game, roleName, context.target).reduce((total, role) => {

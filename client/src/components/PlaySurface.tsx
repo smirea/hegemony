@@ -3503,6 +3503,13 @@ function stateEffectAmountValue(
 ): number {
 	if (typeof amount === 'number') return amount;
 	if (amount === 'public-company') return game.data.roles.state.data.companies.length;
+	if (
+		amount === 'state-resource-available' &&
+		isResourceName(effect.resource) &&
+		effect.resource !== ResourceEnum.money
+	) {
+		return game.getStateResourceAvailable(effect.resource);
+	}
 	if (amount === 'population')
 		return targetRolesForEffect(game, role, effect.target).reduce(
 			(total, targetRole) => total + classPopulation(game, targetRole),

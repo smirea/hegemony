@@ -403,8 +403,40 @@ const stateActionExpansionCards = [
 			'-\n' +
 			'o 6\n' +
 			'the a',
-		stateEffects: [],
-		stateEffectsCoverage: 'unparsed',
+		stateEffects: [
+			{
+				type: 'resource',
+				action: 'buy',
+				resource: 'healthcare',
+				amount: {
+					type: 'up-to',
+					amount: 'state-resource-available',
+				},
+				source: 'foreign-market',
+				target: 'self',
+				price: 5,
+			},
+			{
+				type: 'resource',
+				action: 'provide',
+				resource: 'healthcare',
+				amount: {
+					type: 'per',
+					amount: 1,
+					per: 'population',
+					target: 'chosen',
+				},
+				source: 'self',
+				target: 'any',
+				reward: {
+					type: 'legitimacy-per-amount',
+					amount: 1,
+					divisor: 3,
+					className: 'target',
+				},
+			},
+		],
+		stateEffectsCoverage: 'complete',
 	},
 ] satisfies StateActionExpansionCardsCard[];
 

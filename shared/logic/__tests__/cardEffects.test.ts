@@ -292,6 +292,75 @@ test('counts expansion COVID company and worker payouts', () => {
 	expect(game.data.roles.capitalist.data.resources.money.value).toBe(capitalistMoney + 15);
 });
 
+test('resolves the State COVID vaccination program', () => {
+	const game = setupGame();
+	const availableCapacity = game.getStateResourceAvailable(ResourceEnum.healthcare);
+	const population = game.data.roles.workingClass.getPopulation();
+	const stateHealthcare = game.data.roles.state.data.resources.healthcare.value;
+	const stateMoney = game.data.roles.state.data.resources.money.value;
+	const legitimacy = game.data.roles.state.data.legitimacy.workingClass;
+
+	const [bought, pendingProvide] = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([
+			{
+				type: 'resource',
+				action: 'buy',
+				resource: ResourceEnum.healthcare,
+				amount: { type: 'up-to', amount: 'state-resource-available' },
+				source: 'foreign-market',
+				target: 'self',
+				price: 5,
+			},
+			{
+				type: 'resource',
+				action: 'provide',
+				resource: ResourceEnum.healthcare,
+				amount: { type: 'per', amount: 1, per: 'population', target: 'chosen' },
+				source: 'self',
+				target: 'any',
+				reward: { type: 'legitimacy-per-amount', amount: 1, divisor: 3, className: 'target' },
+			},
+		]),
+	);
+
+	expect(bought).toMatchObject({
+		type: 'resource',
+		action: 'buy',
+		applied: true,
+		amount: availableCapacity,
+		note: `paid ${availableCapacity * 5} money`,
+	});
+	expect(game.data.roles.state.data.resources.healthcare.value).toBe(stateHealthcare + availableCapacity);
+	expect(game.data.roles.state.data.resources.money.value).toBe(stateMoney - availableCapacity * 5);
+	expect(pendingProvide).toMatchObject({ applied: false, note: 'target needs table input' });
+
+	const provided = resolvePendingCardEffect(game, RoleEnum.state, pendingProvide.effect, {
+		type: 'target-role',
+		role: RoleEnum.workingClass,
+	});
+
+	expect(provided[0]).toMatchObject({
+		type: 'resource',
+		action: 'provide',
+		applied: true,
+		targets: [RoleEnum.workingClass],
+		amount: population,
+	});
+	expect(provided[1]).toMatchObject({
+		type: 'state:legitimacy-increment',
+		applied: true,
+		targets: [RoleEnum.workingClass],
+		amount: Math.floor(population / 3),
+	});
+	expect(game.data.roles.state.data.resources.healthcare.value).toBe(stateHealthcare + availableCapacity - population);
+	expect(game.data.roles.state.data.benefits.workingClass).toEqual([
+		{ type: 'resource', resource: ResourceEnum.healthcare, amount: population },
+	]);
+	expect(game.data.roles.state.data.legitimacy.workingClass).toBe(legitimacy + Math.floor(population / 3));
+});
+
 test('treats supply and foreign market targets as costs paid by the player', () => {
 	const game = setupGame();
 	const money = game.data.roles.workingClass.data.resources.money.value;
