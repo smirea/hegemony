@@ -547,12 +547,7 @@ function useGameControllerValue(): GameController {
 			const card = role.data.eventDeck.getOriginalCard(cardId);
 			role.data.usedActions.push('basic');
 			const playId = createPlayId();
-			const effects = resolvePendingCardEffect(
-				game,
-				RoleEnum.state,
-				{ type: 'event', action: 'perform', amount: 1, target: 'event' },
-				{ type: 'event', cardId },
-			);
+			const effects = game.performStateEventAction(cardId);
 			appendLog({
 				type: 'state:eventAction',
 				role: RoleEnum.state,

@@ -137,6 +137,28 @@ describe('receiveBenefits', () => {
 });
 
 describe('basicActions', () => {
+	describe('eventAction', () => {
+		const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-1';
+
+		test('condition:hasEvents', async () => {
+			await expect(nextAndTick('state:eventAction')).rejects.toThrow(/hasEvents/);
+		});
+		test('validateInput:eventOnBoard', async () => {
+			st.data.eventDeck.drawById(eventId);
+			st.data.eventCards = [eventId];
+			addInput('state:eventAction', 'missing-event');
+			await expect(nextAndTick('state:eventAction')).rejects.toThrow(/eventOnBoard/);
+		});
+		test('run', async () => {
+			st.data.eventDeck.drawById(eventId);
+			st.data.eventCards = [eventId];
+			addInput('state:eventAction', eventId);
+			await nextAndTick('state:eventAction');
+
+			expect(st.data.eventCards).toEqual([]);
+			expect(st.data.eventDiscard).toContain(eventId);
+		});
+	});
 	describe('meetWithPartyMps', () => {
 		test('condition:hasVotingCubes', async () => {
 			await expect(nextAndTick('state:meetWithPartyMps')).rejects.toThrow('hasVotingCubes');

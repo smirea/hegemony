@@ -39,6 +39,7 @@ import { type ActionEventName, actionEventNameSchema, type AnyActionEvent, type 
 import createAction from './utils/createAction';
 import immigrationCards, { type ImmigrationCard } from './cards/immigrationCards';
 import loanCards, { type LoanCard } from './cards/loanCards';
+import { resolvePendingCardEffect, type AppliedCardEffect } from './cardEffects';
 
 type RunContextNoRole = Omit<RunContext<RoleName>, 'currentRole'>;
 type AssignWorkersOptions = { maxWorkers?: number };
@@ -262,6 +263,15 @@ export default class Game {
 	getActionRole(type: ActionEventName): RoleName | null {
 		const [targetName] = type.split(':') as [RoleName];
 		return this.data.roles[targetName] ? targetName : null;
+	}
+
+	performStateEventAction(cardId: string): AppliedCardEffect[] {
+		return resolvePendingCardEffect(
+			this,
+			RoleEnum.state,
+			{ type: 'event', action: 'perform', amount: 1, target: 'event' },
+			{ type: 'event', cardId },
+		);
 	}
 
 	getTaxMultiplier() {

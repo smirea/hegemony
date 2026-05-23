@@ -237,9 +237,11 @@ export default class StateRole extends AbstractRole<typeof RoleEnum.state, State
 		...createProposeBill(this),
 		/** execute + gain rewards → discard Event Card */
 		eventAction: createAction({
-			condition: () => [['hasEvents', false]],
-			run: () => {
-				return;
+			playerInputSchema: z.string(),
+			condition: () => [['hasEvents', this.data.eventCards.length > 0]],
+			validateInput: cardId => [['eventOnBoard', this.data.eventCards.includes(cardId)]],
+			run: cardId => {
+				this.game.performStateEventAction(cardId);
 			},
 		}),
 		...createSellToForeignMarket(this),

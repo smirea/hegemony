@@ -452,6 +452,9 @@ export type PlayerInput = {
     'state:proposeBill': z.infer<
         NonNullable<StateRole['basicActions']['proposeBill']['playerInputSchema']>
     >;
+    'state:eventAction': z.infer<
+        NonNullable<StateRole['basicActions']['eventAction']['playerInputSchema']>
+    >;
     'state:sellToForeignMarket': z.infer<
         NonNullable<StateRole['basicActions']['sellToForeignMarket']['playerInputSchema']>
     >;
