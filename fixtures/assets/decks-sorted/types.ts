@@ -94,7 +94,7 @@ export type StateEffectAmount =
 	| 'any'
 	| {
 			type: 'up-to';
-			amount: number | 'population' | 'available';
+			amount: number | 'population' | 'public-company' | 'available' | 'state-resource-available';
 	  }
 	| {
 			type: 'per';
@@ -102,9 +102,12 @@ export type StateEffectAmount =
 			per:
 				| 'population'
 				| 'employed-worker'
+				| 'public-or-capitalist-sector-worker'
+				| 'public-sector-worker'
 				| 'unemployed-worker'
 				| 'company'
 				| 'operational-company'
+				| 'operational-healthcare-company'
 				| 'trade-union'
 				| 'matching-policy'
 				| 'loan'
@@ -116,8 +119,34 @@ export type StateEffectAmount =
 			type: 'fraction';
 			numerator: number;
 			denominator: number;
-			of: 'cost' | 'population' | 'revenue';
+			of: 'cost' | 'population' | 'operational-company' | 'population-or-operational-company' | 'revenue';
 			round?: 'up' | 'down';
+	  };
+
+export type SingleAmountEffectReward =
+	| {
+			type: 'victory-points-per-amount';
+			amount: number;
+			divisor?: number;
+			target?: TargetRole;
+	  }
+	| {
+			type: 'legitimacy-per-amount';
+			amount: number;
+			divisor?: number;
+			className: PlayerClass | 'target';
+	  }
+	| {
+			type: 'legitimacy-fixed';
+			amount: number;
+			className: PlayerClass | 'target';
+	  };
+
+export type AmountEffectReward =
+	| SingleAmountEffectReward
+	| {
+			type: 'targeted-per-amount';
+			rewards: Partial<Record<PlayerClass, SingleAmountEffectReward>>;
 	  };
 
 export type StateEffect =
@@ -128,6 +157,19 @@ export type StateEffect =
 			amount: StateEffectAmount;
 			target?: TargetRole | 'foreign-market' | 'market' | 'supply';
 			source?: TargetRole | 'foreign-market' | 'bank' | 'supply';
+			price?: number;
+			split?: boolean;
+			reward?: AmountEffectReward;
+			condition?: CardRequirement;
+	  }
+	| {
+			type: 'resource-combination';
+			action: 'provide';
+			resources: Resource[];
+			amount: StateEffectAmount;
+			minimumEach?: number;
+			target?: TargetRole;
+			reward?: AmountEffectReward;
 			condition?: CardRequirement;
 	  }
 	| {
@@ -136,6 +178,8 @@ export type StateEffect =
 			amount: StateEffectAmount;
 			target?: TargetRole | 'supply';
 			source?: TargetRole | 'bank' | 'supply';
+			targetCount?: number;
+			reward?: AmountEffectReward;
 			condition?: CardRequirement;
 	  }
 	| {
@@ -147,11 +191,13 @@ export type StateEffect =
 	  }
 	| {
 			type: 'policy';
-			action: 'change' | 'propose' | 'score';
+			action: 'change' | 'propose' | 'score' | 'block-proposals' | 'discard-proposal';
 			policy?: PolicyName;
 			value?: PolicyValue | PolicyString;
 			placement?: 'normal' | 'any-section';
 			immediateVoteAllowed?: boolean;
+			chosenBy?: PlayerClass;
+			proposer?: TargetRole | 'last-discarded-proposal-owner';
 			condition?: CardRequirement;
 	  }
 	| {
@@ -191,6 +237,8 @@ export type StateEffect =
 			target?: TargetRole | 'company' | 'market';
 			source?: TargetRole | 'company' | 'market';
 			amount?: StateEffectAmount;
+			minimumCost?: number;
+			autoAssignRequiredWorkers?: boolean;
 			condition?: CardRequirement;
 	  }
 	| {
@@ -215,6 +263,8 @@ export type StateEffect =
 				| 'return-cubes';
 			target?: TargetRole | 'bag';
 			amount?: StateEffectAmount;
+			split?: boolean;
+			reward?: AmountEffectReward;
 			condition?: CardRequirement;
 	  }
 	| {
@@ -257,6 +307,7 @@ export type StateEffect =
 			type: 'choice';
 			options: string[];
 			stateEffects?: StateEffect[];
+			branches?: StateEffect[][];
 	  };
 
 export interface ParsedActionCard extends DeckCardImage {

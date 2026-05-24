@@ -560,44 +560,45 @@ const middleClassActionCards = [
 		stateEffects: [
 			{
 				type: 'choice',
-				options: ['Build a Company paying 8 money less'],
-				stateEffects: [
-					{
-						type: 'company',
-						action: 'build',
-						target: 'self',
-					},
-					{
-						type: 'money',
-						action: 'receive',
-						amount: 8,
-						source: 'supply',
-						target: 'self',
-					},
+				options: [
+					'Build a Company paying 8 money less',
+					'Search the Company deck and build a chosen Company paying 8 money more',
 				],
-			},
-			{
-				type: 'choice',
-				options: ['Search the Company deck and build a chosen Company paying 8 money more'],
-				stateEffects: [
-					{
-						type: 'card',
-						action: 'search',
-						amount: 1,
-						deck: 'middle-class-company-cards',
-					},
-					{
-						type: 'company',
-						action: 'build',
-						target: 'self',
-					},
-					{
-						type: 'money',
-						action: 'pay',
-						amount: 8,
-						source: 'self',
-						target: 'supply',
-					},
+				branches: [
+					[
+						{
+							type: 'company',
+							action: 'build',
+							target: 'self',
+						},
+						{
+							type: 'money',
+							action: 'receive',
+							amount: 8,
+							source: 'supply',
+							target: 'self',
+						},
+					],
+					[
+						{
+							type: 'card',
+							action: 'search',
+							amount: 1,
+							deck: 'middle-class-company-cards',
+						},
+						{
+							type: 'company',
+							action: 'build',
+							target: 'self',
+						},
+						{
+							type: 'money',
+							action: 'pay',
+							amount: 8,
+							source: 'self',
+							target: 'supply',
+						},
+					],
 				],
 			},
 		],
@@ -664,44 +665,45 @@ const middleClassActionCards = [
 		stateEffects: [
 			{
 				type: 'choice',
-				options: ['Build a Company paying 8 money less'],
-				stateEffects: [
-					{
-						type: 'company',
-						action: 'build',
-						target: 'self',
-					},
-					{
-						type: 'money',
-						action: 'receive',
-						amount: 8,
-						source: 'supply',
-						target: 'self',
-					},
+				options: [
+					'Build a Company paying 8 money less',
+					'Search the Company deck and build a chosen Company paying 8 money more',
 				],
-			},
-			{
-				type: 'choice',
-				options: ['Search the Company deck and build a chosen Company paying 8 money more'],
-				stateEffects: [
-					{
-						type: 'card',
-						action: 'search',
-						amount: 1,
-						deck: 'middle-class-company-cards',
-					},
-					{
-						type: 'company',
-						action: 'build',
-						target: 'self',
-					},
-					{
-						type: 'money',
-						action: 'pay',
-						amount: 8,
-						source: 'self',
-						target: 'supply',
-					},
+				branches: [
+					[
+						{
+							type: 'company',
+							action: 'build',
+							target: 'self',
+						},
+						{
+							type: 'money',
+							action: 'receive',
+							amount: 8,
+							source: 'supply',
+							target: 'self',
+						},
+					],
+					[
+						{
+							type: 'card',
+							action: 'search',
+							amount: 1,
+							deck: 'middle-class-company-cards',
+						},
+						{
+							type: 'company',
+							action: 'build',
+							target: 'self',
+						},
+						{
+							type: 'money',
+							action: 'pay',
+							amount: 8,
+							source: 'self',
+							target: 'supply',
+						},
+					],
 				],
 			},
 		],

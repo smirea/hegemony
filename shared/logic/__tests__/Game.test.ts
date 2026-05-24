@@ -1,6 +1,6 @@
 import { beforeEach, expect, test, describe, vi } from 'vitest';
 
-import { GamePhaseEnum, RoleEnum, type RoleName } from '../types';
+import { GamePhaseEnum, PolicyEnum, ResourceEnum, RoleEnum, type RoleName } from '../types';
 import { createGameUtils } from './testUtils';
 
 import type Game from '../Game';
@@ -9,6 +9,23 @@ const { tick, nextAndTick, addInput, requestPlayerInput, findAction, initGame, a
 	createGameUtils();
 
 let game: Game;
+
+function setupFoodUnionWorkers() {
+	const foodCompany = game.data.roles.capitalist.company('c-food');
+	const publicFoodCompany = game.data.roles.state.company('s2');
+	const companyWorkers = addWorkers(5, { type: 'unskilled', committed: false, company: null });
+	const [unionWorker] = addWorkers(1, { type: 'food', committed: false, company: null });
+	const foodCompanyWorkers = companyWorkers.slice(0, 3);
+	const supportWorkers = companyWorkers.slice(3);
+	game.assignWorkers(foodCompanyWorkers.map(workerId => ({ target: 'company', companyId: foodCompany.id, workerId })));
+	game.assignWorkers(
+		supportWorkers.map(workerId => ({ target: 'company', companyId: publicFoodCompany.id, workerId })),
+	);
+	eachWorker(companyWorkers, worker => {
+		worker.committed = false;
+	});
+	return { unionWorker, supportWorkers, publicFoodCompany };
+}
 
 describe('game:start', () => {
 	beforeEach(async () => {
@@ -55,11 +72,12 @@ describe('started game', () => {
 		addInput('game:roleTurn', 'workingClass:proposeBill');
 		addInput('workingClass:proposeBill', { value: 2, policy: 'fiscalPolicy' });
 		addInput('game:roleTurn', 'workingClass:useHealthcare');
+		addInput('workingClass:useHealthcare', {});
 		addInput('game:roleTurn', 'capitalist:proposeBill');
 		addInput('capitalist:proposeBill', { value: 0, policy: 'healthcare' });
 		addInput('game:roleTurn', 'capitalist:skip');
 		await tick('game:turnEnd');
-		expect(requestPlayerInput).toHaveBeenCalledTimes(6);
+		expect(requestPlayerInput).toHaveBeenCalledTimes(7);
 		expect(game.data.roles.workingClass.data.resources.healthcare.value).toBe(7);
 		expect(game.data.roles.workingClass.data.score).toBe(3);
 		expect(game.data.board.policyProposals.fiscalPolicy).toEqual({
@@ -160,6 +178,49 @@ describe('full game flow', () => {
 		}
 	});
 
+	test('counts Working Class workers in the company industry for trade union eligibility', async () => {
+		game = await initGame();
+		const { unionWorker } = setupFoodUnionWorkers();
+
+		expect(game.countWorkingClassIndustryWorkers('food')).toBe(5);
+
+		game.assignWorkers([{ target: 'union', workerId: unionWorker }]);
+
+		expect(game.data.roles.workingClass.worker(unionWorker)).toMatchObject({
+			union: true,
+			committed: true,
+			company: null,
+		});
+	});
+
+	test('releases trade union workers and strike tokens when the industry is no longer staffed', async () => {
+		game = await initGame();
+		const { unionWorker, supportWorkers, publicFoodCompany } = setupFoodUnionWorkers();
+		game.assignWorkers([{ target: 'union', workerId: unionWorker }]);
+		publicFoodCompany.strike = true;
+		const [middleWorker] = addWorkers(1, {
+			role: RoleEnum.middleClass,
+			type: 'unskilled',
+			committed: false,
+			company: null,
+		});
+		const middleCompany = game.data.roles.middleClass.company('m-influence');
+
+		game.assignWorkers([
+			{ target: 'company', companyId: middleCompany.id, workerId: middleWorker },
+			{ target: 'company', companyId: middleCompany.id, workerId: supportWorkers[0] },
+		]);
+
+		expect(game.countWorkingClassIndustryWorkers('food')).toBe(3);
+		expect(publicFoodCompany.workers).toEqual([]);
+		expect(publicFoodCompany.strike).toBe(false);
+		expect(game.data.roles.workingClass.worker(unionWorker)).toMatchObject({
+			union: false,
+			committed: false,
+			company: null,
+		});
+	});
+
 	test('lets struck Middle Class companies produce their base output only', async () => {
 		game = await initGame();
 		const company = game.data.roles.middleClass.company('m-influence');
@@ -180,6 +241,101 @@ describe('full game flow', () => {
 		expect(company.strike).toBe(false);
 	});
 
+	test('resolves demonstration pressure during production', async () => {
+		game = await initGame();
+		addWorkers(5, { committed: false, company: null });
+		game.data.roles.workingClass.data.demonstration = true;
+		game.data.roles.capitalist.data.score = 20;
+		game.data.roles.middleClass.data.score = 12;
+		game.data.roles.state.data.score = 8;
+
+		game.produceGoodsAndServices();
+
+		expect(game.data.roles.workingClass.data.demonstration).toBe(false);
+		expect(game.data.roles.workingClass.data.resources.influence.value).toBe(1);
+		expect(game.data.roles.capitalist.data.score).toBe(15);
+		expect(game.data.roles.middleClass.data.score).toBe(12);
+		expect(game.data.roles.state.data.score).toBe(8);
+	});
+
+	test('honors the Working Class demonstration allocation', async () => {
+		game = await initGame([RoleEnum.workingClass, RoleEnum.middleClass, RoleEnum.capitalist, RoleEnum.state]);
+		addWorkers(6, { committed: false, company: null });
+		game.data.roles.workingClass.data.demonstration = true;
+		game.data.roles.capitalist.data.score = 20;
+		game.data.roles.middleClass.data.score = 20;
+		game.data.roles.state.data.score = 20;
+
+		game.resolveDemonstrationPenalty({
+			capitalist: 2,
+			middleClass: 3,
+			state: 1,
+		});
+
+		expect(game.data.roles.capitalist.data.score).toBe(18);
+		expect(game.data.roles.middleClass.data.score).toBe(17);
+		expect(game.data.roles.state.data.score).toBe(19);
+		expect(game.data.roles.workingClass.data.demonstration).toBe(false);
+	});
+
+	test('caps demonstration VP loss by empty company spaces', async () => {
+		game = await initGame();
+		addWorkers(20, { committed: false, company: null });
+		game.data.roles.workingClass.data.demonstration = true;
+		game.data.roles.capitalist.data.score = 20;
+		game.data.roles.middleClass.data.score = 20;
+		game.data.roles.state.data.score = 20;
+		game.data.roles.capitalist.data.companies = Array.from({ length: 12 }, (_, index) => ({
+			id: `full-cap-${index}`,
+			workers: [],
+			wages: 'l1',
+		}));
+
+		game.resolveDemonstrationPenalty();
+
+		expect(game.data.roles.capitalist.data.score).toBe(20);
+		expect(game.data.roles.middleClass.data.score).toBe(14);
+		expect(game.data.roles.state.data.score).toBe(13);
+		expect(game.data.roles.workingClass.data.demonstration).toBe(false);
+	});
+
+	test('clears demonstration when labor pressure is no longer high enough', async () => {
+		game = await initGame();
+		game.data.roles.workingClass.data.demonstration = true;
+
+		game.settleWorkerPlacement();
+
+		expect(game.data.roles.workingClass.data.demonstration).toBe(false);
+	});
+
+	test('caps State production at public storage capacity', async () => {
+		game = await initGame();
+		const company = game.data.roles.state.company('s1');
+		const workers = addWorkers(3, { committed: false, company: null });
+		game.assignWorkers(workers.map(workerId => ({ target: 'company', companyId: company.id, workerId })));
+		game.data.roles.state.data.resources.money.add(100);
+		game.data.roles.state.data.resources.food.add(11);
+
+		game.produceCompanyById(company.id);
+
+		expect(game.data.roles.state.data.resources.food.value).toBe(12);
+	});
+
+	test('caps Capitalist production and free trade zone overflow', async () => {
+		game = await initGame();
+		const company = game.data.roles.capitalist.company('c-food');
+		const workers = addWorkers(3, { committed: false, company: null });
+		game.assignWorkers(workers.map(workerId => ({ target: 'company', companyId: company.id, workerId })));
+		game.data.roles.capitalist.data.resources.money.add(100);
+		game.data.roles.capitalist.data.resources.food.add(7);
+		game.data.roles.capitalist.data.freeTradeZoneResources.food.add(7);
+
+		game.produceCompanyById(company.id);
+
+		expect(game.data.roles.capitalist.data.resources.food.value).toBe(8);
+		expect(game.data.roles.capitalist.data.freeTradeZoneResources.food.value).toBe(8);
+	});
+
 	test('buys food from local sellers during Cover Needs before using the foreign market', async () => {
 		game = await initGame([RoleEnum.capitalist, RoleEnum.workingClass]);
 		game.data.board.policies.foreignTrade = 0;
@@ -193,6 +349,41 @@ describe('full game flow', () => {
 		expect(game.data.roles.capitalist.data.resources.money.value).toBe(27);
 		expect(game.data.roles.capitalist.data.resources.food.value).toBe(0);
 		expect(game.data.roles.state.data.resources.money.value).toBe(0);
+	});
+
+	test('uses chosen food sources during Cover Needs', async () => {
+		game = await initGame([RoleEnum.capitalist, RoleEnum.workingClass]);
+		game.data.board.policies.foreignTrade = 2;
+		game.data.roles.workingClass.data.resources.money.add(100);
+		game.data.roles.capitalist.data.resources.food.add(3);
+		game.data.roles.state.data.resources.food.add(3);
+
+		game.coverNeeds({
+			workingClass: {
+				state: 2,
+				'foreign-market': 1,
+			},
+		});
+
+		expect(game.data.roles.workingClass.data.resources.money.value).toBe(66);
+		expect(game.data.roles.capitalist.data.resources.food.value).toBe(3);
+		expect(game.data.roles.capitalist.data.resources.money.value).toBe(0);
+		expect(game.data.roles.state.data.resources.food.value).toBe(1);
+		expect(game.data.roles.state.data.resources.money.value).toBe(24);
+	});
+
+	test('rejects Cover Needs allocations that overdraw a local source', async () => {
+		game = await initGame([RoleEnum.capitalist, RoleEnum.workingClass]);
+		game.data.roles.workingClass.data.resources.money.add(100);
+		game.data.roles.capitalist.data.resources.food.add(1);
+
+		expect(() =>
+			game.coverNeeds({
+				workingClass: {
+					capitalist: 3,
+				},
+			}),
+		).toThrow('capitalist does not have 3 food for cover needs');
 	});
 
 	test('uses the pre-IMF labor market for income taxes when IMF changes it', async () => {
@@ -215,6 +406,126 @@ describe('full game flow', () => {
 		expect(game.data.laborMarketForIncomeTax).toBe(null);
 	});
 
+	test('creates optional price adjustments when IMF changes import/service prices', async () => {
+		game = await initGame([RoleEnum.capitalist, RoleEnum.middleClass, RoleEnum.workingClass]);
+		game.data.roles.state.data.resources.money.addLoans(2);
+		game.data.board.policies.fiscalPolicy = 2;
+		game.data.board.policies.healthcare = 1;
+		game.data.board.policies.education = 2;
+		game.data.board.policies.foreignTrade = 1;
+		game.data.roles.capitalist.data.priceLevels.healthcare = 0;
+		game.data.roles.middleClass.data.priceLevels.healthcare = 1;
+
+		game.checkImf();
+
+		expect(game.data.pendingImfPriceAdjustment?.changedPolicies).toContain(PolicyEnum.healthcare);
+		expect(game.data.pendingImfPriceAdjustment?.resources).toEqual([ResourceEnum.healthcare]);
+		expect(game.data.pendingImfPriceAdjustment?.roles).toEqual([RoleEnum.middleClass, RoleEnum.capitalist]);
+		expect(game.data.pendingImfPriceAdjustment?.defaults).toEqual({
+			capitalist: { healthcare: 0 },
+			middleClass: { healthcare: 1 },
+		});
+
+		game.resolveImfPriceAdjustments({
+			capitalist: { healthcare: 2 },
+			middleClass: { healthcare: 0 },
+		});
+
+		expect(game.data.roles.capitalist.data.priceLevels.healthcare).toBe(2);
+		expect(game.data.roles.middleClass.data.priceLevels.healthcare).toBe(0);
+		expect(game.data.pendingImfPriceAdjustment).toBe(null);
+	});
+
+	test('expands the public sector when fiscal policy moves toward A', async () => {
+		game = await initGame([RoleEnum.workingClass, RoleEnum.middleClass, RoleEnum.capitalist, RoleEnum.state], {
+			setupBoard: false,
+			mockDefaultSetup: false,
+			companyDecks: 'real',
+		});
+		game.setupBoard();
+		const state = game.data.roles.state;
+		const workingClass = game.data.roles.workingClass;
+		const healthcareWorker = workingClass.newWorker('healthcare');
+		const unskilledWorker = workingClass.newWorker('unskilled');
+		const beforeMoney = state.data.resources.money.value;
+
+		game.applyPolicyChange(PolicyEnum.fiscalPolicy, 1);
+
+		expect(state.data.companies.map(company => company.id)).toEqual([
+			's-university-hospital-1',
+			's-technical-university-1',
+			's-national-public-broadcasting-1',
+			's-public-hospital-2',
+			's-public-university-2',
+			's-regional-tv-station-2',
+		]);
+		expect(state.data.resources.money.value).toBe(beforeMoney - 60);
+		const assignedWorkers = state.company('s-public-hospital-2').workers;
+		expect(assignedWorkers).toContain(healthcareWorker);
+		expect(assignedWorkers).toHaveLength(2);
+		const assignedUnskilled = assignedWorkers.find(workerId => workerId !== healthcareWorker)!;
+		expect(workingClass.worker(assignedUnskilled).type).toBe('unskilled');
+		expect(workingClass.worker(healthcareWorker)).toMatchObject({
+			company: 's-public-hospital-2',
+			committed: true,
+		});
+		expect(workingClass.worker(assignedUnskilled)).toMatchObject({
+			company: 's-public-hospital-2',
+			committed: true,
+		});
+		expect(workingClass.worker(unskilledWorker).company).toBe(null);
+	});
+
+	test('shrinks the public sector when fiscal policy moves toward C', async () => {
+		game = await initGame([RoleEnum.workingClass, RoleEnum.middleClass, RoleEnum.capitalist, RoleEnum.state], {
+			setupBoard: false,
+			mockDefaultSetup: false,
+			companyDecks: 'real',
+		});
+		game.setupBoard();
+		const state = game.data.roles.state;
+		const workingClass = game.data.roles.workingClass;
+		game.applyPolicyChange(PolicyEnum.fiscalPolicy, 1);
+		const healthcareWorker = workingClass.newWorker('healthcare');
+		const unskilledWorker = workingClass.newWorker('unskilled');
+		game.assignWorkers([
+			{ target: 'company', companyId: 's-public-hospital-2', workerId: healthcareWorker },
+			{ target: 'company', companyId: 's-public-hospital-2', workerId: unskilledWorker },
+		]);
+		const beforeMoney = state.data.resources.money.value;
+		for (const resource of [
+			ResourceEnum.food,
+			ResourceEnum.healthcare,
+			ResourceEnum.education,
+			ResourceEnum.luxury,
+			ResourceEnum.influence,
+		] as const) {
+			state.data.resources[resource].remove(state.data.resources[resource].value);
+			state.data.resources[resource].add(15);
+		}
+
+		game.applyPolicyChange(PolicyEnum.fiscalPolicy, 2);
+
+		expect(state.data.companies.map(company => company.id)).toEqual([
+			's-university-hospital-1',
+			's-technical-university-1',
+			's-national-public-broadcasting-1',
+		]);
+		expect(state.data.resources.money.value).toBe(beforeMoney + 60);
+		expect(state.data.companyDeck.seek('s-public-hospital-2', { safe: true })?.id).toBe('s-public-hospital-2');
+		for (const workerId of [healthcareWorker, unskilledWorker]) {
+			expect(workingClass.worker(workerId)).toMatchObject({
+				company: null,
+				committed: false,
+			});
+		}
+		expect(state.data.resources.food.value).toBe(6);
+		expect(state.data.resources.luxury.value).toBe(6);
+		expect(state.data.resources.healthcare.value).toBe(12);
+		expect(state.data.resources.education.value).toBe(12);
+		expect(state.data.resources.influence.value).toBe(10);
+	});
+
 	test('draws one business deal during initial setup even when Foreign Trade starts at 6A', async () => {
 		game = await initGame([RoleEnum.workingClass, RoleEnum.middleClass, RoleEnum.capitalist, RoleEnum.state], {
 			setupBoard: false,
@@ -228,6 +539,33 @@ describe('full game flow', () => {
 		expect(game.data.round).toBe(1);
 		expect(game.data.board.policies.foreignTrade).toBe(0);
 		expect(game.data.board.businessDealCards).toHaveLength(1);
+	});
+
+	test('returns immigration cards to the bottom and consumes worker supply', async () => {
+		game = await initGame([RoleEnum.capitalist, RoleEnum.workingClass], { setupBoard: false });
+		const deck = game.data.board.decks.immigrationDeck;
+		const cardId = deck.ids.at(-1)!;
+		const card = deck.seek(cardId);
+
+		game.drawImmigrationCard(RoleEnum.workingClass);
+
+		expect(deck.ids).toHaveLength(25);
+		expect(deck.ids[0]).toBe(cardId);
+		expect(game.data.roles.workingClass.data.workers.at(-1)?.type).toBe(card.workingClass);
+		expect(game.data.roles.workingClass.data.availableWorkers[card.workingClass]).toBe(9);
+	});
+
+	test('falls back to legal worker supply when adding unavailable worker colors', async () => {
+		game = await initGame([RoleEnum.capitalist, RoleEnum.workingClass], { setupBoard: false });
+		const workingClass = game.data.roles.workingClass;
+		workingClass.data.availableWorkers.food = 0;
+		const skilledFallback = workingClass.newWorker('food');
+		workingClass.data.availableWorkers.unskilled = 0;
+		const unskilledFallback = workingClass.newWorker('unskilled', { fallbackType: 'healthcare' });
+
+		expect(workingClass.worker(skilledFallback).type).toBe('unskilled');
+		expect(workingClass.worker(unskilledFallback).type).toBe('healthcare');
+		expect(workingClass.data.availableWorkers.healthcare).toBe(9);
 	});
 
 	test('returns shared winners when all tiebreakers are still tied', async () => {
@@ -252,6 +590,94 @@ describe('full game flow', () => {
 		};
 
 		expect((game as any).getWinners()).toEqual([RoleEnum.workingClass, RoleEnum.capitalist]);
+	});
+
+	test('applies fixed event no-action penalties before state scoring', async () => {
+		game = await initGame();
+		const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-3-1';
+		game.data.roles.state.data.eventDeck.drawById(eventId);
+		game.data.roles.state.data.eventCards = [eventId];
+		game.data.roles.state.data.legitimacy = {
+			workingClass: 5,
+			middleClass: 5,
+			capitalist: 5,
+		};
+
+		game.scoreRound();
+
+		expect(game.data.roles.state.data.eventCards).toEqual([]);
+		expect(game.data.roles.state.data.eventDiscard).toContain(eventId);
+		expect(game.data.roles.state.data.score).toBe(8);
+		expect(game.data.roles.state.data.legitimacy).toEqual({
+			workingClass: 3,
+			middleClass: 2,
+			capitalist: 2,
+		});
+	});
+
+	test('defaults any-two event no-action penalties to the highest legitimacy classes', async () => {
+		game = await initGame();
+		const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-1';
+		game.data.roles.state.data.eventDeck.drawById(eventId);
+		game.data.roles.state.data.eventCards = [eventId];
+		game.data.roles.state.data.legitimacy = {
+			workingClass: 2,
+			middleClass: 8,
+			capitalist: 6,
+		};
+
+		game.scoreRound();
+
+		expect(game.data.roles.state.data.eventCards).toEqual([]);
+		expect(game.data.roles.state.data.eventDiscard).toContain(eventId);
+		expect(game.data.roles.state.data.score).toBe(7);
+		expect(game.data.roles.state.data.legitimacy).toEqual({
+			workingClass: 1,
+			middleClass: 4,
+			capitalist: 3,
+		});
+	});
+
+	test('applies chosen any-two event no-action penalty targets', async () => {
+		game = await initGame();
+		const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-1';
+		game.data.roles.state.data.eventDeck.drawById(eventId);
+		game.data.roles.state.data.eventCards = [eventId];
+		game.data.roles.state.data.legitimacy = {
+			workingClass: 2,
+			middleClass: 8,
+			capitalist: 6,
+		};
+
+		game.scoreRound({
+			eventPenaltyTargets: {
+				[eventId]: [RoleEnum.workingClass, RoleEnum.capitalist],
+			},
+		});
+
+		expect(game.data.roles.state.data.eventCards).toEqual([]);
+		expect(game.data.roles.state.data.eventDiscard).toContain(eventId);
+		expect(game.data.roles.state.data.score).toBe(6);
+		expect(game.data.roles.state.data.legitimacy).toEqual({
+			workingClass: 1,
+			middleClass: 4,
+			capitalist: 3,
+		});
+	});
+
+	test('rejects invalid any-two event no-action penalty targets', async () => {
+		game = await initGame();
+		const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-1';
+		game.data.roles.state.data.eventDeck.drawById(eventId);
+		game.data.roles.state.data.eventCards = [eventId];
+
+		expect(() =>
+			game.scoreRound({
+				eventPenaltyTargets: {
+					[eventId]: [RoleEnum.workingClass, RoleEnum.workingClass],
+				},
+			}),
+		).toThrow('event no-action penalty needs two different classes');
 	});
 
 	test('plays five complete rounds with basic pass and free skip actions', async () => {

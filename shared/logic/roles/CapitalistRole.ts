@@ -6,7 +6,7 @@ import {
 	type Company,
 	type CompanyCard,
 	CompanyIdSchema,
-	type ResourceEnum,
+	ResourceEnum,
 	type ResourcePriceLevel,
 	RoleEnum,
 	type RoleNameSchema,
@@ -34,6 +34,7 @@ import Deck from '../cards/Deck';
 import { capitalistCompanies } from '../cards/companyCards';
 
 import type Game from '../Game';
+import type { BusinessDealCard } from '../cards/businessDealCards';
 
 interface CapitalistData extends BaseData<CapitalistMoneyResourceManager> {
 	availableVotingCubes: number;
@@ -44,12 +45,16 @@ interface CapitalistData extends BaseData<CapitalistMoneyResourceManager> {
 	companies: Company[];
 	/** which companies are available to purchase */
 	companyMarket: Company['id'][];
+	marketRefreshAvailable: boolean;
 	automationTokens: number;
 	freeTradeZoneResources: {
 		[ResourceEnum.food]: ResourceManager;
 		[ResourceEnum.luxury]: ResourceManager;
 	};
 }
+
+type BusinessDealResource = typeof ResourceEnum.food | typeof ResourceEnum.luxury;
+type BusinessDealGoods = Partial<Record<BusinessDealResource, number>>;
 
 export default class CapitalistRole extends AbstractRole<typeof RoleEnum.capitalist, CapitalistData> {
 	readonly id = RoleEnum.capitalist;
@@ -67,6 +72,7 @@ export default class CapitalistRole extends AbstractRole<typeof RoleEnum.capital
 			companyDeck: new Deck('capitalist companies', capitalistCompanies),
 			companies: [],
 			companyMarket: [],
+			marketRefreshAvailable: false,
 			availableVotingCubes: 25,
 			automationTokens: 4,
 			priceLevels: {
@@ -135,6 +141,21 @@ export default class CapitalistRole extends AbstractRole<typeof RoleEnum.capital
 	setupRound(): void {
 		this.data.resources.money.remove(this.data.resources.money.loans * 5, { canTakeLoans: true, useCapital: true });
 		this.refillActionHand();
+		this.refillCompanyMarket();
+		this.data.marketRefreshAvailable = true;
+	}
+
+	refreshCompanyMarket(discardIds: Company['id'][]) {
+		if (!this.data.marketRefreshAvailable) throw new Error('capitalist: market refresh already used');
+		const uniqueIds = new Set(discardIds);
+		if (uniqueIds.size !== discardIds.length) throw new Error('capitalist: duplicate market refresh cards');
+		if (discardIds.some(id => !this.data.companyMarket.includes(id))) throw new Error('capitalist: card not in market');
+		this.data.companyMarket = this.data.companyMarket.filter(id => !uniqueIds.has(id));
+		this.refillCompanyMarket();
+		this.data.marketRefreshAvailable = false;
+	}
+
+	private refillCompanyMarket() {
 		for (let i = this.data.companyMarket.length; i < 4; ++i) {
 			if (!this.data.companyDeck.size) {
 				this.data.companyDeck = this.data.companyDeck.clone();
@@ -152,6 +173,80 @@ export default class CapitalistRole extends AbstractRole<typeof RoleEnum.capital
 			education: [5, 8, 10],
 			luxury: [5, 8, 10],
 		}[resource][this.data.priceLevels[resource]];
+	}
+
+	getStorageCapacity(resource: TradeableResource) {
+		const base = resource === ResourceEnum.food ? 8 : 12;
+		return base + (this.data.storage[resource] ? base : 0);
+	}
+
+	getStorageAvailable(resource: TradeableResource) {
+		return Math.max(0, this.getStorageCapacity(resource) - this.data.resources[resource].value);
+	}
+
+	addToStorage(resource: TradeableResource, amount: number) {
+		const added = Math.min(amount, this.getStorageAvailable(resource));
+		this.data.resources[resource].add(added);
+		return added;
+	}
+
+	getFreeTradeZoneCapacity(resource: BusinessDealResource) {
+		return resource === ResourceEnum.food ? 8 : 12;
+	}
+
+	getFreeTradeZoneAvailable(resource: BusinessDealResource) {
+		return Math.max(0, this.getFreeTradeZoneCapacity(resource) - this.data.freeTradeZoneResources[resource].value);
+	}
+
+	addToFreeTradeZone(resource: BusinessDealResource, amount: number) {
+		const added = Math.min(amount, this.getFreeTradeZoneAvailable(resource));
+		this.data.freeTradeZoneResources[resource].add(added);
+		return added;
+	}
+
+	validateBusinessDealGoods(card: BusinessDealCard, storage: BusinessDealGoods, freeTradeZone: BusinessDealGoods) {
+		const requested = (resource: BusinessDealResource) => (storage[resource] ?? 0) + (freeTradeZone[resource] ?? 0);
+		const numbers = [storage.food ?? 0, storage.luxury ?? 0, freeTradeZone.food ?? 0, freeTradeZone.luxury ?? 0];
+		return [
+			['validGoods', numbers.every(amount => Number.isInteger(amount) && amount >= 0)],
+			[
+				'availableGoods',
+				([ResourceEnum.food, ResourceEnum.luxury] as const).every(
+					resource => requested(resource) <= (card.goods[resource] ?? 0),
+				),
+			],
+			['takesGoods', requested(ResourceEnum.food) + requested(ResourceEnum.luxury) > 0],
+			[
+				'storageCapacity',
+				([ResourceEnum.food, ResourceEnum.luxury] as const).every(
+					resource => (storage[resource] ?? 0) <= this.getStorageAvailable(resource),
+				),
+			],
+		] as Array<[string, boolean]>;
+	}
+
+	performBusinessDeal(id: BusinessDealCard['id'], storage: BusinessDealGoods, freeTradeZone: BusinessDealGoods) {
+		const card = this.game.data.board.decks.businessDealDeck.getOriginalCard(id);
+		this.data.resources.money.remove(card.cost);
+
+		if (storage.food) this.addToStorage(ResourceEnum.food, storage.food);
+		if (storage.luxury) this.addToStorage(ResourceEnum.luxury, storage.luxury);
+
+		if (storage.food || storage.luxury) {
+			const tariff =
+				this.game.data.board.policies.foreignTrade === 0
+					? card.tariffs[0]
+					: this.game.data.board.policies.foreignTrade === 1
+						? card.tariffs[1]
+						: 0;
+			this.data.resources.money.remove(tariff);
+			this.game.data.roles.state.data.resources.money.add(tariff);
+		}
+
+		if (freeTradeZone.food) this.addToFreeTradeZone(ResourceEnum.food, freeTradeZone.food);
+		if (freeTradeZone.luxury) this.addToFreeTradeZone(ResourceEnum.luxury, freeTradeZone.luxury);
+
+		this.game.data.board.businessDealCards = this.game.data.board.businessDealCards.filter(c => c !== id);
 	}
 
 	basicActions = {
@@ -186,40 +281,13 @@ export default class CapitalistRole extends AbstractRole<typeof RoleEnum.capital
 			validateInput: ({ id, storage, freeTradeZone }) => {
 				const card = this.game.data.board.decks.businessDealDeck.getOriginalCard(id, { safe: true });
 				if (!card) return [['knownDeal', false]];
-				const requested = (resource: 'food' | 'luxury') => (storage[resource] ?? 0) + (freeTradeZone[resource] ?? 0);
 				return [
 					['inMarket', this.game.data.board.businessDealCards.includes(id)],
-					[
-						'availableGoods',
-						(['food', 'luxury'] as const).every(resource => requested(resource) <= (card.goods[resource] ?? 0)),
-					],
-					['takesGoods', requested('food') + requested('luxury') > 0],
+					...this.validateBusinessDealGoods(card, storage, freeTradeZone),
 				];
 			},
 			run: ({ id, storage, freeTradeZone }) => {
-				const card = this.game.data.board.decks.businessDealDeck.getOriginalCard(id);
-				this.data.resources.money.remove(card.cost);
-
-				if (storage.food) this.data.resources.food.add(storage.food);
-				if (storage.luxury) this.data.resources.luxury.add(storage.luxury);
-
-				if (storage.food || storage.luxury) {
-					const tariff =
-						this.game.data.board.policies.foreignTrade === 0
-							? card.tariffs[0]
-							: this.game.data.board.policies.foreignTrade === 1
-								? card.tariffs[1]
-								: 0;
-					this.data.resources.money.remove(tariff);
-					this.game.data.roles.state.data.resources.money.add(tariff);
-				}
-
-				if (freeTradeZone.food || freeTradeZone.luxury) {
-					if (freeTradeZone.food) this.data.freeTradeZoneResources.food.add(freeTradeZone.food);
-					if (freeTradeZone.luxury) this.data.freeTradeZoneResources.luxury.add(freeTradeZone.luxury);
-				}
-
-				this.game.data.board.businessDealCards = this.game.data.board.businessDealCards.filter(c => c !== id);
+				this.performBusinessDeal(id, storage, freeTradeZone);
 			},
 		}),
 		/** pay 30¥ → gain 3🟣 */
@@ -246,8 +314,20 @@ export default class CapitalistRole extends AbstractRole<typeof RoleEnum.capital
 		giveBonus: createAction({
 			playerInputSchema: CompanyIdSchema,
 			condition: () => [['hasMoney', this.data.resources.money.value >= 5]],
+			validateInput: companyId => {
+				const company = this.company(companyId, { safe: true });
+				const workerClasses = new Set(
+					company?.workers.map(workerId => this.game.getWorkerById(workerId).worker.role) ?? [],
+				);
+				return [
+					['knownCompany', !!company],
+					['operationalCompany', !!company && this.game.isCompanyOperationalFor(company)],
+					['hasWorkers', !!company?.workers.length],
+					['singleWorkerClass', workerClasses.size <= 1],
+				];
+			},
 			run: companyId => {
-				const { company } = this.game.getCompanyById(companyId);
+				const company = this.company(companyId);
 				let targetRole: z.infer<typeof RoleNameSchema> | null = null;
 				for (const workerId of company.workers) {
 					const { worker } = this.game.getWorkerById(workerId);
@@ -265,6 +345,13 @@ export default class CapitalistRole extends AbstractRole<typeof RoleEnum.capital
 			condition: () => [
 				['hasMoney', this.data.resources.money.value >= 20],
 				['hasStorage', _.filter(this.data.storage).length < 4],
+			],
+			validateInput: resource => [
+				['storageNotOwned', !this.data.storage[resource]],
+				[
+					'producesResource',
+					this.data.companies.some(company => this.game.getCompanyDefinition(company.id).industry === resource),
+				],
 			],
 			run: resource => {
 				this.data.storage[resource] = true;

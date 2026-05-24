@@ -25,6 +25,10 @@ export default class Deck<Cards extends ReadonlyArray<{ id: string }>> {
 		return this.order.length;
 	}
 
+	get ids() {
+		return [...this.order];
+	}
+
 	getOriginalCard<Safe extends boolean = false>(
 		id: Cards[number]['id'],
 		{ safe }: { safe?: Safe } = {},
@@ -65,6 +69,22 @@ export default class Deck<Cards extends ReadonlyArray<{ id: string }>> {
 		if (index === -1) throw new Error(`Deck(${this.name}): card ${id} not found in order`);
 		this.order.splice(index, 1);
 		return result;
+	}
+
+	returnToTop<Id extends Cards[number]['id']>(id: Id) {
+		if (this.map[id]) return;
+		const card = this.allCards.get(id);
+		if (!card) throw new Error(`Deck(${this.name}): card ${id} not found`);
+		this.map[id] = card as any;
+		this.order.push(id);
+	}
+
+	returnToBottom<Id extends Cards[number]['id']>(id: Id) {
+		if (this.map[id]) return;
+		const card = this.allCards.get(id);
+		if (!card) throw new Error(`Deck(${this.name}): card ${id} not found`);
+		this.map[id] = card as any;
+		this.order.unshift(id);
 	}
 
 	clone() {

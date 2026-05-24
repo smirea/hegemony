@@ -7,6 +7,7 @@ import {
 	type CompanyTradeableResource,
 	type CompanyWorker,
 	type CompanyWorkerType,
+	WorkerTypeEnum,
 	ResourceEnumSchema,
 	type ResourcePriceLevel,
 	RoleEnum,
@@ -47,6 +48,16 @@ import ResourceManager from '../utils/ResourceManager';
 
 import type Game from '../Game';
 
+const skilledWorkerTypes = [
+	WorkerTypeEnum.food,
+	WorkerTypeEnum.healthcare,
+	WorkerTypeEnum.education,
+	WorkerTypeEnum.luxury,
+	WorkerTypeEnum.influence,
+] as const;
+
+type SkilledWorkerType = (typeof skilledWorkerTypes)[number];
+
 interface MiddleClassData extends BaseData {
 	/**
 	 * multiple prosperity levels can have the same value, thus needing to store an index and a mapping
@@ -64,6 +75,8 @@ interface MiddleClassData extends BaseData {
 	companies: Company[];
 	/** which companies are available to purchase */
 	companyMarket: Company['id'][];
+	choosableSkilledWorkerId: CompanyWorker['id'] | null;
+	marketRefreshAvailable: boolean;
 }
 
 export default class MiddleClassRole extends AbstractRole<typeof RoleEnum.middleClass, MiddleClassData> {
@@ -109,6 +122,8 @@ export default class MiddleClassRole extends AbstractRole<typeof RoleEnum.middle
 				luxury: 0,
 			},
 			storage: {},
+			choosableSkilledWorkerId: null,
+			marketRefreshAvailable: false,
 		};
 	}
 
@@ -181,7 +196,7 @@ export default class MiddleClassRole extends AbstractRole<typeof RoleEnum.middle
 		fillCompany(RoleEnum.state, 's-technical-university-1');
 		fillCompany(RoleEnum.capitalist, 'c-shopping-mall-2');
 
-		this.newWorker('food');
+		this.createChoosableSkilledWorker();
 
 		this.game.drawImmigrationCard(this.id);
 		this.game.drawImmigrationCard(this.id);
@@ -191,15 +206,81 @@ export default class MiddleClassRole extends AbstractRole<typeof RoleEnum.middle
 		this.data.resources.money.remove(this.data.resources.money.loans * 5, { canTakeLoans: true });
 		this.data.prosperityIndex.remove(2);
 		this.refillActionHand();
-		for (let i = this.data.companyMarket.length; i < 3; ++i) {
-			const card = this.data.companyDeck.draw();
-			this.data.companyMarket.push(card.id);
-		}
+		this.refillCompanyMarket();
+		this.data.marketRefreshAvailable = true;
 		this.newWorker('unskilled');
-		this.newWorker('food');
+		this.createChoosableSkilledWorker();
 		for (let i = 0; i < this.game.getPolicy('immigration'); ++i) {
 			this.game.drawImmigrationCard(this.id);
 		}
+	}
+
+	refreshCompanyMarket(discardIds: Company['id'][]) {
+		if (!this.data.marketRefreshAvailable) throw new Error('middleClass: market refresh already used');
+		const uniqueIds = new Set(discardIds);
+		if (uniqueIds.size !== discardIds.length) throw new Error('middleClass: duplicate market refresh cards');
+		if (discardIds.some(id => !this.data.companyMarket.includes(id)))
+			throw new Error('middleClass: card not in market');
+		this.data.companyMarket = this.data.companyMarket.filter(id => !uniqueIds.has(id));
+		this.refillCompanyMarket();
+		this.data.marketRefreshAvailable = false;
+	}
+
+	private refillCompanyMarket() {
+		for (let i = this.data.companyMarket.length; i < 3; ++i) {
+			if (!this.data.companyDeck.size) {
+				this.data.companyDeck = this.data.companyDeck.clone();
+				this.data.companyDeck.shuffle();
+			}
+			const card = this.data.companyDeck.draw();
+			this.data.companyMarket.push(card.id);
+		}
+	}
+
+	createChoosableSkilledWorker() {
+		const workerId = this.newWorker(this.recommendSkilledWorkerType());
+		this.data.choosableSkilledWorkerId = workerId;
+		return workerId;
+	}
+
+	recommendSkilledWorkerType() {
+		const demand = Object.fromEntries(skilledWorkerTypes.map(resource => [resource, 0])) as Record<
+			SkilledWorkerType,
+			number
+		>;
+		for (const companyId of this.data.companyMarket) {
+			const def = this.game.getCompanyDefinition(companyId);
+			for (const slot of def.workers) {
+				if (!slot.roles.includes(RoleEnum.middleClass) || slot.type === WorkerTypeEnum.unskilled) continue;
+				demand[slot.type] += 1;
+			}
+		}
+		const [type] = Object.entries(demand)
+			.filter(([workerType]) => this.data.availableWorkers[workerType as CompanyWorkerType] > 0)
+			.toSorted(
+				([typeA, countA], [typeB, countB]) =>
+					countB - countA ||
+					this.data.availableWorkers[typeB as CompanyWorkerType] -
+						this.data.availableWorkers[typeA as CompanyWorkerType] ||
+					typeA.localeCompare(typeB),
+			)[0] ?? [WorkerTypeEnum.food];
+		return type as CompanyWorkerType;
+	}
+
+	chooseSkilledWorker(type: CompanyWorkerType) {
+		if (!skilledWorkerTypes.includes(type as SkilledWorkerType))
+			throw new Error('middleClass: setup worker must be skilled');
+		const workerId = this.data.choosableSkilledWorkerId;
+		if (!workerId) throw new Error('middleClass: no setup worker to choose');
+		const worker = this.worker(workerId);
+		if (worker.company || worker.union || worker.committed)
+			throw new Error('middleClass: setup worker is already assigned');
+		if (worker.type === type) return worker;
+		if (this.data.availableWorkers[type] <= 0) throw new Error(`middleClass: no ${type} workers available`);
+		++this.data.availableWorkers[worker.type];
+		--this.data.availableWorkers[type];
+		worker.type = type;
+		return worker;
 	}
 
 	getPrice(resource: TradeableResource) {
@@ -215,7 +296,9 @@ export default class MiddleClassRole extends AbstractRole<typeof RoleEnum.middle
 		if (resource === ResourceEnumSchema.enum.influence) {
 			this.data.resources[resource].add(count);
 		} else {
-			this.data.producedResources[resource].add(count);
+			const capacity = 8 + (this.data.storage[resource] ? 8 : 0);
+			const available = Math.max(0, capacity - this.data.producedResources[resource].value);
+			this.data.producedResources[resource].add(Math.min(count, available));
 		}
 	}
 
@@ -242,13 +325,7 @@ export default class MiddleClassRole extends AbstractRole<typeof RoleEnum.middle
 				});
 				const def = this.game.getCompanyDefinition(companyId);
 				const wages = def.wages[company.wages];
-				const produce = (count: number) => {
-					if (def.industry === ResourceEnumSchema.enum.influence) {
-						this.data.resources[def.industry].add(count);
-					} else {
-						this.data.producedResources[def.industry].add(count);
-					}
-				};
+				const produce = (count: number) => this.produce(def.industry, count);
 				produce(def.production);
 				if (uncommittedWorkingClassWorker) {
 					this.data.resources.money.remove(wages);

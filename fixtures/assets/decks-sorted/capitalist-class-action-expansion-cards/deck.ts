@@ -81,8 +81,20 @@ const capitalistClassActionExpansionCards = [
 			'current section as a reminder.)\n' +
 			'Then, get 1®.\n' +
 			'ak a',
-		stateEffects: [],
-		stateEffectsCoverage: 'unparsed',
+		stateEffects: [
+			{
+				type: 'policy',
+				action: 'block-proposals',
+			},
+			{
+				type: 'resource',
+				action: 'gain',
+				resource: 'influence',
+				amount: 1,
+				target: 'self',
+			},
+		],
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'capitalist-class-action-expansion-covid-19-vaccine-randd-funding-1',
@@ -147,12 +159,17 @@ const capitalistClassActionExpansionCards = [
 			{
 				type: 'money',
 				action: 'gain',
-				amount: 15,
+				amount: {
+					type: 'per',
+					amount: 15,
+					per: 'operational-healthcare-company',
+					target: 'self',
+				},
 				source: 'state',
 				target: 'self',
 			},
 		],
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'capitalist-class-action-expansion-change-of-government-agenda-1',
@@ -224,8 +241,45 @@ const capitalistClassActionExpansionCards = [
 			'Then, you may both Propose\n' +
 			'another Bill, with you going first.\n' +
 			'We iy',
-		stateEffects: [],
-		stateEffectsCoverage: 'unparsed',
+		stateEffects: [
+			{
+				type: 'policy',
+				action: 'discard-proposal',
+				condition: {
+					type: 'proposed-bills',
+					operator: '<=',
+					count: 3,
+				},
+			},
+			{
+				type: 'choice',
+				options: ['Propose a Bill', 'Skip your proposal'],
+				branches: [
+					[
+						{
+							type: 'policy',
+							action: 'propose',
+						},
+					],
+					[],
+				],
+			},
+			{
+				type: 'choice',
+				options: ['Discarded player proposes a Bill', 'Skip discarded player proposal'],
+				branches: [
+					[
+						{
+							type: 'policy',
+							action: 'propose',
+							proposer: 'last-discarded-proposal-owner',
+						},
+					],
+					[],
+				],
+			},
+		],
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'capitalist-class-action-expansion-momentum-for-change-1',
@@ -297,15 +351,16 @@ const capitalistClassActionExpansionCards = [
 			'SL <a',
 		stateEffects: [
 			{
-				type: 'vote',
-				action: 'add-cubes',
-				target: 'bag',
+				type: 'resource',
+				action: 'gain',
+				resource: 'influence',
 				amount: {
 					type: 'per',
 					amount: 1,
 					per: 'proposed-bill',
 					target: 'self',
 				},
+				target: 'self',
 			},
 			{
 				type: 'policy',
@@ -313,7 +368,7 @@ const capitalistClassActionExpansionCards = [
 				immediateVoteAllowed: false,
 			},
 		],
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'capitalist-class-action-expansion-reveal-political-scandal-1',
@@ -342,8 +397,17 @@ const capitalistClassActionExpansionCards = [
 		category: 'expansion',
 		name: 'REVEAL POLITICAL SCANDAL',
 		content: 'REVEAL POLITICAL SCANDAL\nTake 2 @ from another player.\na1 aa',
-		stateEffects: [],
-		stateEffectsCoverage: 'unparsed',
+		stateEffects: [
+			{
+				type: 'resource',
+				action: 'gain',
+				resource: 'influence',
+				amount: 2,
+				source: 'any',
+				target: 'self',
+			},
+		],
+		stateEffectsCoverage: 'complete',
 	},
 ] satisfies CapitalistClassActionExpansionCardsCard[];
 

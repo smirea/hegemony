@@ -5,7 +5,10 @@ import { objectEntries } from 'shared/utils/ts';
 import {
 	AssignWorkersSchema,
 	BuyGoodsAndServicesSourcesSchema,
+	type Company,
 	CompanyIdSchema,
+	type CompanyCard,
+	type CompanyWorker,
 	CompanyWorkerIdSchema,
 	CompanyWorkerTypeSchema,
 	IndustrySchema,
@@ -13,6 +16,9 @@ import {
 	PolicyValueSchema,
 	ResourceEnumSchema,
 	RoleEnum,
+	RoleNameSchema,
+	type RoleName,
+	type RoleNameWorkingMiddleClass,
 	type TradeableResource,
 	TradeableResourceAndInfluenceSchema,
 	TradeableResourceSchema,
@@ -33,6 +39,9 @@ export function createProposeBill(role: WorkingClassRole | MiddleClassRole | Cap
 			playerInputSchema: z.object({
 				policy: PolicyEnumSchema,
 				value: PolicyValueSchema,
+				immediateVote: z.boolean().optional(),
+				preferences: z.record(RoleNameSchema, z.boolean()).optional(),
+				influence: z.record(RoleNameSchema, z.number().int().min(0)).optional(),
 			}),
 			condition: () => [
 				[
@@ -40,20 +49,50 @@ export function createProposeBill(role: WorkingClassRole | MiddleClassRole | Cap
 					Object.values(role.game.data.board.policyProposals).filter(p => p && p.role === role.id).length < 3,
 				],
 			],
-			validateInput: ({ policy, value }) => [
+			validateInput: ({ policy, value, immediateVote, influence }) => [
 				['notProposed', !role.game.data.board.policyProposals[policy]],
+				['notBlocked', !role.game.data.board.policyProposalLocks[policy]],
 				['isDifferent', role.game.data.board.policies[policy] !== value],
 				['isAdjacent', Math.abs(role.game.data.board.policies[policy] - value) === 1],
+				['hasImmediateVoteInfluence', !immediateVote || immediateVoteInfluence(role).value >= 1],
+				[
+					'hasVotingInfluence',
+					!influence ||
+						Object.entries(influence).every(
+							([roleName, amount]) => amount <= electionInfluenceAvailable(role, roleName as RoleName),
+						),
+				],
 			],
-			run: ({ policy, value }) => {
-				// todo: handle immediate vote
+			run: ({ policy, value, immediateVote, preferences, influence }) => {
 				role.game.data.board.policyProposals[policy] = {
 					role: role.id,
 					value,
 				};
+				if (immediateVote) {
+					immediateVoteInfluence(role).remove(1);
+					role.game.resolveElection(policy, {
+						preferences: preferences ?? {},
+						influence: influence ?? {},
+					});
+				}
 			},
 		}),
 	};
+}
+
+function immediateVoteInfluence(role: WorkingClassRole | MiddleClassRole | CapitalistRole | StateRole) {
+	return role.id === RoleEnum.state
+		? role.game.data.roles.state.data.resources.personalInfluence
+		: role.data.resources.influence;
+}
+
+function electionInfluenceAvailable(
+	role: WorkingClassRole | MiddleClassRole | CapitalistRole | StateRole,
+	roleName: RoleName,
+) {
+	return roleName === RoleEnum.state
+		? role.game.data.roles.state.data.resources.personalInfluence.value
+		: role.game.data.roles[roleName].data.resources.influence.value;
 }
 
 /** hidden action to account for skipping the free action */
@@ -93,19 +132,29 @@ export function createPayLoan(role: WorkingClassRole | MiddleClassRole | Capital
 export function createUseHealthcare(role: WorkingClassRole | MiddleClassRole) {
 	return {
 		useHealthcare: createAction({
-			condition: () => [['hasHealthcare', role.data.resources.healthcare.value >= role.getPopulation()]],
-			run: () => {
+			playerInputSchema: z
+				.object({
+					workerType: CompanyWorkerTypeSchema.optional(),
+				})
+				.optional()
+				.default({}),
+			condition: () => [
+				['hasHealthcare', role.data.resources.healthcare.value >= role.getPopulation()],
+				['hasAvailableWorker', Object.values(role.data.availableWorkers).some(count => count > 0)],
+			],
+			validateInput: ({ workerType }) => [
+				[
+					'hasAvailableHealthcareWorker',
+					role.data.availableWorkers.unskilled > 0 ||
+						(!!workerType && workerType !== WorkerTypeEnum.unskilled && role.data.availableWorkers[workerType] > 0),
+				],
+			],
+			run: ({ workerType }) => {
 				role.data.resources.healthcare.remove(role.getPopulation());
 				role.increaseProsperity({ withHealthcare: true });
-				// todo: edge-case when there are no more unskilled workers
-				role.data.availableWorkers.unskilled -= 1;
-				const id = ++role.game.data.nextWorkerId;
-				role.data.workers.push({
-					id,
-					role: role.id,
-					type: WorkerTypeEnum.unskilled,
-					company: null,
-				});
+				const type = role.data.availableWorkers.unskilled > 0 ? WorkerTypeEnum.unskilled : workerType;
+				if (!type) throw new Error('useHealthcare requires an available worker type');
+				role.newWorker(type);
 			},
 		}),
 	};
@@ -120,14 +169,34 @@ export function createUseEducation(role: WorkingClassRole | MiddleClassRole) {
 				type: CompanyWorkerTypeSchema,
 			}),
 			condition: () => [['hasEducation', role.data.resources.education.value >= role.getPopulation()]],
-			validateInput: ({ type }) => [['hasAvailableWorkers', role.data.availableWorkers[type] > 0]],
+			validateInput: ({ workerId, type }) => {
+				const worker = role.worker(workerId, { safe: true });
+				return [
+					['workerExists', !!worker],
+					['skilledWorkerType', type !== WorkerTypeEnum.unskilled],
+					['isDifferentWorkerType', !!worker && worker.type !== type],
+					['hasAvailableWorkers', role.data.availableWorkers[type] > 0],
+					[
+						'workerCanRemainAssigned',
+						!worker?.company ||
+							role.game.canWorkersFillCompany(
+								role.game.getCompanyById(worker.company).company.workers,
+								worker.company,
+								{
+									workerTypes: { [worker.id]: type },
+								},
+							),
+					],
+				];
+			},
 			run: ({ workerId, type }) => {
+				const worker = role.worker(workerId);
+				const previousType = worker.type;
 				role.increaseProsperity();
 				role.data.resources.education.remove(role.getPopulation());
-				role.worker(workerId).type = type;
-				// @todo: edge-case when there are no more skilled workers
+				worker.type = type;
 				--role.data.availableWorkers[type];
-				++role.data.availableWorkers.unskilled;
+				++role.data.availableWorkers[previousType];
 			},
 		}),
 	};
@@ -168,7 +237,16 @@ export function createAdjustWages(role: MiddleClassRole | CapitalistRole | State
 					wages: WageIdSchema,
 				}),
 			),
-			validateInput: toAdjust => toAdjust.map(({ wages }) => ['minWage', role.game.isWageAllowed(wages)]),
+			validateInput: toAdjust =>
+				toAdjust.flatMap(({ companyId, wages }) => {
+					const company = role.company(companyId, { safe: true });
+					const isLower = !!company && Number(wages.slice(1)) < Number(company.wages.slice(1));
+					return [
+						['knownCompany', !!company],
+						['minWage', role.game.isWageAllowed(wages)],
+						['noCommittedWorkersOnLowerWage', !company || !isLower || !hasCommittedWageWorker(role, company)],
+					] satisfies Array<[string, boolean]>;
+				}),
 			run: toAdjust => {
 				for (const { companyId, wages } of toAdjust) {
 					const company = role.company(companyId);
@@ -186,23 +264,76 @@ export function createAdjustWages(role: MiddleClassRole | CapitalistRole | State
 	};
 }
 
-/** skilled worker(s) in unskilled slot ↔ unemployed unskilled (keep committed or non-committed) */
+function hasCommittedWageWorker(role: MiddleClassRole | CapitalistRole | StateRole, company: Company) {
+	return company.workers.some(workerId => {
+		const { worker } = role.game.getWorkerById(workerId);
+		if (!worker.committed) return false;
+		return role.id !== RoleEnum.middleClass || worker.role === RoleEnum.workingClass;
+	});
+}
+
+/** skilled worker(s) in unskilled slot ↔ unemployed worker (keep committed or non-committed) */
 export function createSwapWorkers(role: WorkingClassRole | MiddleClassRole) {
 	return {
 		swapWorkers: createAction({
 			playerInputSchema: z.array(z.tuple([CompanyWorkerIdSchema, CompanyWorkerIdSchema])),
-			condition: () => [['hasUnemployedWorkers', role.data.workers.filter(w => w.company == null).length > 0]],
+			condition: () => [['hasUnemployedWorkers', role.data.workers.some(isUnemployedWorker)]],
+			validateInput: tuples => {
+				const ids = tuples.flat();
+				return [
+					['uniqueWorkers', new Set(ids).size === ids.length],
+					...tuples.flatMap(tuple => {
+						const workers = tuple.map(id => role.worker(id, { safe: true }));
+						const swap = normalizeWorkerSwap(role, tuple);
+						return [
+							['knownWorkers', workers.every(Boolean)],
+							['ownedWorkers', workers.every(worker => worker?.role === role.id)],
+							['employedSkilledInUnskilledSlot', !!swap],
+							['unemployedWorker', !!swap],
+						] satisfies Array<[string, boolean]>;
+					}),
+				];
+			},
 			run: tuples => {
-				for (const [id1, id2] of tuples) {
-					const { company, committed } = role.worker(id1);
-					role.worker(id1).company = role.worker(id2).company;
-					role.worker(id1).committed = role.worker(id2).committed;
-					role.worker(id2).company = company;
-					role.worker(id2).committed = committed;
+				for (const tuple of tuples) {
+					const [employedId, unemployedId] = normalizeWorkerSwap(role, tuple)!;
+					const employed = role.worker(employedId);
+					const unemployed = role.worker(unemployedId);
+					const { company } = role.game.getCompanyById(employed.company!);
+					company.workers = company.workers.map(workerId => (workerId === employedId ? unemployedId : workerId));
+					unemployed.company = employed.company;
+					unemployed.committed = employed.committed;
+					employed.company = null;
+					employed.committed = false;
 				}
+				role.game.settleWorkerPlacement();
 			},
 		}),
 	};
+}
+
+function normalizeWorkerSwap(
+	role: WorkingClassRole | MiddleClassRole,
+	[id1, id2]: [CompanyWorker['id'], CompanyWorker['id']],
+) {
+	const worker1 = role.worker(id1, { safe: true });
+	const worker2 = role.worker(id2, { safe: true });
+	if (!worker1 || !worker2 || worker1.role !== role.id || worker2.role !== role.id) return null;
+	if (canSwapWorkerOut(role, worker1) && isUnemployedWorker(worker2)) return [id1, id2] as const;
+	if (canSwapWorkerOut(role, worker2) && isUnemployedWorker(worker1)) return [id2, id1] as const;
+	return null;
+}
+
+function canSwapWorkerOut(role: WorkingClassRole | MiddleClassRole, worker: CompanyWorker) {
+	if (!worker.company || worker.union || worker.type === WorkerTypeEnum.unskilled) return false;
+	const { company } = role.game.getCompanyById(worker.company);
+	return role.game.canWorkersFillCompany(company.workers, company.id, {
+		workerTypes: { [worker.id]: WorkerTypeEnum.unskilled },
+	});
+}
+
+function isUnemployedWorker(worker: CompanyWorker) {
+	return !worker.company && !worker.union;
 }
 
 /** take State Benefits → State gains 1★ */
@@ -258,11 +389,33 @@ export function createBuyGoodsAndServices(role: WorkingClassRole | MiddleClassRo
 					source: BuyGoodsAndServicesSourcesSchema,
 				}),
 			),
-			validateInput: toBuy => [
-				['oneResource', new Set(toBuy.map(item => item.resource)).size <= 1],
-				['maxTwoSources', new Set(toBuy.map(item => item.source)).size <= 2],
-				['sourceLimit', toBuy.every(item => item.count <= role.getPopulation())],
-			],
+			validateInput: toBuy => {
+				const sourceTotals = [...new Set(toBuy.map(item => item.source))].map(source => ({
+					source,
+					count: toBuy.filter(item => item.source === source).reduce((sum, item) => sum + item.count, 0),
+				}));
+				const sourceResourceTotals = toBuy.map(item => ({
+					source: item.source,
+					resource: item.resource,
+					count: toBuy
+						.filter(other => other.source === item.source && other.resource === item.resource)
+						.reduce((sum, other) => sum + other.count, 0),
+				}));
+				return [
+					['hasPurchase', toBuy.length > 0],
+					['oneResource', new Set(toBuy.map(item => item.resource)).size <= 1],
+					['maxTwoSources', new Set(toBuy.map(item => item.source)).size <= 2],
+					['sourceLimit', sourceTotals.every(item => item.count <= role.getPopulation())],
+					['sourceSellsResource', toBuy.every(item => buyGoodsSourceSells(role, item.source, item.resource))],
+					[
+						'sourceAvailable',
+						sourceResourceTotals.every(
+							item => item.count <= getBuyGoodsSourceAvailable(role, item.source, item.resource),
+						),
+					],
+					['hasMoney', getBuyGoodsCost(role, toBuy) <= role.data.resources.money.value],
+				];
+			},
 			run(toBuy) {
 				for (const { resource, count, source } of toBuy) {
 					if (source === 'foreign-market') {
@@ -274,11 +427,67 @@ export function createBuyGoodsAndServices(role: WorkingClassRole | MiddleClassRo
 						continue;
 					}
 
+					if (source === RoleEnum.middleClass) {
+						if (resource === ResourceEnumSchema.enum.influence) throw new Error('middle class does not sell influence');
+						const middleClass = role.game.data.roles.middleClass;
+						middleClass.data.producedResources[resource].remove(count);
+						role.data.resources[resource].add(count);
+						if (role.id !== RoleEnum.middleClass) {
+							role.game.transferMoney(role.id, RoleEnum.middleClass, middleClass.getPrice(resource) * count);
+						}
+						continue;
+					}
+
 					role.buyGoods(role.game.data.roles[source], resource, count);
 				}
 			},
 		}),
 	};
+}
+
+type BuyGoodsInput = Array<{
+	resource: z.infer<typeof TradeableResourceAndInfluenceSchema>;
+	count: number;
+	source: z.infer<typeof BuyGoodsAndServicesSourcesSchema>;
+}>;
+
+function buyGoodsSourceSells(
+	role: WorkingClassRole | MiddleClassRole,
+	source: z.infer<typeof BuyGoodsAndServicesSourcesSchema>,
+	resource: z.infer<typeof TradeableResourceAndInfluenceSchema>,
+) {
+	if (source === 'foreign-market')
+		return resource === ResourceEnumSchema.enum.food || resource === ResourceEnumSchema.enum.luxury;
+	if (source === RoleEnum.capitalist) return resource !== ResourceEnumSchema.enum.influence;
+	if (source === RoleEnum.middleClass)
+		return role.game.data.roles.middleClass.active && resource !== ResourceEnumSchema.enum.influence;
+	return true;
+}
+
+function getBuyGoodsSourceAvailable(
+	role: WorkingClassRole | MiddleClassRole,
+	source: z.infer<typeof BuyGoodsAndServicesSourcesSchema>,
+	resource: z.infer<typeof TradeableResourceAndInfluenceSchema>,
+) {
+	if (!buyGoodsSourceSells(role, source, resource)) return 0;
+	if (source === 'foreign-market') return Number.POSITIVE_INFINITY;
+	if (source === RoleEnum.middleClass) {
+		if (resource === ResourceEnumSchema.enum.influence) return 0;
+		return role.game.data.roles.middleClass.data.producedResources[resource].value;
+	}
+	return role.game.data.roles[source].data.resources[resource].value;
+}
+
+function getBuyGoodsCost(role: WorkingClassRole | MiddleClassRole, toBuy: BuyGoodsInput) {
+	return toBuy.reduce((sum, { source, resource, count }) => {
+		if (!buyGoodsSourceSells(role, source, resource)) return sum;
+		if (source === RoleEnum.middleClass && role.id === RoleEnum.middleClass) return sum;
+		if (source === 'foreign-market') {
+			if (resource !== ResourceEnumSchema.enum.food && resource !== ResourceEnumSchema.enum.luxury) return sum;
+			return sum + role.game.getForeignMarketPrice(resource, { payTarriff: true }) * count;
+		}
+		return sum + role.game.data.roles[source].getPrice(resource as TradeableResource) * count;
+	}, 0);
 }
 
 export function createBuildCompany(role: MiddleClassRole | CapitalistRole) {
@@ -292,12 +501,15 @@ export function createBuildCompany(role: MiddleClassRole | CapitalistRole) {
 				['hasSpace', role.data.companies.length < (role.id === RoleEnum.capitalist ? 12 : 8)],
 				['hasMarket', role.data.companyMarket.length > 0],
 			],
-			validateInput: ({ companyId, workers }) => [
-				['inMarket', role.data.companyMarket.includes(companyId)],
-				['workersFit', workers.length === 0 || role.game.canWorkersFillCompany(workers, companyId)],
-			],
+			validateInput: ({ companyId, workers }) => {
+				const inMarket = role.data.companyMarket.includes(companyId);
+				const result: Array<[string, boolean]> = [['inMarket', inMarket]];
+				if (inMarket) result.push(...validateBuildWorkers(role, companyId, workers));
+				return result;
+			},
 			run: ({ companyId, workers }) => {
 				role.data.resources.money.remove(role.game.getCompanyDefinition(companyId).cost);
+				role.data.marketRefreshAvailable = false;
 				role.data.companyMarket = role.data.companyMarket.filter(id => id !== companyId);
 				role.data.companies.push({
 					id: companyId,
@@ -316,6 +528,85 @@ export function createBuildCompany(role: MiddleClassRole | CapitalistRole) {
 			},
 		}),
 	};
+}
+
+function validateBuildWorkers(
+	role: MiddleClassRole | CapitalistRole,
+	companyId: string,
+	workerIds: number[],
+): Array<[string, boolean]> {
+	const lookups = workerIds.map(workerId => {
+		try {
+			return role.game.getWorkerById(workerId);
+		} catch {
+			return null;
+		}
+	});
+	const selected = lookups.flatMap(item => (item ? [item] : []));
+	const workersExist = selected.length === workerIds.length;
+	const workersFit = workerIds.length === 0 || (workersExist && role.game.canWorkersFillCompany(workerIds, companyId));
+	const def = role.game.getCompanyDefinition(companyId);
+
+	if (role.id === RoleEnum.middleClass) {
+		const middleWorkerIds = selected
+			.filter(({ roleName }) => roleName === RoleEnum.middleClass)
+			.map(({ worker }) => worker.id);
+		const workingEmployees = selected
+			.filter(({ roleName }) => roleName === RoleEnum.workingClass)
+			.map(({ worker }) => worker);
+		return [
+			['workersExist', workersExist],
+			['workersFit', workersFit],
+			['middleClassRequiredWorkers', workersExist && role.game.canWorkersFillCompany(middleWorkerIds, companyId)],
+			['workingEmployeeUnemployed', workingEmployees.every(isBuildUnemployedWorker)],
+			[
+				'unskilledWorkerPriority',
+				workingEmployees.length === 0 ||
+					buildWorkersFollowUnskilledPriority(role, def, workingEmployees, RoleEnum.workingClass),
+			],
+		];
+	}
+
+	const selectedRoles = new Set(selected.map(({ roleName }) => roleName));
+	const selectedRole = selected[0]?.roleName;
+	return [
+		['workersExist', workersExist],
+		['workersFit', workersFit],
+		['singleWorkerClass', workerIds.length === 0 || selectedRoles.size === 1],
+		['buildWorkersUnemployed', selected.every(({ worker }) => isBuildUnemployedWorker(worker))],
+		[
+			'unskilledWorkerPriority',
+			workerIds.length === 0 ||
+				selectedRoles.size !== 1 ||
+				buildWorkersFollowUnskilledPriority(
+					role,
+					def,
+					selected.map(({ worker }) => worker),
+					selectedRole!,
+				),
+		],
+	];
+}
+
+function isBuildUnemployedWorker(worker: CompanyWorker) {
+	return !worker.company && !worker.union && !worker.committed;
+}
+
+function buildWorkersFollowUnskilledPriority(
+	role: MiddleClassRole | CapitalistRole,
+	def: CompanyCard,
+	selectedWorkers: CompanyWorker[],
+	workerRole: RoleNameWorkingMiddleClass,
+) {
+	const unskilledSlots = def.workers.filter(
+		slot => slot.type === WorkerTypeEnum.unskilled && slot.roles.includes(workerRole),
+	);
+	if (!unskilledSlots.length) return true;
+	const availableUnskilled = role.game.data.roles[workerRole].data.workers.filter(
+		worker => worker.type === WorkerTypeEnum.unskilled && isBuildUnemployedWorker(worker),
+	).length;
+	const selectedUnskilled = selectedWorkers.filter(worker => worker.type === WorkerTypeEnum.unskilled).length;
+	return selectedUnskilled >= Math.min(availableUnskilled, unskilledSlots.length);
 }
 
 /** company with non-committed workers → gain ¥ + workers to unemployed */
@@ -343,6 +634,7 @@ export function createSellCompany(role: MiddleClassRole | CapitalistRole) {
 					company.automationToken = false;
 				}
 				role.data.companies = role.data.companies.filter(c => c.id !== companyId);
+				role.game.settleWorkerPlacement();
 			},
 		}),
 	};
@@ -353,6 +645,20 @@ export function createSellToForeignMarket(role: MiddleClassRole | CapitalistRole
 	return {
 		sellToForeignMarket: createAction({
 			playerInputSchema: z.record(TradeableResourceSchema, z.tuple([z.boolean(), z.boolean()])),
+			validateInput: toSell => {
+				const card = role.game.foreignMarketCard;
+				const selectedResources = objectEntries(toSell).map(([resource, [used1, used2]]) => {
+					const count = (used1 ? card[resource][0].resources : 0) + (used2 ? card[resource][1].resources : 0);
+					return { resource, count };
+				});
+				return [
+					['hasSale', selectedResources.some(item => item.count > 0)],
+					[
+						'hasResources',
+						selectedResources.every(item => item.count <= getForeignMarketSaleAvailable(role, item.resource)),
+					],
+				];
+			},
 			run(toSell) {
 				const card = role.game.foreignMarketCard;
 				const remove = (resource: TradeableResource, count: number) => {
@@ -378,4 +684,12 @@ export function createSellToForeignMarket(role: MiddleClassRole | CapitalistRole
 			},
 		}),
 	};
+}
+
+function getForeignMarketSaleAvailable(
+	role: MiddleClassRole | CapitalistRole | StateRole,
+	resource: TradeableResource,
+) {
+	if (role.id === RoleEnum.middleClass) return role.data.producedResources[resource].value;
+	return role.data.resources[resource].value;
 }

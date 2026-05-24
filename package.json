@@ -16,6 +16,7 @@
 		"lint:report": "oxlint",
 		"lint:types": "tsgo --noEmit",
 		"lint": "oxlint --fix && oxfmt",
+		"playtest:memory": "bun run --env-file .env --env-file .env.local scripts/playtest-memory-room.ts && bun run --env-file .env --env-file .env.local scripts/playtest-full-game-memory-room.ts",
 		"preview:client": "bun run --filter client preview",
 		"test": "vitest run",
 		"validate:deck-fixtures": "bun run scripts/validate-deck-fixtures.ts"
@@ -29,6 +30,7 @@
 		"lodash": "^4.18.1",
 		"react": "^18.3.1",
 		"react-dom": "^18.3.1",
+		"react-hotkeys-hook": "^5.3.2",
 		"valtio": "^2.3.2",
 		"zod": "^3.23.8"
 	},

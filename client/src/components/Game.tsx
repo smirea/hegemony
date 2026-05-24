@@ -1,30 +1,13 @@
-import styled from '@emotion/styled';
 import { GameContextProvider } from 'client/utils/useGame';
 
-import Board from './Board/Board';
-import WorkingClassRole from './WorkingClassRole';
-import GameDebugger from './GameDebugger';
-import MiddleClassRole from './MiddleClassRole';
+import PlaySurface from './PlaySurface';
 
 const Game: React.FC = () => {
 	return (
 		<GameContextProvider>
-			<Root>
-				<MiddleClassRole />
-				<br />
-				<WorkingClassRole />
-				<br />
-				<br />
-				<Board />
-				<br />
-				<GameDebugger />
-			</Root>
+			<PlaySurface />
 		</GameContextProvider>
 	);
 };
 
 export default Game;
-
-const Root = styled.div`
-	padding: 1rem;
-`;

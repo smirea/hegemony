@@ -76,8 +76,34 @@ const workingClassActionExpansionCards = [
 			'of sources, up to your z\n' +
 			'Population from each. Qo\n' +
 			'Ae ea',
-		stateEffects: [],
-		stateEffectsCoverage: 'unparsed',
+		stateEffects: [
+			{
+				type: 'resource',
+				action: 'receive',
+				resource: 'healthcare',
+				amount: {
+					type: 'fraction',
+					numerator: 1,
+					denominator: 2,
+					of: 'population',
+					round: 'up',
+				},
+				source: 'state',
+				target: 'self',
+			},
+			{
+				type: 'resource',
+				action: 'buy',
+				resource: 'healthcare',
+				amount: {
+					type: 'up-to',
+					amount: 'population',
+				},
+				source: 'other',
+				target: 'self',
+			},
+		],
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'working-class-action-expansion-momentum-for-change-1',
@@ -147,15 +173,16 @@ const workingClassActionExpansionCards = [
 			'te a',
 		stateEffects: [
 			{
-				type: 'vote',
-				action: 'add-cubes',
-				target: 'bag',
+				type: 'resource',
+				action: 'gain',
+				resource: 'influence',
 				amount: {
 					type: 'per',
 					amount: 1,
 					per: 'proposed-bill',
 					target: 'self',
 				},
+				target: 'self',
 			},
 			{
 				type: 'policy',
@@ -163,7 +190,7 @@ const workingClassActionExpansionCards = [
 				immediateVoteAllowed: false,
 			},
 		],
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'working-class-action-expansion-protect-the-status-quo-1',
@@ -243,8 +270,20 @@ const workingClassActionExpansionCards = [
 			'current section as a reminder.)\n' +
 			'Then, get 1®.\n' +
 			'zL a',
-		stateEffects: [],
-		stateEffectsCoverage: 'unparsed',
+		stateEffects: [
+			{
+				type: 'policy',
+				action: 'block-proposals',
+			},
+			{
+				type: 'resource',
+				action: 'gain',
+				resource: 'influence',
+				amount: 1,
+				target: 'self',
+			},
+		],
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'working-class-action-expansion-change-of-government-agenda-1',
@@ -317,15 +356,45 @@ const workingClassActionExpansionCards = [
 			'Then, you may both Propose\n' +
 			'another Bill, with you going first.\n' +
 			'4b <a',
-		requirements: [
+		stateEffects: [
 			{
 				type: 'policy',
-				mode: 'any',
-				policies: ['4B'],
+				action: 'discard-proposal',
+				condition: {
+					type: 'proposed-bills',
+					operator: '<=',
+					count: 3,
+				},
+			},
+			{
+				type: 'choice',
+				options: ['Propose a Bill', 'Skip your proposal'],
+				branches: [
+					[
+						{
+							type: 'policy',
+							action: 'propose',
+						},
+					],
+					[],
+				],
+			},
+			{
+				type: 'choice',
+				options: ['Discarded player proposes a Bill', 'Skip discarded player proposal'],
+				branches: [
+					[
+						{
+							type: 'policy',
+							action: 'propose',
+							proposer: 'last-discarded-proposal-owner',
+						},
+					],
+					[],
+				],
 			},
 		],
-		stateEffects: [],
-		stateEffectsCoverage: 'unparsed',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'working-class-action-expansion-reveal-political-scandal-1',
@@ -354,8 +423,17 @@ const workingClassActionExpansionCards = [
 		category: 'expansion',
 		name: 'REVEAL POLITICAL SCANDAL',
 		content: 'REVEAL POLITICAL SCANDAL\nTake 2 @ from another player.\naL <a',
-		stateEffects: [],
-		stateEffectsCoverage: 'unparsed',
+		stateEffects: [
+			{
+				type: 'resource',
+				action: 'gain',
+				resource: 'influence',
+				amount: 2,
+				source: 'any',
+				target: 'self',
+			},
+		],
+		stateEffectsCoverage: 'complete',
 	},
 ] satisfies WorkingClassActionExpansionCardsCard[];
 

@@ -18,10 +18,9 @@ describe.skip('setupBoard', () => {
 	// todo
 });
 
-describe.skip('setupRound', () => {
-	// meh, maybe delete it in the future
+describe('setupRound', () => {
 	beforeEach(async () => {
-		game = await initGame(undefined, { setupBoard: false, mockDefaultSetup: true });
+		game = await initGame(undefined, { setupBoard: false, mockDefaultSetup: false });
 		cap = game.data.roles.capitalist;
 	});
 	test('sets up market', () => {
@@ -39,6 +38,18 @@ describe.skip('setupRound', () => {
 		expect(cap.data.companyDeck.size).toBe(1);
 		expect(cap.data.companyMarket.length).toBe(4);
 		expect(cap.data.companyMarket).toEqual(['c-influence', 'c-market-1', 'c-market-2', 'c-market-3']);
+	});
+	test('refreshes selected market cards once per round', () => {
+		cap.setupRound();
+		const [keep, ...discard] = cap.data.companyMarket;
+
+		cap.refreshCompanyMarket(discard);
+
+		expect(cap.data.companyMarket).toHaveLength(4);
+		expect(cap.data.companyMarket).toContain(keep);
+		expect(cap.data.companyMarket.some(id => discard.includes(id))).toBe(false);
+		expect(cap.data.marketRefreshAvailable).toBe(false);
+		expect(() => cap.refreshCompanyMarket([keep])).toThrow(/already used/);
 	});
 });
 
@@ -111,6 +122,15 @@ describe('basicActions', () => {
 			});
 			await expect(nextAndTick('capitalist:makeBusinessDeal')).rejects.toThrow(/availableGoods/);
 		});
+		test('validateInput:storageCapacity', async () => {
+			cap.data.resources.food.add(8);
+			addInput('capitalist:makeBusinessDeal', {
+				id: 'test-1',
+				storage: { food: 1 },
+				freeTradeZone: {},
+			});
+			await expect(nextAndTick('capitalist:makeBusinessDeal')).rejects.toThrow(/storageCapacity/);
+		});
 		test('all in storage', async () => {
 			addInput('capitalist:makeBusinessDeal', {
 				id: 'test-1',
@@ -138,6 +158,19 @@ describe('basicActions', () => {
 			expect(cap.data.freeTradeZoneResources.food.value).toBe(1);
 			expect(cap.data.freeTradeZoneResources.luxury.value).toBe(2);
 			expect(game.data.board.businessDealCards).toEqual(['test-1']);
+		});
+		test('loses free trade zone overflow', async () => {
+			cap.data.freeTradeZoneResources.luxury.add(11);
+			addInput('capitalist:makeBusinessDeal', {
+				id: 'test-1',
+				storage: {},
+				freeTradeZone: { luxury: 2 },
+			});
+			await nextAndTick('capitalist:makeBusinessDeal');
+			expect(cap.data.resources.money.value).toBe(90);
+			expect(cap.data.resources.luxury.value).toBe(0);
+			expect(cap.data.freeTradeZoneResources.luxury.value).toBe(12);
+			expect(game.data.board.businessDealCards).toEqual(['test-2']);
 		});
 	});
 	describe('lobby', () => {
@@ -170,6 +203,16 @@ describe('freeAction', () => {
 			addInput('capitalist:giveBonus', 'middleClass');
 			await expect(nextAndTick('capitalist:giveBonus')).rejects.toThrow(/hasMoney/);
 		});
+		test('validateInput:knownCompany', async () => {
+			cap.data.resources.money.add(5);
+			addInput('capitalist:giveBonus', game.data.roles.state.data.companies[0].id);
+			await expect(nextAndTick('capitalist:giveBonus')).rejects.toThrow(/knownCompany/);
+		});
+		test('validateInput:operationalCompany', async () => {
+			cap.data.resources.money.add(5);
+			addInput('capitalist:giveBonus', cap.data.companies[0].id);
+			await expect(nextAndTick('capitalist:giveBonus')).rejects.toThrow(/operationalCompany/);
+		});
 		test('run', async () => {
 			const workers = addWorkers(3);
 			const company = cap.data.companies[0];
@@ -200,6 +243,17 @@ describe('freeAction', () => {
 			cap.data.storage.luxury = true;
 			addInput('capitalist:buyStorage', 'food');
 			await expect(nextAndTick('capitalist:buyStorage')).rejects.toThrow(/hasStorage/);
+		});
+		test('validateInput:storageNotOwned', async () => {
+			cap.data.resources.money.add(20);
+			cap.data.storage.food = true;
+			addInput('capitalist:buyStorage', 'food');
+			await expect(nextAndTick('capitalist:buyStorage')).rejects.toThrow(/storageNotOwned/);
+		});
+		test('validateInput:producesResource', async () => {
+			cap.data.resources.money.add(20);
+			addInput('capitalist:buyStorage', 'education');
+			await expect(nextAndTick('capitalist:buyStorage')).rejects.toThrow(/producesResource/);
 		});
 		test('run', async () => {
 			cap.data.resources.money.add(100);

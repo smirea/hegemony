@@ -945,44 +945,45 @@ const capitalistClassActionCards = [
 		stateEffects: [
 			{
 				type: 'choice',
-				options: ['Build a Company paying 10 money less'],
-				stateEffects: [
-					{
-						type: 'company',
-						action: 'build',
-						target: 'self',
-					},
-					{
-						type: 'money',
-						action: 'receive',
-						amount: 10,
-						source: 'supply',
-						target: 'self',
-					},
+				options: [
+					'Build a Company paying 10 money less',
+					'Search the Company deck and build a chosen Company paying 10 money more',
 				],
-			},
-			{
-				type: 'choice',
-				options: ['Search the Company deck and build a chosen Company paying 10 money more'],
-				stateEffects: [
-					{
-						type: 'card',
-						action: 'search',
-						amount: 1,
-						deck: 'capitalist-class-company-cards',
-					},
-					{
-						type: 'company',
-						action: 'build',
-						target: 'self',
-					},
-					{
-						type: 'money',
-						action: 'pay',
-						amount: 10,
-						source: 'self',
-						target: 'supply',
-					},
+				branches: [
+					[
+						{
+							type: 'company',
+							action: 'build',
+							target: 'self',
+						},
+						{
+							type: 'money',
+							action: 'receive',
+							amount: 10,
+							source: 'supply',
+							target: 'self',
+						},
+					],
+					[
+						{
+							type: 'card',
+							action: 'search',
+							amount: 1,
+							deck: 'capitalist-class-company-cards',
+						},
+						{
+							type: 'company',
+							action: 'build',
+							target: 'self',
+						},
+						{
+							type: 'money',
+							action: 'pay',
+							amount: 10,
+							source: 'self',
+							target: 'supply',
+						},
+					],
 				],
 			},
 		],
@@ -1817,40 +1818,38 @@ const capitalistClassActionCards = [
 		stateEffects: [
 			{
 				type: 'choice',
-				options: ['Pay 20 money to get 1 automation token'],
-				stateEffects: [
-					{
-						type: 'money',
-						action: 'pay',
-						amount: 20,
-						source: 'self',
-						target: 'supply',
-					},
-					{
-						type: 'company',
-						action: 'add-automation',
-						amount: 1,
-						target: 'company',
-					},
-				],
-			},
-			{
-				type: 'choice',
-				options: ['Pay 45 money to get 2 automation tokens'],
-				stateEffects: [
-					{
-						type: 'money',
-						action: 'pay',
-						amount: 45,
-						source: 'self',
-						target: 'supply',
-					},
-					{
-						type: 'company',
-						action: 'add-automation',
-						amount: 2,
-						target: 'company',
-					},
+				options: ['Pay 20 money to get 1 automation token', 'Pay 45 money to get 2 automation tokens'],
+				branches: [
+					[
+						{
+							type: 'money',
+							action: 'pay',
+							amount: 20,
+							source: 'self',
+							target: 'supply',
+						},
+						{
+							type: 'company',
+							action: 'add-automation',
+							amount: 1,
+							target: 'company',
+						},
+					],
+					[
+						{
+							type: 'money',
+							action: 'pay',
+							amount: 45,
+							source: 'self',
+							target: 'supply',
+						},
+						{
+							type: 'company',
+							action: 'add-automation',
+							amount: 2,
+							target: 'company',
+						},
+					],
 				],
 			},
 		],
@@ -2243,40 +2242,38 @@ const capitalistClassActionCards = [
 		stateEffects: [
 			{
 				type: 'choice',
-				options: ['Pay 20 money to get 1 automation token'],
-				stateEffects: [
-					{
-						type: 'money',
-						action: 'pay',
-						amount: 20,
-						source: 'self',
-						target: 'supply',
-					},
-					{
-						type: 'company',
-						action: 'add-automation',
-						amount: 1,
-						target: 'company',
-					},
-				],
-			},
-			{
-				type: 'choice',
-				options: ['Pay 45 money to get 2 automation tokens'],
-				stateEffects: [
-					{
-						type: 'money',
-						action: 'pay',
-						amount: 45,
-						source: 'self',
-						target: 'supply',
-					},
-					{
-						type: 'company',
-						action: 'add-automation',
-						amount: 2,
-						target: 'company',
-					},
+				options: ['Pay 20 money to get 1 automation token', 'Pay 45 money to get 2 automation tokens'],
+				branches: [
+					[
+						{
+							type: 'money',
+							action: 'pay',
+							amount: 20,
+							source: 'self',
+							target: 'supply',
+						},
+						{
+							type: 'company',
+							action: 'add-automation',
+							amount: 1,
+							target: 'company',
+						},
+					],
+					[
+						{
+							type: 'money',
+							action: 'pay',
+							amount: 45,
+							source: 'self',
+							target: 'supply',
+						},
+						{
+							type: 'company',
+							action: 'add-automation',
+							amount: 2,
+							target: 'company',
+						},
+					],
 				],
 			},
 		],
@@ -2312,40 +2309,38 @@ const capitalistClassActionCards = [
 		stateEffects: [
 			{
 				type: 'choice',
-				options: ['Pay 20 money to get 1 automation token'],
-				stateEffects: [
-					{
-						type: 'money',
-						action: 'pay',
-						amount: 20,
-						source: 'self',
-						target: 'supply',
-					},
-					{
-						type: 'company',
-						action: 'add-automation',
-						amount: 1,
-						target: 'company',
-					},
-				],
-			},
-			{
-				type: 'choice',
-				options: ['Pay 45 money to get 2 automation tokens'],
-				stateEffects: [
-					{
-						type: 'money',
-						action: 'pay',
-						amount: 45,
-						source: 'self',
-						target: 'supply',
-					},
-					{
-						type: 'company',
-						action: 'add-automation',
-						amount: 2,
-						target: 'company',
-					},
+				options: ['Pay 20 money to get 1 automation token', 'Pay 45 money to get 2 automation tokens'],
+				branches: [
+					[
+						{
+							type: 'money',
+							action: 'pay',
+							amount: 20,
+							source: 'self',
+							target: 'supply',
+						},
+						{
+							type: 'company',
+							action: 'add-automation',
+							amount: 1,
+							target: 'company',
+						},
+					],
+					[
+						{
+							type: 'money',
+							action: 'pay',
+							amount: 45,
+							source: 'self',
+							target: 'supply',
+						},
+						{
+							type: 'company',
+							action: 'add-automation',
+							amount: 2,
+							target: 'company',
+						},
+					],
 				],
 			},
 		],
@@ -2819,44 +2814,45 @@ const capitalistClassActionCards = [
 		stateEffects: [
 			{
 				type: 'choice',
-				options: ['Build a Company paying 10 money less'],
-				stateEffects: [
-					{
-						type: 'company',
-						action: 'build',
-						target: 'self',
-					},
-					{
-						type: 'money',
-						action: 'receive',
-						amount: 10,
-						source: 'supply',
-						target: 'self',
-					},
+				options: [
+					'Build a Company paying 10 money less',
+					'Search the Company deck and build a chosen Company paying 10 money more',
 				],
-			},
-			{
-				type: 'choice',
-				options: ['Search the Company deck and build a chosen Company paying 10 money more'],
-				stateEffects: [
-					{
-						type: 'card',
-						action: 'search',
-						amount: 1,
-						deck: 'capitalist-class-company-cards',
-					},
-					{
-						type: 'company',
-						action: 'build',
-						target: 'self',
-					},
-					{
-						type: 'money',
-						action: 'pay',
-						amount: 10,
-						source: 'self',
-						target: 'supply',
-					},
+				branches: [
+					[
+						{
+							type: 'company',
+							action: 'build',
+							target: 'self',
+						},
+						{
+							type: 'money',
+							action: 'receive',
+							amount: 10,
+							source: 'supply',
+							target: 'self',
+						},
+					],
+					[
+						{
+							type: 'card',
+							action: 'search',
+							amount: 1,
+							deck: 'capitalist-class-company-cards',
+						},
+						{
+							type: 'company',
+							action: 'build',
+							target: 'self',
+						},
+						{
+							type: 'money',
+							action: 'pay',
+							amount: 10,
+							source: 'self',
+							target: 'supply',
+						},
+					],
 				],
 			},
 		],

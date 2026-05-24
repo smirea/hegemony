@@ -71,6 +71,7 @@ const eventCards = [
 					amount: 3,
 				},
 				target: 'any',
+				split: true,
 			},
 		],
 		task: 'Spend 25 money and provide up to 3 media influence to the classes in any combination.',
@@ -91,7 +92,7 @@ const eventCards = [
 		noAction: {
 			text: 'Any two classes lose 1 Legitimacy.',
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 		notes: ['The card uses Media influence; this fixture represents it with the influence resource.'],
 	},
 	{
@@ -153,7 +154,7 @@ const eventCards = [
 		noAction: {
 			text: 'Any two classes lose 1 Legitimacy.',
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-3-1',
@@ -212,7 +213,7 @@ const eventCards = [
 				resource: 'healthcare',
 				amount: {
 					type: 'up-to',
-					amount: 'available',
+					amount: 'public-company',
 				},
 				source: 'other',
 			},
@@ -243,7 +244,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-4-1',
@@ -334,7 +335,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 		notes: ['The card uses Media influence; this fixture represents it with the influence resource.'],
 	},
 	{
@@ -379,7 +380,21 @@ const eventCards = [
 		name: 'Low Education Index',
 		content:
 			'Low Education Index\nProvide education to a class equal to half its population, rounded up.\nNo Action: Working Class and Middle Class lose 1 Legitimacy.\nChoices: Working Class (Gain 1 Working Class Legitimacy.); Middle Class (Gain 1 Middle Class Legitimacy.)',
-		stateEffects: [],
+		stateEffects: [
+			{
+				type: 'resource',
+				action: 'provide',
+				resource: 'education',
+				amount: {
+					type: 'fraction',
+					numerator: 1,
+					denominator: 2,
+					of: 'population',
+					round: 'up',
+				},
+				target: 'any',
+			},
+		],
 		task: 'Provide education to a class equal to half its population, rounded up.',
 		choices: [
 			{
@@ -420,7 +435,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-1-2',
@@ -476,6 +491,7 @@ const eventCards = [
 				action: 'provide',
 				amount: 25,
 				target: 'any',
+				targetCount: 2,
 			},
 		],
 		task: 'Choose 2 classes. Provide 25 money to each of them.',
@@ -517,7 +533,7 @@ const eventCards = [
 		noAction: {
 			text: 'Any two classes lose 1 Legitimacy.',
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-2',
@@ -603,7 +619,7 @@ const eventCards = [
 		noAction: {
 			text: 'Any two classes lose 1 Legitimacy.',
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-3-2',
@@ -648,7 +664,21 @@ const eventCards = [
 		name: 'Declining Birth Rate',
 		content:
 			'Declining Birth Rate\nProvide healthcare to a class equal to half its population, rounded up.\nNo Action: Working Class and Middle Class lose 1 Legitimacy.\nChoices: Working Class (Gain 1 Working Class Legitimacy.); Middle Class (Gain 1 Middle Class Legitimacy.)',
-		stateEffects: [],
+		stateEffects: [
+			{
+				type: 'resource',
+				action: 'provide',
+				resource: 'healthcare',
+				amount: {
+					type: 'fraction',
+					numerator: 1,
+					denominator: 2,
+					of: 'population',
+					round: 'up',
+				},
+				target: 'any',
+			},
+		],
 		task: 'Provide healthcare to a class equal to half its population, rounded up.',
 		choices: [
 			{
@@ -689,7 +719,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-4-2',
@@ -761,6 +791,12 @@ const eventCards = [
 				reward: 'Gain 1 Legitimacy for each class.',
 				stateEffects: [
 					{
+						type: 'money',
+						action: 'provide',
+						amount: 15,
+						target: 'all',
+					},
+					{
 						type: 'state:legitimacy-increment',
 						className: 'workingClass',
 						value: 1,
@@ -781,7 +817,7 @@ const eventCards = [
 		noAction: {
 			text: 'Any two classes lose 1 Legitimacy.',
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-5-2',
@@ -837,7 +873,19 @@ const eventCards = [
 		name: 'Demand for Thirteen Month Pay',
 		content:
 			'Demand for Thirteen Month Pay\nProvide 5 money to a class for each of its workers employed in the public sector.\nNo Action: Working Class and Middle Class lose 1 Legitimacy.\nChoices: Working Class (Gain 1 Working Class Legitimacy for every 25 money provided.); Middle Class (Gain 1 Middle Class Legitimacy for every 15 money provided.)',
-		stateEffects: [],
+		stateEffects: [
+			{
+				type: 'money',
+				action: 'provide',
+				amount: {
+					type: 'per',
+					amount: 5,
+					per: 'public-sector-worker',
+					target: 'chosen',
+				},
+				target: 'any',
+			},
+		],
 		task: 'Provide 5 money to a class for each of its workers employed in the public sector.',
 		choices: [
 			{
@@ -864,7 +912,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-1-3',
@@ -917,7 +965,21 @@ const eventCards = [
 		name: 'Companies Demand Better Internet',
 		content:
 			'Companies Demand Better Internet\nProvide luxury to a class equal to half the number of its operational companies, rounded up.\nNo Action: Middle Class and Capitalist Class lose 1 Legitimacy.\nChoices: Middle Class (Gain 1 Middle Class Legitimacy for every 2 luxury provided.); Capitalist Class (Gain 1 Capitalist Class Legitimacy for every 2 luxury provided.)',
-		stateEffects: [],
+		stateEffects: [
+			{
+				type: 'resource',
+				action: 'provide',
+				resource: 'luxury',
+				amount: {
+					type: 'fraction',
+					numerator: 1,
+					denominator: 2,
+					of: 'operational-company',
+					round: 'up',
+				},
+				target: 'any',
+			},
+		],
 		task: 'Provide luxury to a class equal to half the number of its operational companies, rounded up.',
 		choices: [
 			{
@@ -944,7 +1006,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-3',
@@ -990,7 +1052,21 @@ const eventCards = [
 		name: 'Drought',
 		content:
 			'Drought\nProvide food to a class equal to half its population or half its operational companies, rounded up.\nNo Action: Working Class and Capitalist Class lose 1 Legitimacy.\nChoices: Working Class (Gain 1 Working Class Legitimacy.); Capitalist Class (Gain 1 Capitalist Class Legitimacy.)',
-		stateEffects: [],
+		stateEffects: [
+			{
+				type: 'resource',
+				action: 'provide',
+				resource: 'food',
+				amount: {
+					type: 'fraction',
+					numerator: 1,
+					denominator: 2,
+					of: 'population-or-operational-company',
+					round: 'up',
+				},
+				target: 'any',
+			},
+		],
 		task: 'Provide food to a class equal to half its population or half its operational companies, rounded up.',
 		choices: [
 			{
@@ -1031,7 +1107,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-3-3',
@@ -1085,7 +1161,19 @@ const eventCards = [
 		name: 'Local Industries in Turmoil',
 		content:
 			'Local Industries in Turmoil\nProvide 5 money to a class for each operational company it owns.\nNo Action: Middle Class and Capitalist Class lose 1 Legitimacy.\nChoices: Middle Class (Gain 1 Middle Class Legitimacy for every 20 money provided.); Capitalist Class (Gain 2 VP for every 15 money provided.)',
-		stateEffects: [],
+		stateEffects: [
+			{
+				type: 'money',
+				action: 'provide',
+				amount: {
+					type: 'per',
+					amount: 5,
+					per: 'operational-company',
+					target: 'chosen',
+				},
+				target: 'any',
+			},
+		],
 		task: 'Provide 5 money to a class for each operational company it owns.',
 		choices: [
 			{
@@ -1112,7 +1200,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-4-3',
@@ -1174,7 +1262,22 @@ const eventCards = [
 		name: 'Technological Illiteracy',
 		content:
 			'Technological Illiteracy\nProvide luxury and education to a class, in any combination, equal in total to half its population or half its operational companies, rounded up, with a minimum of 1 of each.\nNo Action: Working Class and Capitalist Class lose 1 Legitimacy.\nChoices: Working Class (Gain 1 Working Class Legitimacy for every 2 items provided.); Capitalist Class (Gain 1 Capitalist Class Legitimacy for every 2 items provided.)',
-		stateEffects: [],
+		stateEffects: [
+			{
+				type: 'resource-combination',
+				action: 'provide',
+				resources: ['luxury', 'education'],
+				amount: {
+					type: 'fraction',
+					numerator: 1,
+					denominator: 2,
+					of: 'population-or-operational-company',
+					round: 'up',
+				},
+				minimumEach: 1,
+				target: 'any',
+			},
+		],
 		task: 'Provide luxury and education to a class, in any combination, equal in total to half its population or half its operational companies, rounded up, with a minimum of 1 of each.',
 		choices: [
 			{
@@ -1201,7 +1304,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-5-3',
@@ -1257,7 +1360,21 @@ const eventCards = [
 		name: 'Demand for Higher Welfare Standards',
 		content:
 			'Demand for Higher Welfare Standards\nProvide healthcare and education to a class, in any combination, equal in total to half its population, rounded, with a minimum of 1 of each.\nNo Action: Working Class and Middle Class lose 1 Legitimacy.\nChoices: Working Class (Gain 1 Working Class Legitimacy.); Middle Class (Gain 1 Middle Class Legitimacy.)',
-		stateEffects: [],
+		stateEffects: [
+			{
+				type: 'resource-combination',
+				action: 'provide',
+				resources: ['healthcare', 'education'],
+				amount: {
+					type: 'fraction',
+					numerator: 1,
+					denominator: 2,
+					of: 'population',
+				},
+				minimumEach: 1,
+				target: 'any',
+			},
+		],
 		task: 'Provide healthcare and education to a class, in any combination, equal in total to half its population, rounded, with a minimum of 1 of each.',
 		choices: [
 			{
@@ -1298,7 +1415,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-1-4',
@@ -1360,7 +1477,7 @@ const eventCards = [
 		noAction: {
 			text: 'Any two classes lose 1 Legitimacy.',
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-4',
@@ -1413,14 +1530,63 @@ const eventCards = [
 			'Infant Industry Requires Help\nPay the cost and build a company costing 15 money or more for another class.\nNo Action: Middle Class and Capitalist Class lose 1 Legitimacy.\nChoices: Middle Class (Gain 1 Middle Class Legitimacy.); Capitalist Class (Gain 1 Capitalist Class Legitimacy.)',
 		stateEffects: [
 			{
-				type: 'company',
-				action: 'build',
-				industry: 'any',
-				target: 'other',
-				amount: {
-					type: 'up-to',
-					amount: 'available',
-				},
+				type: 'choice',
+				options: ['Middle Class', 'Capitalist Class'],
+				branches: [
+					[
+						{
+							type: 'company',
+							action: 'build',
+							industry: 'any',
+							target: 'middleClass',
+							minimumCost: 15,
+							autoAssignRequiredWorkers: true,
+						},
+						{
+							type: 'money',
+							action: 'pay',
+							amount: {
+								type: 'fraction',
+								numerator: 1,
+								denominator: 1,
+								of: 'cost',
+							},
+							source: 'self',
+							target: 'supply',
+						},
+						{
+							type: 'state:legitimacy-increment',
+							className: 'middleClass',
+							value: 1,
+						},
+					],
+					[
+						{
+							type: 'company',
+							action: 'build',
+							industry: 'any',
+							target: 'capitalist',
+							minimumCost: 15,
+						},
+						{
+							type: 'money',
+							action: 'pay',
+							amount: {
+								type: 'fraction',
+								numerator: 1,
+								denominator: 1,
+								of: 'cost',
+							},
+							source: 'self',
+							target: 'supply',
+						},
+						{
+							type: 'state:legitimacy-increment',
+							className: 'capitalist',
+							value: 1,
+						},
+					],
+				],
 			},
 		],
 		task: 'Pay the cost and build a company costing 15 money or more for another class.',
@@ -1463,7 +1629,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-3-4',
@@ -1524,7 +1690,7 @@ const eventCards = [
 				resource: 'luxury',
 				amount: {
 					type: 'up-to',
-					amount: 'available',
+					amount: 'public-company',
 				},
 				source: 'other',
 			},
@@ -1555,7 +1721,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-4-4',
@@ -1613,7 +1779,22 @@ const eventCards = [
 		name: 'Earthquake',
 		content:
 			'Earthquake\nProvide food and healthcare to a class, in any combination, equal in total to half its population, rounded up, with a minimum of 1 of each.\nNo Action: Working Class and Middle Class lose 1 Legitimacy.\nChoices: Working Class (Gain 1 Working Class Legitimacy for every 2 items provided.); Middle Class (Gain 1 Middle Class Legitimacy for every 2 items provided.)',
-		stateEffects: [],
+		stateEffects: [
+			{
+				type: 'resource-combination',
+				action: 'provide',
+				resources: ['food', 'healthcare'],
+				amount: {
+					type: 'fraction',
+					numerator: 1,
+					denominator: 2,
+					of: 'population',
+					round: 'up',
+				},
+				minimumEach: 1,
+				target: 'any',
+			},
+		],
 		task: 'Provide food and healthcare to a class, in any combination, equal in total to half its population, rounded up, with a minimum of 1 of each.',
 		choices: [
 			{
@@ -1640,7 +1821,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-5-4',
@@ -1692,7 +1873,19 @@ const eventCards = [
 		name: 'Demand for Pension Reform',
 		content:
 			'Demand for Pension Reform\nProvide money to a class equal to 5 times its population.\nNo Action: Working Class and Middle Class lose 1 Legitimacy.\nChoices: Working Class (Gain 2 VP for every 15 money provided.); Middle Class (Gain 1 Middle Class Legitimacy for every 20 money provided.)',
-		stateEffects: [],
+		stateEffects: [
+			{
+				type: 'money',
+				action: 'provide',
+				amount: {
+					type: 'per',
+					amount: 5,
+					per: 'population',
+					target: 'chosen',
+				},
+				target: 'any',
+			},
+		],
 		task: 'Provide money to a class equal to 5 times its population.',
 		choices: [
 			{
@@ -1719,7 +1912,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-1-5',
@@ -1784,6 +1977,7 @@ const eventCards = [
 				action: 'add-cubes',
 				amount: 4,
 				target: 'any',
+				split: true,
 			},
 		],
 		task: 'Spend 30 money and provide 4 voting cubes to the classes in any combination.',
@@ -1812,7 +2006,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-5',
@@ -1854,9 +2048,36 @@ const eventCards = [
 			"Civil Unrest\nPropose a bill of another player's choice.\nNo Action: Working Class and Capitalist Class lose 1 Legitimacy.\nChoices: Working Class (Gain 2 Working Class Legitimacy.); Capitalist Class (Gain 2 Capitalist Class Legitimacy.)",
 		stateEffects: [
 			{
-				type: 'policy',
-				action: 'propose',
-				placement: 'normal',
+				type: 'choice',
+				options: ['Working Class', 'Capitalist Class'],
+				branches: [
+					[
+						{
+							type: 'policy',
+							action: 'propose',
+							placement: 'normal',
+							chosenBy: 'workingClass',
+						},
+						{
+							type: 'state:legitimacy-increment',
+							className: 'workingClass',
+							value: 2,
+						},
+					],
+					[
+						{
+							type: 'policy',
+							action: 'propose',
+							placement: 'normal',
+							chosenBy: 'capitalist',
+						},
+						{
+							type: 'state:legitimacy-increment',
+							className: 'capitalist',
+							value: 2,
+						},
+					],
+				],
 			},
 		],
 		task: "Propose a bill of another player's choice.",
@@ -1899,7 +2120,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-3-5',
@@ -1945,17 +2166,70 @@ const eventCards = [
 			'Unfair Representation\nProvide 1 personal influence and 2 voting cubes to a class.\nNo Action: Any two classes lose 1 Legitimacy.\nChoices: Working Class (Gain 1 Working Class Legitimacy.); Middle Class (Gain 1 Middle Class Legitimacy.); Capitalist Class (Gain 1 Capitalist Class Legitimacy.)',
 		stateEffects: [
 			{
-				type: 'resource',
-				action: 'provide',
-				resource: 'influence',
-				amount: 1,
-				target: 'any',
-			},
-			{
-				type: 'vote',
-				action: 'add-cubes',
-				amount: 2,
-				target: 'any',
+				type: 'choice',
+				options: ['Working Class', 'Middle Class', 'Capitalist Class'],
+				branches: [
+					[
+						{
+							type: 'resource',
+							action: 'provide',
+							resource: 'influence',
+							amount: 1,
+							target: 'workingClass',
+						},
+						{
+							type: 'vote',
+							action: 'add-cubes',
+							amount: 2,
+							target: 'workingClass',
+						},
+						{
+							type: 'state:legitimacy-increment',
+							className: 'workingClass',
+							value: 1,
+						},
+					],
+					[
+						{
+							type: 'resource',
+							action: 'provide',
+							resource: 'influence',
+							amount: 1,
+							target: 'middleClass',
+						},
+						{
+							type: 'vote',
+							action: 'add-cubes',
+							amount: 2,
+							target: 'middleClass',
+						},
+						{
+							type: 'state:legitimacy-increment',
+							className: 'middleClass',
+							value: 1,
+						},
+					],
+					[
+						{
+							type: 'resource',
+							action: 'provide',
+							resource: 'influence',
+							amount: 1,
+							target: 'capitalist',
+						},
+						{
+							type: 'vote',
+							action: 'add-cubes',
+							amount: 2,
+							target: 'capitalist',
+						},
+						{
+							type: 'state:legitimacy-increment',
+							className: 'capitalist',
+							value: 1,
+						},
+					],
+				],
 			},
 		],
 		task: 'Provide 1 personal influence and 2 voting cubes to a class.',
@@ -1997,7 +2271,7 @@ const eventCards = [
 		noAction: {
 			text: 'Any two classes lose 1 Legitimacy.',
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-4-5',
@@ -2058,7 +2332,7 @@ const eventCards = [
 				resource: 'education',
 				amount: {
 					type: 'up-to',
-					amount: 'available',
+					amount: 'public-company',
 				},
 				source: 'other',
 			},
@@ -2089,7 +2363,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 	{
 		id: 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-5-5',
@@ -2152,7 +2426,22 @@ const eventCards = [
 		name: 'Global Supply Chain Crisis',
 		content:
 			'Global Supply Chain Crisis\nProvide food and luxury to a class, in any combination, equal in total to half its population, rounded up, with a minimum of 1 of each.\nNo Action: Working Class and Middle Class lose 1 Legitimacy.\nChoices: Working Class (Gain 1 Working Class Legitimacy for every 2 items provided.); Middle Class (Gain 1 VP for every item provided.)',
-		stateEffects: [],
+		stateEffects: [
+			{
+				type: 'resource-combination',
+				action: 'provide',
+				resources: ['food', 'luxury'],
+				amount: {
+					type: 'fraction',
+					numerator: 1,
+					denominator: 2,
+					of: 'population',
+					round: 'up',
+				},
+				minimumEach: 1,
+				target: 'any',
+			},
+		],
 		task: 'Provide food and luxury to a class, in any combination, equal in total to half its population, rounded up, with a minimum of 1 of each.',
 		choices: [
 			{
@@ -2179,7 +2468,7 @@ const eventCards = [
 				},
 			],
 		},
-		stateEffectsCoverage: 'partial',
+		stateEffectsCoverage: 'complete',
 	},
 ] satisfies EventCardsCard[];
 

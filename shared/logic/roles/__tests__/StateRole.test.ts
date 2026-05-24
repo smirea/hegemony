@@ -119,20 +119,46 @@ describe('receiveBenefits', () => {
 			{ type: 'resource', resource: 'food', amount: 5 },
 			{ type: 'resource', resource: 'healthcare', amount: 3 },
 		];
+		st.data.benefitTurns.workingClass = game.data.turn;
 		st.receiveBenefits('workingClass');
 		expect(game.data.roles.workingClass.data.resources.food.value).toBe(5);
 		expect(game.data.roles.workingClass.data.resources.healthcare.value).toBe(3);
+		expect(st.data.benefitTurns.workingClass).toBe(null);
 		expect(st.data.score).toBe(1);
 	});
 	test('voting-cube', () => {
 		st.data.benefits.workingClass = [{ type: 'voting-cube', amount: 3 }];
+		st.data.benefitTurns.workingClass = game.data.turn;
 		st.receiveBenefits('workingClass');
 		expect(game.data.board.votingCubeBag.workingClass).toBe(11);
+		expect(st.data.benefitTurns.workingClass).toBe(null);
 		expect(st.data.score).toBe(1);
 	});
 });
 
 describe('basicActions', () => {
+	describe('eventAction', () => {
+		const eventId = 'event-cards-grid-25-items-5-5-base-events-deck-163-pos-2-1';
+
+		test('condition:hasEvents', async () => {
+			await expect(nextAndTick('state:eventAction')).rejects.toThrow(/hasEvents/);
+		});
+		test('validateInput:eventOnBoard', async () => {
+			st.data.eventDeck.drawById(eventId);
+			st.data.eventCards = [eventId];
+			addInput('state:eventAction', 'missing-event');
+			await expect(nextAndTick('state:eventAction')).rejects.toThrow(/eventOnBoard/);
+		});
+		test('run', async () => {
+			st.data.eventDeck.drawById(eventId);
+			st.data.eventCards = [eventId];
+			addInput('state:eventAction', eventId);
+			await nextAndTick('state:eventAction');
+
+			expect(st.data.eventCards).toEqual([]);
+			expect(st.data.eventDiscard).toContain(eventId);
+		});
+	});
 	describe('meetWithPartyMps', () => {
 		test('condition:hasVotingCubes', async () => {
 			await expect(nextAndTick('state:meetWithPartyMps')).rejects.toThrow('hasVotingCubes');
@@ -147,6 +173,15 @@ describe('basicActions', () => {
 		});
 	});
 	describe('extraTax', () => {
+		test('validateInput:lowestLegitimacyTargets', async () => {
+			st.data.legitimacy = {
+				workingClass: 5,
+				middleClass: 4,
+				capitalist: 3,
+			};
+			addInput('state:extraTax', [RoleNameSchema.enum.workingClass, RoleNameSchema.enum.middleClass]);
+			await expect(nextAndTick('state:extraTax')).rejects.toThrow(/lowestLegitimacyTargets/);
+		});
 		test('run', async () => {
 			game.data.roles.workingClass.data.resources.money.add(20);
 			game.data.roles.middleClass.data.resources.money.add(5);
@@ -177,6 +212,11 @@ describe('basicActions', () => {
 		test('condition:hasVotingCubes', async () => {
 			addInput('state:campaign', 3);
 			await expect(nextAndTick('state:campaign')).rejects.toThrow(/hasVotingCubes/);
+		});
+		test('rejects zero-count campaigns', async () => {
+			st.data.resources.influence.add(1);
+			addInput('state:campaign', 0);
+			await expect(nextAndTick('state:campaign')).rejects.toThrow(/player input validation/);
 		});
 		test('run', async () => {
 			st.data.resources.influence.add(5);
