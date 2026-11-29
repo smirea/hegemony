@@ -1,6 +1,6 @@
+import { debugIdFromSearch } from '@stefan.inc/local-storage';
+import { createReactLocalStorage } from '@stefan.inc/local-storage/react';
 import { type RoleName } from 'shared/logic/types';
-
-import createLocalStorage from './createLocalStorage';
 
 export type PlayerView = RoleName | 'table';
 
@@ -12,12 +12,11 @@ type HegemonyLocalStorage = {
 	'testing-mode'?: boolean;
 };
 
-const searchParams = new URLSearchParams(location.search);
+export const DEBUG_ID = debugIdFromSearch();
 
-export const DEBUG_ID = searchParams.get('DEBUG_ID') || searchParams.get('debug_id') || null;
-
-export const { LS, useLocalStorage } = createLocalStorage<HegemonyLocalStorage>({
-	namespace: 'hegemony' + (DEBUG_ID ? '-DEBUG_ID=' + DEBUG_ID : ''),
+export const { LS, useLocalStorage } = createReactLocalStorage<HegemonyLocalStorage>({
+	namespace: 'hegemony',
+	debugId: DEBUG_ID,
 	getDefaults: () => ({
 		'room-id': 'local-table',
 		'player-id': DEBUG_ID ? `debug-${DEBUG_ID}` : crypto.randomUUID(),

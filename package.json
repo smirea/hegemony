@@ -24,6 +24,7 @@
 	"dependencies": {
 		"@emotion/react": "^11.11.4",
 		"@emotion/styled": "^11.11.5",
+		"@stefan.inc/local-storage": "^0.1.0",
 		"@tanstack/react-query": "^5.51.21",
 		"@types/lodash": "^4.17.7",
 		"dotenv": "^16.4.5",
