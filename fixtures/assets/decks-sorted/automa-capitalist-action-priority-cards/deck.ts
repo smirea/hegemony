@@ -26,9 +26,6 @@ const automaCapitalistActionPriorityCards = [
 		role: 'capitalist',
 		name: 'Automa Capitalist Action Priority',
 		content: '=\n(e)\now\n2 @s\n<\nJ',
-		values: {
-			numbers: [2],
-		},
 		stateEffects: [],
 	},
 	{
@@ -54,9 +51,6 @@ const automaCapitalistActionPriorityCards = [
 		role: 'capitalist',
 		name: 'Automa Capitalist Action Priority',
 		content: 'Automa Capitalist Action Priority',
-		values: {
-			keywords: ['automa', 'capitalist', 'action', 'priority'],
-		},
 		stateEffects: [],
 	},
 	{
@@ -82,9 +76,6 @@ const automaCapitalistActionPriorityCards = [
 		role: 'capitalist',
 		name: 'Automa Capitalist Action Priority',
 		content: '2\ng\n= 7\n’',
-		values: {
-			numbers: [2, 7],
-		},
 		stateEffects: [],
 	},
 	{
@@ -111,10 +102,6 @@ const automaCapitalistActionPriorityCards = [
 		role: 'capitalist',
 		name: 'oom',
 		content: '10.9]\noom\nA\nS =a\na. -[\n>\nPe,\n=',
-		values: {
-			numbers: [10, 9],
-			keywords: ['oom'],
-		},
 		stateEffects: [],
 	},
 	{
@@ -140,9 +127,6 @@ const automaCapitalistActionPriorityCards = [
 		role: 'capitalist',
 		name: 'Automa Capitalist Action Priority',
 		content: "%\nn\nm\n2\n> Mu.\n9 '\n: a\n>\nS\n(3)",
-		values: {
-			numbers: [2, 9, 3],
-		},
 		stateEffects: [],
 	},
 	{
@@ -165,7 +149,6 @@ const automaCapitalistActionPriorityCards = [
 		role: 'capitalist',
 		name: 'Automa Capitalist Action Priority',
 		content: 'ee\nn\nU\nm\nQ\nGo\n° <=\n(@)\n=\nrd',
-		values: {},
 		stateEffects: [],
 	},
 ] satisfies AutomaCapitalistActionPriorityCardsCard[];

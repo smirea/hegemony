@@ -26,9 +26,6 @@ const automaWorkingClassPolicyPriorityCards = [
 		role: 'workingClass',
 		name: 'Automa Working Class Policy Priority',
 		content: 'u7\nOn\n[= @)\nQe\n<r',
-		values: {
-			numbers: [7],
-		},
 		stateEffects: [],
 	},
 	{
@@ -55,10 +52,6 @@ const automaWorkingClassPolicyPriorityCards = [
 		role: 'workingClass',
 		name: 'gorse',
 		content: 'ome\nm> >\neur\nmo 5\nase\npe)\nm',
-		values: {
-			numbers: [5],
-			keywords: ['gorse', 'ome', 'eur', 'ase'],
-		},
 		stateEffects: [],
 	},
 	{
@@ -81,7 +74,6 @@ const automaWorkingClassPolicyPriorityCards = [
 		role: 'workingClass',
 		name: 'Automa Working Class Policy Priority',
 		content: '<F\n>\nzo\na',
-		values: {},
 		stateEffects: [],
 	},
 	{
@@ -104,7 +96,6 @@ const automaWorkingClassPolicyPriorityCards = [
 		role: 'workingClass',
 		name: 'Automa Working Class Policy Priority',
 		content: '=\n=\nQ\nD\n=\nfe)\nZz',
-		values: {},
 		stateEffects: [],
 	},
 	{
@@ -127,7 +118,6 @@ const automaWorkingClassPolicyPriorityCards = [
 		role: 'workingClass',
 		name: 'Automa Working Class Policy Priority',
 		content: 'Ni',
-		values: {},
 		stateEffects: [],
 	},
 	{
@@ -150,7 +140,6 @@ const automaWorkingClassPolicyPriorityCards = [
 		role: 'workingClass',
 		name: 'Automa Working Class Policy Priority',
 		content: 'BO\n>\nOm\nmo\nz',
-		values: {},
 		stateEffects: [],
 	},
 	{
@@ -173,7 +162,6 @@ const automaWorkingClassPolicyPriorityCards = [
 		role: 'workingClass',
 		name: 'Automa Working Class Policy Priority',
 		content: '@ =)\nmé=\nOF\nre]\nOn\nZz\n‘e, wi',
-		values: {},
 		stateEffects: [],
 	},
 ] satisfies AutomaWorkingClassPolicyPriorityCardsCard[];

@@ -426,7 +426,6 @@ export interface ParsedAutomaCard extends DeckCardImage {
 	role?: RoleName;
 	name?: string;
 	content: string;
-	values?: Record<string, string | number | boolean | string[] | number[]>;
 	requirements?: CardRequirement[];
 	stateEffects: StateEffect[];
 }

@@ -25,10 +25,6 @@ const automaAgendaCards = [
 		deckType: 'agenda',
 		name: 'LEVIATHAN',
 		content: '“\nLEVIATHAN\nPerform the task of at least\n10 Events.\nQo x\nAnytime\n4',
-		values: {
-			numbers: [10, 4],
-			keywords: ['leviathan', 'perform', 'the', 'task', 'least', 'events', 'anytime'],
-		},
 		stateEffects: [],
 	},
 	{
@@ -72,27 +68,6 @@ const automaAgendaCards = [
 		name: 'EXPERT BUDGETER',
 		content:
 			'“7\nEXPERT BUDGETER\nFinish the game without\ntaking a Loan.\nIf you ever take a Loan,\ndiscard this Agenda.\nGame End\na',
-		values: {
-			numbers: [7],
-			resources: ['money'],
-			keywords: [
-				'expert',
-				'budgeter',
-				'finish',
-				'the',
-				'game',
-				'without',
-				'taking',
-				'loan',
-				'you',
-				'ever',
-				'take',
-				'discard',
-				'this',
-				'agenda',
-				'end',
-			],
-		},
 		stateEffects: [],
 	},
 	{
@@ -136,27 +111,6 @@ const automaAgendaCards = [
 		name: 'Automa Agendas',
 		content:
 			'“a\nACCORDING TO PLAN\na\nsas _.\na\nat] 4+\nHave at least 4 Policies\nmatch your current Political\nAgenda card.\no -#£\nScoring Phase\nail',
-		values: {
-			numbers: [4],
-			resources: ['influence'],
-			keywords: [
-				'according',
-				'plan',
-				'sas',
-				'have',
-				'least',
-				'policies',
-				'match',
-				'your',
-				'current',
-				'political',
-				'agenda',
-				'card',
-				'scoring',
-				'phase',
-				'ail',
-			],
-		},
 		stateEffects: [],
 	},
 	{
@@ -185,12 +139,6 @@ const automaAgendaCards = [
 		name: 'Automa Agendas',
 		content:
 			'a,\nSTRONG WELFARE STATE\n150+ [ Q\nHave at least 150¥ and have\nPolicies 4 and 5 in section A.\n@ wh\nAnytime\n”',
-		values: {
-			numbers: [150, 4, 5],
-			money: [150],
-			resources: ['money'],
-			keywords: ['strong', 'welfare', 'state', 'have', 'least', 'and', 'policies', 'section', 'anytime'],
-		},
 		stateEffects: [],
 	},
 	{
@@ -231,24 +179,6 @@ const automaAgendaCards = [
 		name: 'Automa Agendas',
 		content:
 			'“a\nSTATE-LED ECONOMY\nLele\nOPERATIONAL\nHave Policy 1 in section A\nand have at least 6 operational\nPublic Companies.\no -#£\nAnytime\nail',
-		values: {
-			numbers: [1, 6],
-			keywords: [
-				'state-led',
-				'economy',
-				'lele',
-				'operational',
-				'have',
-				'policy',
-				'section',
-				'and',
-				'least',
-				'public',
-				'companies',
-				'anytime',
-				'ail',
-			],
-		},
 		stateEffects: [],
 	},
 	{
@@ -275,10 +205,6 @@ const automaAgendaCards = [
 		name: 'ENTREPRENEUR',
 		content:
 			'>\nENTREPRENEUR\n4\n-0? f\n8+ 8+ 8+ 8+\nHave at least 8 ¢, 8],\n8%, and 8 Si\nin your Storages.\noO x\nAnytime\noil',
-		values: {
-			numbers: [4, 0, 8],
-			keywords: ['entrepreneur', 'have', 'least', 'and', 'your', 'storages', 'anytime', 'oil'],
-		},
 		stateEffects: [],
 	},
 	{
@@ -319,24 +245,6 @@ const automaAgendaCards = [
 		name: 'SUCCESSFUL STARTUP',
 		content:
 			'“-\nSUCCESSFUL STARTUP\n@ iii\n3 ce\nOPERATIONAL\nHave at least 5 fully\noperational Companies\nby the end of the 3rd round.\no -#\nAnytime\n(before the\n4th round)\nwa',
-		values: {
-			numbers: [3, 5, 4],
-			keywords: [
-				'successful',
-				'startup',
-				'iii',
-				'operational',
-				'have',
-				'least',
-				'fully',
-				'companies',
-				'the',
-				'end',
-				'round',
-				'anytime',
-				'before',
-			],
-		},
 		stateEffects: [],
 	},
 	{
@@ -379,26 +287,6 @@ const automaAgendaCards = [
 		name: 'GROWING MIDDLE CLASS',
 		content:
 			'>\nGROWING MIDDLE CLASS\nia ata\n8 5+\nHave 8 fully operational\nCompanies and have Workers\nin at least 5 Public and/or\nCapitalist Class Companies.\n@ wh\nAnytime\nsil',
-		values: {
-			numbers: [8, 5],
-			keywords: [
-				'growing',
-				'middle',
-				'class',
-				'ata',
-				'have',
-				'fully',
-				'operational',
-				'companies',
-				'and',
-				'workers',
-				'least',
-				'public',
-				'capitalist',
-				'anytime',
-				'sil',
-			],
-		},
 		stateEffects: [],
 	},
 	{
@@ -423,10 +311,6 @@ const automaAgendaCards = [
 		deckType: 'agenda',
 		name: 'Automa Agendas',
 		content: 'a.\nGOLDEN COMPROMISE\ni EE al\nHave Policies 1-5\nin section B.\noO x\nAnytime\ner',
-		values: {
-			numbers: [1, -5],
-			keywords: ['golden', 'compromise', 'have', 'policies', 'section', 'anytime'],
-		},
 		stateEffects: [],
 	},
 	{
@@ -450,9 +334,6 @@ const automaAgendaCards = [
 		deckType: 'agenda',
 		name: 'WE WORK, WE THRIVE',
 		content: '-\nWE WORK, WE THRIVE\nA\nWORKERS,\nHave no unemployed\nWorkers.\noO -£\nGame End\n=',
-		values: {
-			keywords: ['work', 'thrive', 'workers', 'have', 'unemployed', 'game', 'end'],
-		},
 		stateEffects: [],
 	},
 	{
@@ -477,10 +358,6 @@ const automaAgendaCards = [
 		deckType: 'agenda',
 		name: 'Automa Agendas',
 		content: 'i.\nRALLY THE MASSES\nHave at least 6@®.\nQo wx\nAnytime\nii',
-		values: {
-			numbers: [6],
-			keywords: ['rally', 'the', 'masses', 'have', 'least', 'anytime'],
-		},
 		stateEffects: [],
 	},
 	{
@@ -505,10 +382,6 @@ const automaAgendaCards = [
 		deckType: 'agenda',
 		name: 'Automa Agendas',
 		content: 've\nWORKERS, UNITE!\n* ae\nHave at least\n4 Trade Unions.\nQ wv\nAnytime\na',
-		values: {
-			numbers: [4],
-			keywords: ['workers', 'unite', 'have', 'least', 'trade', 'unions', 'anytime'],
-		},
 		stateEffects: [],
 	},
 	{
@@ -550,25 +423,6 @@ const automaAgendaCards = [
 		name: 'WORKING CLASS PUSH',
 		content:
 			'>\nWORKING CLASS PUSH\n: 2\n1\nPass 3 Bills you have\nproposed during the same\nElections Phase.\n@ wt\nElections\nPhase\niil',
-		values: {
-			numbers: [2, 1, 3],
-			keywords: [
-				'working',
-				'class',
-				'push',
-				'pass',
-				'bills',
-				'you',
-				'have',
-				'proposed',
-				'during',
-				'the',
-				'same',
-				'elections',
-				'phase',
-				'iil',
-			],
-		},
 		stateEffects: [],
 	},
 	{
@@ -593,10 +447,6 @@ const automaAgendaCards = [
 		deckType: 'agenda',
 		name: 'Automa Agendas',
 		content: 'a.\nSMALL LABOR FORCE\nig : Up to Z\nHave a Population\nof 7 or less.\nQo -£\nGame End\naa',
-		values: {
-			numbers: [7],
-			keywords: ['small', 'labor', 'force', 'have', 'population', 'less', 'game', 'end'],
-		},
 		stateEffects: [],
 	},
 	{
@@ -638,25 +488,6 @@ const automaAgendaCards = [
 		name: 'Automa Agendas',
 		content:
 			'“a\nTHE SURPLUS VALUE\nIS OURS!\nBAB : 240+\nGet at least 240¥\nin Wages in a single\nProduction Phase.\nOo x\nProduction\nPhase\nail',
-		values: {
-			numbers: [240],
-			money: [240],
-			resources: ['money'],
-			keywords: [
-				'the',
-				'surplus',
-				'value',
-				'ours',
-				'bab',
-				'get',
-				'least',
-				'wages',
-				'single',
-				'production',
-				'phase',
-				'ail',
-			],
-		},
 		stateEffects: [],
 	},
 	{
@@ -683,10 +514,6 @@ const automaAgendaCards = [
 		name: 'CORPORATE EMPIRE',
 		content:
 			'>\nCORPORATE EMPIRE\nEE\n12\n11+ OPERATIONAL\nHave 12 Companies.\nAt least 11 of them\nmust be operational.\nAnytime\nail',
-		values: {
-			numbers: [12, 11],
-			keywords: ['corporate', 'empire', 'operational', 'have', 'companies', 'least', 'them', 'must', 'anytime', 'ail'],
-		},
 		stateEffects: [],
 	},
 	{
@@ -726,23 +553,6 @@ const automaAgendaCards = [
 		name: 'TOWARD A NEOLIBERAL',
 		content:
 			'“7\nTOWARD A NEOLIBERAL\nSTATE\n- Eq =\nok\nHave at least 3\nNeoliberal Policies\n(Policies 1 - 5 in section C).\no xg\nAnytime\n(after the\nIst round)\n-',
-		values: {
-			numbers: [7, 3, 1, 5],
-			keywords: [
-				'toward',
-				'neoliberal',
-				'state',
-				'have',
-				'least',
-				'policies',
-				'section',
-				'anytime',
-				'after',
-				'the',
-				'ist',
-				'round',
-			],
-		},
 		stateEffects: [],
 	},
 	{
@@ -784,25 +594,6 @@ const automaAgendaCards = [
 		name: 'Automa Agendas',
 		content:
 			'“s\nEXPORT TYCOON\nett : 240+\nGet at least 240¥ in\na single Sell to the Foreign\nMarket Action.\nQ wv\nAction Phase\n”',
-		values: {
-			numbers: [240],
-			money: [240],
-			resources: ['money'],
-			keywords: [
-				'export',
-				'tycoon',
-				'ett',
-				'get',
-				'least',
-				'single',
-				'sell',
-				'the',
-				'foreign',
-				'market',
-				'action',
-				'phase',
-			],
-		},
 		stateEffects: [
 			{
 				type: 'resource',
@@ -860,26 +651,6 @@ const automaAgendaCards = [
 		name: 'Automa Agendas',
 		content:
 			'“y\nDIVERSIFIED PORTFOLIO\n‘ives?\niffia Oa Gita la Gia\n2+ 2+ at: 2+ 2%\nHave at least 2 Companies\nfrom each industry.\nQO #\nGame End\naid',
-		values: {
-			numbers: [2],
-			keywords: [
-				'diversified',
-				'portfolio',
-				'ives',
-				'iffia',
-				'gita',
-				'gia',
-				'have',
-				'least',
-				'companies',
-				'from',
-				'each',
-				'industry',
-				'game',
-				'end',
-				'aid',
-			],
-		},
 		stateEffects: [],
 	},
 	{
@@ -906,12 +677,6 @@ const automaAgendaCards = [
 		deckType: 'agenda',
 		name: 'VENTURE CAPITALIST',
 		content: '“"\nVENTURE CAPITALIST\nCAPITAL\nHave at least 320¥\nin your Capital.\nQ\nGame End\n”',
-		values: {
-			numbers: [320],
-			money: [320],
-			resources: ['money'],
-			keywords: ['venture', 'capitalist', 'capital', 'have', 'least', 'your', 'game', 'end'],
-		},
 		stateEffects: [],
 	},
 ] satisfies AutomaAgendaCardsCard[];
