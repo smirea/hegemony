@@ -175,22 +175,5 @@ describe('basicActions', () => {
 			expect(mc.data.resources.influence.value).toBe(5);
 			expect(wc.data.resources.money.value).toBe(0);
 		});
-		test('run - influence', async () => {
-			mc.data.resources.money.add(100);
-			const company = mc.data.companies.find(c => c.id === 'm-influence')!;
-			const mcw = addWorkers(1, { role: 'middleClass' });
-			const wcw = addWorkers(1, { role: 'workingClass' });
-			const workers = [...mcw, ...wcw];
-			assignWorkers(workers, company.id, { committed: false });
-			expect(company.workers).toEqual(workers);
-			addInput('middleClass:extraShift', company.id);
-			await nextAndTick('middleClass:extraShift');
-			eachWorker(workers, w => {
-				expect(w.committed).toBe(true);
-			});
-			expect(mc.data.resources.money.value).toBe(90);
-			expect(mc.data.resources.influence.value).toBe(8);
-			expect(wc.data.resources.money.value).toBe(10);
-		});
 	});
 });

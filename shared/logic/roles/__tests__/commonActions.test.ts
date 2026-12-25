@@ -449,6 +449,18 @@ describe('createBuyGoodsAndServices', () => {
 });
 
 describe('createBuildCompany', () => {
+	/** the capitalist can afford a market company with one unskilled slot */
+	function offerOneWorkerCompany() {
+		const card = createTestCompanyCard({
+			id: 'c-one-worker',
+			workers: [{ roles: [RoleEnum.workingClass, RoleEnum.middleClass], type: WorkerTypeEnum.unskilled }],
+		});
+		cap.data.companyDeck = new Deck('test:capitalist companies', [card]);
+		cap.data.companyMarket = [card.id];
+		cap.data.resources.money.add(100);
+		return card;
+	}
+
 	test('condition:hasSpace', async () => {
 		cap.data.companies = Array.from({ length: 12 }, (_, i) => ({
 			id: `company-${i}`,
@@ -520,13 +532,7 @@ describe('createBuildCompany', () => {
 		await expect(nextAndTick('capitalist:buildCompany')).rejects.toThrow(/singleWorkerClass/);
 	});
 	test('validateInput:buildWorkersUnemployed', async () => {
-		const card = createTestCompanyCard({
-			id: 'c-one-worker',
-			workers: [{ roles: [RoleEnum.workingClass, RoleEnum.middleClass], type: WorkerTypeEnum.unskilled }],
-		});
-		cap.data.companyDeck = new Deck('test:capitalist companies', [card]);
-		cap.data.companyMarket = [card.id];
-		cap.data.resources.money.add(100);
+		const card = offerOneWorkerCompany();
 		const [workerId] = addWorkers(1, {
 			type: WorkerTypeEnum.unskilled,
 			committed: false,
@@ -536,26 +542,14 @@ describe('createBuildCompany', () => {
 		await expect(nextAndTick('capitalist:buildCompany')).rejects.toThrow(/buildWorkersUnemployed/);
 	});
 	test('validateInput:unskilledWorkerPriority', async () => {
-		const card = createTestCompanyCard({
-			id: 'c-one-worker',
-			workers: [{ roles: [RoleEnum.workingClass, RoleEnum.middleClass], type: WorkerTypeEnum.unskilled }],
-		});
-		cap.data.companyDeck = new Deck('test:capitalist companies', [card]);
-		cap.data.companyMarket = [card.id];
-		cap.data.resources.money.add(100);
+		const card = offerOneWorkerCompany();
 		const [skilledWorker] = addWorkers(1, { type: WorkerTypeEnum.food, committed: false, company: null });
 		addWorkers(1, { type: WorkerTypeEnum.unskilled, committed: false, company: null });
 		addInput('capitalist:buildCompany', { companyId: card.id, workers: [skilledWorker] });
 		await expect(nextAndTick('capitalist:buildCompany')).rejects.toThrow(/unskilledWorkerPriority/);
 	});
 	test('run - skilled worker may fill unskilled slot when no unskilled worker is available', async () => {
-		const card = createTestCompanyCard({
-			id: 'c-one-worker',
-			workers: [{ roles: [RoleEnum.workingClass, RoleEnum.middleClass], type: WorkerTypeEnum.unskilled }],
-		});
-		cap.data.companyDeck = new Deck('test:capitalist companies', [card]);
-		cap.data.companyMarket = [card.id];
-		cap.data.resources.money.add(100);
+		const card = offerOneWorkerCompany();
 		const [skilledWorker] = addWorkers(1, { type: WorkerTypeEnum.food, committed: false, company: null });
 		addInput('capitalist:buildCompany', { companyId: card.id, workers: [skilledWorker] });
 		await nextAndTick('capitalist:buildCompany');

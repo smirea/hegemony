@@ -20,6 +20,15 @@ function setupGame() {
 	return game;
 }
 
+function performEvent(game: Game, eventId: string) {
+	const [pending] = applyCardEffects(
+		game,
+		RoleEnum.state,
+		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
+	);
+	return resolvePendingCardEffect(game, RoleEnum.state, pending.effect, { type: 'event', cardId: eventId });
+}
+
 function testCard(stateEffects: ActionCard['stateEffects']): ActionCard {
 	return {
 		id: 'test-card',
@@ -1700,15 +1709,7 @@ test('resolves event choice branches that spend money for fixed VP', () => {
 	const money = game.data.roles.state.data.resources.money.value;
 	const score = game.data.roles.state.data.score;
 
-	const [pending] = applyCardEffects(
-		game,
-		RoleEnum.state,
-		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
-	);
-	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
-		type: 'event',
-		cardId: eventId,
-	});
+	const effects = performEvent(game, eventId);
 	const resolved = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
 		type: 'choice',
 		optionIndex: 2,
@@ -1732,15 +1733,7 @@ test('resolves stimulus package choice branches for each class', () => {
 	const middleLegitimacy = game.data.roles.state.data.legitimacy.middleClass;
 	const capitalistLegitimacy = game.data.roles.state.data.legitimacy.capitalist;
 
-	const [pending] = applyCardEffects(
-		game,
-		RoleEnum.state,
-		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
-	);
-	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
-		type: 'event',
-		cardId: eventId,
-	});
+	const effects = performEvent(game, eventId);
 	const resolved = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
 		type: 'choice',
 		optionIndex: 1,
@@ -1781,15 +1774,7 @@ test('resolves event resource target splits with targeted rewards', () => {
 	const workingLegitimacy = game.data.roles.state.data.legitimacy.workingClass;
 	const capitalistLegitimacy = game.data.roles.state.data.legitimacy.capitalist;
 
-	const [pending] = applyCardEffects(
-		game,
-		RoleEnum.state,
-		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
-	);
-	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
-		type: 'event',
-		cardId: eventId,
-	});
+	const effects = performEvent(game, eventId);
 
 	expect(effects[0]).toMatchObject({ applied: true, targets: [eventId] });
 	expect(effects[1]).toMatchObject({ type: 'money', action: 'spend', applied: true, amount: 25 });
@@ -1858,15 +1843,7 @@ test('resolves fixed-count event money target selections with chosen rewards', (
 	const middleLegitimacy = game.data.roles.state.data.legitimacy.middleClass;
 	const capitalistLegitimacy = game.data.roles.state.data.legitimacy.capitalist;
 
-	const [pending] = applyCardEffects(
-		game,
-		RoleEnum.state,
-		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
-	);
-	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
-		type: 'event',
-		cardId: eventId,
-	});
+	const effects = performEvent(game, eventId);
 
 	expect(effects).toHaveLength(2);
 	expect(effects[1]).toMatchObject({
@@ -1934,15 +1911,7 @@ test('resolves Infant Industry with target branch, cost payment, and required mi
 	const legitimacy = game.data.roles.state.data.legitimacy.middleClass;
 	const companyCount = game.data.roles.middleClass.data.companies.length;
 
-	const [pending] = applyCardEffects(
-		game,
-		RoleEnum.state,
-		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
-	);
-	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
-		type: 'event',
-		cardId: eventId,
-	});
+	const effects = performEvent(game, eventId);
 	const branch = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
 		type: 'choice',
 		optionIndex: 0,
@@ -1997,15 +1966,7 @@ test('resolves Civil Unrest with another player choosing the proposed bill', () 
 	game.data.roles.state.data.eventCards = [eventId];
 	const legitimacy = game.data.roles.state.data.legitimacy.workingClass;
 
-	const [pending] = applyCardEffects(
-		game,
-		RoleEnum.state,
-		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
-	);
-	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
-		type: 'event',
-		cardId: eventId,
-	});
+	const effects = performEvent(game, eventId);
 	const branch = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
 		type: 'choice',
 		optionIndex: 0,
@@ -2050,15 +2011,7 @@ test('resolves event resource purchases split across source classes', () => {
 	const price = game.data.roles.middleClass.getPrice(ResourceEnum.healthcare);
 	const legitimacy = game.data.roles.state.data.legitimacy.middleClass;
 
-	const [pending] = applyCardEffects(
-		game,
-		RoleEnum.state,
-		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
-	);
-	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
-		type: 'event',
-		cardId: eventId,
-	});
+	const effects = performEvent(game, eventId);
 	const resolved = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
 		type: 'resource-source-split',
 		amounts: {
@@ -2108,15 +2061,7 @@ test('resolves event luxury purchases with targeted bought-resource rewards', ()
 	const price = game.data.roles.capitalist.getPrice(ResourceEnum.luxury);
 	const legitimacy = game.data.roles.state.data.legitimacy.capitalist;
 
-	const [pending] = applyCardEffects(
-		game,
-		RoleEnum.state,
-		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
-	);
-	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
-		type: 'event',
-		cardId: eventId,
-	});
+	const effects = performEvent(game, eventId);
 	const resolved = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
 		type: 'resource-source-split',
 		amounts: {
@@ -2161,15 +2106,7 @@ test('limits State event resource purchases to available storage', () => {
 	game.data.roles.middleClass.data.resources.healthcare.add(3);
 	game.data.roles.state.data.resources.healthcare.add(game.getStateResourceAvailable(ResourceEnum.healthcare) - 1);
 
-	const [pending] = applyCardEffects(
-		game,
-		RoleEnum.state,
-		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
-	);
-	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
-		type: 'event',
-		cardId: eventId,
-	});
+	const effects = performEvent(game, eventId);
 
 	expect(effects[1]).toMatchObject({
 		type: 'resource',
@@ -2233,15 +2170,7 @@ test('resolves event voting cube splits with targeted rewards', () => {
 	const workingLegitimacy = game.data.roles.state.data.legitimacy.workingClass;
 	const capitalistLegitimacy = game.data.roles.state.data.legitimacy.capitalist;
 
-	const [pending] = applyCardEffects(
-		game,
-		RoleEnum.state,
-		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
-	);
-	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
-		type: 'event',
-		cardId: eventId,
-	});
+	const effects = performEvent(game, eventId);
 	const resolved = resolvePendingCardEffect(game, RoleEnum.state, effects[2].effect, {
 		type: 'vote-target-split',
 		amounts: {
@@ -2302,15 +2231,7 @@ test('resolves bundled event class choices with resources and voting cubes', () 
 	const workingAvailable = game.data.roles.workingClass.data.availableVotingCubes;
 	const legitimacy = game.data.roles.state.data.legitimacy.workingClass;
 
-	const [pending] = applyCardEffects(
-		game,
-		RoleEnum.state,
-		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
-	);
-	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
-		type: 'event',
-		cardId: eventId,
-	});
+	const effects = performEvent(game, eventId);
 
 	expect(effects).toHaveLength(2);
 	expect(effects[1]).toMatchObject({
@@ -2363,15 +2284,7 @@ test('resolves target population fractions for event resource tasks', () => {
 	const legitimacy = game.data.roles.state.data.legitimacy.workingClass;
 	const amount = Math.ceil(game.data.roles.workingClass.getPopulation() / 2);
 
-	const [pending] = applyCardEffects(
-		game,
-		RoleEnum.state,
-		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
-	);
-	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
-		type: 'event',
-		cardId: eventId,
-	});
+	const effects = performEvent(game, eventId);
 
 	expect(effects[0]).toMatchObject({ applied: true, targets: [eventId] });
 	expect(effects[1]).toMatchObject({ type: 'resource', action: 'provide', applied: false });
@@ -2412,15 +2325,7 @@ test('resolves operational-company fractions for event resource tasks', () => {
 	const legitimacy = game.data.roles.state.data.legitimacy.capitalist;
 	const amount = Math.ceil(game.countOperationalCompanies(RoleEnum.capitalist) / 2);
 
-	const [pending] = applyCardEffects(
-		game,
-		RoleEnum.state,
-		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
-	);
-	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
-		type: 'event',
-		cardId: eventId,
-	});
+	const effects = performEvent(game, eventId);
 	const resolved = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
 		type: 'target-role',
 		role: RoleEnum.capitalist,
@@ -2454,15 +2359,7 @@ test('resolves fixed-resource event target rewards', () => {
 	const influence = game.data.roles.state.data.resources.influence.value;
 	const legitimacy = game.data.roles.state.data.legitimacy.workingClass;
 
-	const [pending] = applyCardEffects(
-		game,
-		RoleEnum.state,
-		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
-	);
-	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
-		type: 'event',
-		cardId: eventId,
-	});
+	const effects = performEvent(game, eventId);
 	const resolved = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
 		type: 'target-role',
 		role: RoleEnum.workingClass,
@@ -2497,15 +2394,7 @@ test('resolves targeted event money rewards from the provided amount', () => {
 	const score = game.data.roles.state.data.score;
 	const amount = game.data.roles.workingClass.getPopulation() * 5;
 
-	const [pending] = applyCardEffects(
-		game,
-		RoleEnum.state,
-		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
-	);
-	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
-		type: 'event',
-		cardId: eventId,
-	});
+	const effects = performEvent(game, eventId);
 	const resolved = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
 		type: 'target-role',
 		role: RoleEnum.workingClass,
@@ -2541,15 +2430,7 @@ test('resolves operational-company event money rewards', () => {
 	const score = game.data.roles.state.data.score;
 	const amount = game.countOperationalCompanies(RoleEnum.capitalist) * 5;
 
-	const [pending] = applyCardEffects(
-		game,
-		RoleEnum.state,
-		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
-	);
-	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
-		type: 'event',
-		cardId: eventId,
-	});
+	const effects = performEvent(game, eventId);
 	const resolved = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
 		type: 'target-role',
 		role: RoleEnum.capitalist,
@@ -2588,15 +2469,7 @@ test('resolves public-sector worker event money tasks', () => {
 	const amount = publicSectorWorkers * 5;
 	const legitimacy = game.data.roles.state.data.legitimacy.middleClass;
 
-	const [pending] = applyCardEffects(
-		game,
-		RoleEnum.state,
-		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
-	);
-	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
-		type: 'event',
-		cardId: eventId,
-	});
+	const effects = performEvent(game, eventId);
 	const resolved = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
 		type: 'target-role',
 		role: RoleEnum.middleClass,
@@ -2627,15 +2500,7 @@ test('resolves population-or-company event resource tasks', () => {
 	const food = game.data.roles.state.data.resources.food.value;
 	const amount = Math.ceil(game.countOperationalCompanies(RoleEnum.capitalist) / 2);
 
-	const [pending] = applyCardEffects(
-		game,
-		RoleEnum.state,
-		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
-	);
-	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
-		type: 'event',
-		cardId: eventId,
-	});
+	const effects = performEvent(game, eventId);
 	const [resolved] = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
 		type: 'target-role',
 		role: RoleEnum.capitalist,
@@ -2668,15 +2533,7 @@ test('resolves combined-resource event tasks with targeted item rewards', () => 
 	const foodAmount = 1;
 	const healthcareAmount = amount - foodAmount;
 
-	const [pending] = applyCardEffects(
-		game,
-		RoleEnum.state,
-		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
-	);
-	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
-		type: 'event',
-		cardId: eventId,
-	});
+	const effects = performEvent(game, eventId);
 	const [targeted] = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
 		type: 'target-role',
 		role: RoleEnum.workingClass,
@@ -2731,15 +2588,7 @@ test('resolves combined-resource event tasks with targeted VP item rewards', () 
 	const foodAmount = 1;
 	const luxuryAmount = amount - foodAmount;
 
-	const [pending] = applyCardEffects(
-		game,
-		RoleEnum.state,
-		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
-	);
-	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
-		type: 'event',
-		cardId: eventId,
-	});
+	const effects = performEvent(game, eventId);
 	const [targeted] = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
 		type: 'target-role',
 		role: RoleEnum.middleClass,
@@ -2795,15 +2644,7 @@ test('resolves combined-resource event tasks with fixed chosen rewards', () => {
 	const healthcareAmount = 1;
 	const educationAmount = amount - healthcareAmount;
 
-	const [pending] = applyCardEffects(
-		game,
-		RoleEnum.state,
-		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
-	);
-	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
-		type: 'event',
-		cardId: eventId,
-	});
+	const effects = performEvent(game, eventId);
 	const [targeted] = resolvePendingCardEffect(game, RoleEnum.state, effects[1].effect, {
 		type: 'target-role',
 		role: RoleEnum.workingClass,
@@ -2876,15 +2717,7 @@ test('performs selected event cards with parsed choice rewards', () => {
 	const money = game.data.roles.state.data.resources.money.value;
 	const score = game.data.roles.state.data.score;
 
-	const [pending] = applyCardEffects(
-		game,
-		RoleEnum.state,
-		testCard([{ type: 'event', action: 'perform', amount: 1, target: 'event' }]),
-	);
-	const effects = resolvePendingCardEffect(game, RoleEnum.state, pending.effect, {
-		type: 'event',
-		cardId: eventId,
-	});
+	const effects = performEvent(game, eventId);
 
 	expect(effects[0]).toMatchObject({ applied: true, targets: [eventId] });
 	expect(effects[1]).toMatchObject({ type: 'choice', applied: false, note: 'choice needs table input' });
