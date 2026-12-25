@@ -1,5 +1,4 @@
 #!/usr/bin/env bun
-import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 
 type BsonValue = string | number | boolean | null | BsonValue[] | { [key: string]: BsonValue };
@@ -90,7 +89,6 @@ for (const asset of assets) {
 	const relativePath = `${asset.pathBase}.${extension}`;
 	const absolutePath = path.join(outputDir, relativePath);
 
-	await mkdir(path.dirname(absolutePath), { recursive: true });
 	await Bun.write(absolutePath, bytes);
 
 	manifestAssets.push({
@@ -120,7 +118,6 @@ const manifest = {
 	assets: manifestAssets,
 };
 
-await mkdir(outputDir, { recursive: true });
 await Bun.write(path.join(outputDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 await Bun.write(path.join(outputDir, 'decks', 'README.md'), renderDeckReadme(manifestAssets));
 

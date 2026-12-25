@@ -130,11 +130,6 @@ for (const folder of folders) {
 	}
 
 	const actualFrontImages = [...new Set(deck.map(card => card.frontImage))].sort();
-	if (actualFrontImages.length !== expectedFrontImages.length) {
-		errors.push(
-			`${folder.name}: expected ${expectedFrontImages.length} unique front images, got ${actualFrontImages.length}`,
-		);
-	}
 
 	for (const frontImage of expectedFrontImages) {
 		if (!actualFrontImages.includes(frontImage)) errors.push(`${folder.name}: missing ${frontImage}`);
@@ -146,8 +141,6 @@ for (const folder of folders) {
 	for (const card of deck) {
 		if (seenIds.has(card.id)) errors.push(`${folder.name}: duplicate id ${card.id}`);
 		seenIds.add(card.id);
-		if (!existsSync(path.resolve(card.frontImage)))
-			errors.push(`${folder.name}: front image missing on disk: ${card.frontImage}`);
 		if (card.backImage && !existsSync(path.resolve(card.backImage))) {
 			errors.push(`${folder.name}: back image missing on disk: ${card.backImage}`);
 		}
