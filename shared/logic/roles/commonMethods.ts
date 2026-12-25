@@ -1,6 +1,14 @@
 import _ from 'lodash';
 
-import { WorkerTypeEnum, type Company, type CompanyWorker, type CompanyWorkerType } from '../types';
+import {
+	WorkerTypeEnum,
+	type Company,
+	type CompanyWorker,
+	type CompanyWorkerType,
+	type ResourcePriceLevel,
+	type RoleNameNoWorkingClass,
+	type TradeableResource,
+} from '../types';
 import type WorkingClassRole from './WorkingClassRole';
 import type MiddleClassRole from './MiddleClassRole';
 import type CapitalistRole from './CapitalistRole';
@@ -84,4 +92,46 @@ export function createWorker(role: WorkingClassRole | MiddleClassRole) {
 		if (!worker && !safe) throw new Error(`${role.id}: workerId="${workerId}" not found`);
 		return worker as any;
 	};
+}
+
+/** staff another class's company with new workers of this role */
+export function fillCompany(
+	role: WorkingClassRole | MiddleClassRole,
+	owner: RoleNameNoWorkingClass,
+	companyId: Company['id'],
+) {
+	const target = role.game.data.roles[owner];
+	target.company(companyId).workers = target.data.companyDeck.getOriginalCard(companyId).workers.map(w => {
+		const workerId = role.newWorker(w.type);
+		role.worker(workerId).company = companyId;
+		return workerId;
+	});
+}
+
+const privateSectorPrices: Record<TradeableResource, Record<ResourcePriceLevel, number>> = {
+	food: [9, 12, 15],
+	healthcare: [5, 8, 10],
+	education: [5, 8, 10],
+	luxury: [5, 8, 10],
+};
+
+export function createGetPrice(role: MiddleClassRole | CapitalistRole) {
+	return (resource: TradeableResource) => privateSectorPrices[resource][role.data.priceLevels[resource]];
+}
+
+export function refillCompanyMarket(role: MiddleClassRole | CapitalistRole) {
+	for (let i = role.data.companyMarket.length; i < role.companyMarketSize; ++i) {
+		role.data.companyDeck = role.data.companyDeck.orReshuffled();
+		role.data.companyMarket.push(role.data.companyDeck.draw().id);
+	}
+}
+
+export function refreshCompanyMarket(role: MiddleClassRole | CapitalistRole, discardIds: Company['id'][]) {
+	if (!role.data.marketRefreshAvailable) throw new Error(`${role.id}: market refresh already used`);
+	const uniqueIds = new Set(discardIds);
+	if (uniqueIds.size !== discardIds.length) throw new Error(`${role.id}: duplicate market refresh cards`);
+	if (discardIds.some(id => !role.data.companyMarket.includes(id))) throw new Error(`${role.id}: card not in market`);
+	role.data.companyMarket = role.data.companyMarket.filter(id => !uniqueIds.has(id));
+	refillCompanyMarket(role);
+	role.data.marketRefreshAvailable = false;
 }

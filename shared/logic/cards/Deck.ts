@@ -90,4 +90,12 @@ export default class Deck<Cards extends ReadonlyArray<{ id: string }>> {
 	clone() {
 		return new Deck(this.name, this.cards);
 	}
+
+	/** this deck, or a shuffled full copy once every card has been drawn */
+	orReshuffled() {
+		if (this.size) return this;
+		const deck = this.clone();
+		deck.shuffle();
+		return deck;
+	}
 }

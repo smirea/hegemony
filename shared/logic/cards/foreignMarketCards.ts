@@ -15,10 +15,6 @@ export interface ForeignMarketCard {
 	frontImage?: ParsedExportCard['frontImage'];
 	backImage?: ParsedExportCard['backImage'];
 	transactions: Record<TradeableResource, [ForeignMarketTransaction, ForeignMarketTransaction]>;
-	food: [ForeignMarketTransaction, ForeignMarketTransaction];
-	luxury: [ForeignMarketTransaction, ForeignMarketTransaction];
-	healthcare: [ForeignMarketTransaction, ForeignMarketTransaction];
-	education: [ForeignMarketTransaction, ForeignMarketTransaction];
 }
 
 const foreignMarketCards: ForeignMarketCard[] = exportCards.map(card => {
@@ -35,10 +31,6 @@ const foreignMarketCards: ForeignMarketCard[] = exportCards.map(card => {
 		frontImage: card.frontImage,
 		backImage: card.backImage,
 		transactions,
-		food: transactions.food,
-		luxury: transactions.luxury,
-		healthcare: transactions.healthcare,
-		education: transactions.education,
 	};
 });
 
@@ -62,10 +54,6 @@ export function makeForeignMarketCard(
 		id,
 		name: id,
 		transactions,
-		food: transactions.food,
-		luxury: transactions.luxury,
-		healthcare: transactions.healthcare,
-		education: transactions.education,
 	};
 }
 

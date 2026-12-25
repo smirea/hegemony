@@ -48,6 +48,13 @@ interface StateData extends BaseData {
 	politicalAgendaDiscard: PoliticalAgendaCard['id'][];
 }
 
+export const twoPlayerPublicCompanies = ['s-public-hospital-1', 's-public-university-1', 's-regional-tv-station-1'];
+export const threeOrFourPlayerPublicCompanies = [
+	's-university-hospital-1',
+	's-technical-university-1',
+	's-national-public-broadcasting-1',
+];
+
 export default class StateRole extends AbstractRole<typeof RoleEnum.state, StateData> {
 	readonly id = RoleEnum.state;
 	data: StateData;
@@ -64,7 +71,6 @@ export default class StateRole extends AbstractRole<typeof RoleEnum.state, State
 					value: 0,
 				}),
 			},
-			usedActions: [],
 			legitimacy: {
 				[RoleEnum.workingClass]: 2,
 				[RoleEnum.middleClass]: 2,
@@ -118,12 +124,6 @@ export default class StateRole extends AbstractRole<typeof RoleEnum.state, State
 			return id;
 		};
 
-		const twoPlayerPublicCompanies = ['s-public-hospital-1', 's-public-university-1', 's-regional-tv-station-1'];
-		const threeOrFourPlayerPublicCompanies = [
-			's-university-hospital-1',
-			's-technical-university-1',
-			's-national-public-broadcasting-1',
-		];
 		const startingCompanies =
 			this.game.data.players.length === 2 ? twoPlayerPublicCompanies : threeOrFourPlayerPublicCompanies;
 		const unusedPublicCompanies =

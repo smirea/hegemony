@@ -26,10 +26,6 @@ describe('base game decks', () => {
 	test('keeps export cards as reusable transaction configs', () => {
 		for (const card of baseGameDecks.exportCards) {
 			expect(Object.values(card.transactions).flat()).toHaveLength(8);
-			expect(card.food).toBe(card.transactions.food);
-			expect(card.luxury).toBe(card.transactions.luxury);
-			expect(card.healthcare).toBe(card.transactions.healthcare);
-			expect(card.education).toBe(card.transactions.education);
 		}
 	});
 

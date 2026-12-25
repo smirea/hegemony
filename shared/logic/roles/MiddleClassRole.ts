@@ -11,7 +11,6 @@ import {
 	ResourceEnumSchema,
 	type ResourcePriceLevel,
 	RoleEnum,
-	type RoleNameNoWorkingClass,
 	type TradeableResource,
 } from '../types';
 import createAction from '../utils/createAction';
@@ -38,9 +37,13 @@ import {
 import {
 	createCompany,
 	createGetPopulation,
+	createGetPrice,
 	createIncreaseProsperity,
 	createNewWorker,
 	createWorker,
+	fillCompany,
+	refillCompanyMarket,
+	refreshCompanyMarket,
 } from './commonMethods';
 import Deck from '../cards/Deck';
 import { middleClassCompanies } from '../cards/companyCards';
@@ -81,6 +84,7 @@ interface MiddleClassData extends BaseData {
 
 export default class MiddleClassRole extends AbstractRole<typeof RoleEnum.middleClass, MiddleClassData> {
 	readonly id = RoleEnum.middleClass;
+	readonly companyMarketSize = 3;
 	data: MiddleClassData;
 
 	public readonly prosperityValues: ReadonlyArray<number> = [0, 1, 2, 3, 4, 5, 5, 6, 6, 7, 7];
@@ -184,17 +188,8 @@ export default class MiddleClassRole extends AbstractRole<typeof RoleEnum.middle
 			this.data.companyDeck.draw().id,
 		];
 
-		const fillCompany = (role: RoleNameNoWorkingClass, id: string) => {
-			const target = this.game.data.roles[role];
-			target.company(id).workers = target.data.companyDeck.getOriginalCard(id).workers.map(w => {
-				const workerId = this.newWorker(w.type);
-				this.worker(workerId).company = id;
-				return workerId;
-			});
-		};
-
-		fillCompany(RoleEnum.state, 's-technical-university-1');
-		fillCompany(RoleEnum.capitalist, 'c-shopping-mall-2');
+		fillCompany(this, RoleEnum.state, 's-technical-university-1');
+		fillCompany(this, RoleEnum.capitalist, 'c-shopping-mall-2');
 
 		this.createChoosableSkilledWorker();
 
@@ -206,7 +201,7 @@ export default class MiddleClassRole extends AbstractRole<typeof RoleEnum.middle
 		this.data.resources.money.remove(this.data.resources.money.loans * 5, { canTakeLoans: true });
 		this.data.prosperityIndex.remove(2);
 		this.refillActionHand();
-		this.refillCompanyMarket();
+		refillCompanyMarket(this);
 		this.data.marketRefreshAvailable = true;
 		this.newWorker('unskilled');
 		this.createChoosableSkilledWorker();
@@ -216,25 +211,7 @@ export default class MiddleClassRole extends AbstractRole<typeof RoleEnum.middle
 	}
 
 	refreshCompanyMarket(discardIds: Company['id'][]) {
-		if (!this.data.marketRefreshAvailable) throw new Error('middleClass: market refresh already used');
-		const uniqueIds = new Set(discardIds);
-		if (uniqueIds.size !== discardIds.length) throw new Error('middleClass: duplicate market refresh cards');
-		if (discardIds.some(id => !this.data.companyMarket.includes(id)))
-			throw new Error('middleClass: card not in market');
-		this.data.companyMarket = this.data.companyMarket.filter(id => !uniqueIds.has(id));
-		this.refillCompanyMarket();
-		this.data.marketRefreshAvailable = false;
-	}
-
-	private refillCompanyMarket() {
-		for (let i = this.data.companyMarket.length; i < 3; ++i) {
-			if (!this.data.companyDeck.size) {
-				this.data.companyDeck = this.data.companyDeck.clone();
-				this.data.companyDeck.shuffle();
-			}
-			const card = this.data.companyDeck.draw();
-			this.data.companyMarket.push(card.id);
-		}
+		refreshCompanyMarket(this, discardIds);
 	}
 
 	createChoosableSkilledWorker() {
@@ -283,14 +260,7 @@ export default class MiddleClassRole extends AbstractRole<typeof RoleEnum.middle
 		return worker;
 	}
 
-	getPrice(resource: TradeableResource) {
-		return {
-			food: [9, 12, 15],
-			healthcare: [5, 8, 10],
-			education: [5, 8, 10],
-			luxury: [5, 8, 10],
-		}[resource][this.data.priceLevels[resource]];
-	}
+	getPrice = createGetPrice(this);
 
 	produce(resource: CompanyTradeableResource, count: number) {
 		if (resource === ResourceEnumSchema.enum.influence) {

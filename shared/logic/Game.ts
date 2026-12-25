@@ -37,7 +37,7 @@ import businessDealCards, { type BusinessDealCard } from './cards/businessDealCa
 import WorkingClassRole from './roles/WorkingClassRole';
 import MiddleClassRole from './roles/MiddleClassRole';
 import CapitalistRole from './roles/CapitalistRole';
-import StateRole from './roles/StateRole';
+import StateRole, { threeOrFourPlayerPublicCompanies, twoPlayerPublicCompanies } from './roles/StateRole';
 import { type ActionEventName, actionEventNameSchema, type AnyActionEvent, type PlayerInput } from './types.generated';
 import createAction from './utils/createAction';
 import immigrationCards, { type ImmigrationCard } from './cards/immigrationCards';
@@ -144,7 +144,6 @@ export interface GameState {
 
 export default class Game {
 	public data: GameState;
-	public readonly debug: boolean;
 	protected readonly config: GameConfig;
 
 	constructor(config: GameConfigInput) {
@@ -157,7 +156,6 @@ export default class Game {
 				...config.decks,
 			},
 		};
-		this.debug = this.config.debug;
 		this.data = proxy(this.createEmptyState());
 	}
 
@@ -597,10 +595,7 @@ export default class Game {
 	}
 
 	getDemonstrationPenaltyTotal() {
-		const workers = this.data.roles.workingClass.data.workers;
-		return (
-			workers.filter(worker => !worker.company && !worker.union).length + workers.filter(worker => worker.union).length
-		);
+		return this.data.roles.workingClass.data.workers.filter(worker => worker.union || !worker.company).length;
 	}
 
 	getDemonstrationPenaltyCapacity(roleName: RoleNameNoWorkingClass) {
@@ -608,23 +603,25 @@ export default class Game {
 		return Math.max(0, capacity - this.data.roles[roleName].data.companies.length);
 	}
 
-	getDefaultDemonstrationPenalty() {
-		let remaining = Math.min(
-			this.getDemonstrationPenaltyTotal(),
-			this.activeRoleNames
-				.filter((roleName): roleName is RoleNameNoWorkingClass => roleName !== RoleEnum.workingClass)
-				.reduce((sum, roleName) => sum + this.getDemonstrationPenaltyCapacity(roleName), 0),
+	private demonstrationPenaltyTargets() {
+		const targets = this.activeRoleNames.filter(
+			(roleName): roleName is RoleNameNoWorkingClass => roleName !== RoleEnum.workingClass,
 		);
+		const capacity = targets.reduce((sum, roleName) => sum + this.getDemonstrationPenaltyCapacity(roleName), 0);
+		return { targets, maxLoss: Math.min(this.getDemonstrationPenaltyTotal(), capacity) };
+	}
+
+	getDefaultDemonstrationPenalty() {
+		const { targets, maxLoss } = this.demonstrationPenaltyTargets();
+		let remaining = maxLoss;
 		const allocation: Partial<Record<RoleNameNoWorkingClass, number>> = {};
-		const targets = this.activeRoleNames
-			.filter((roleName): roleName is RoleNameNoWorkingClass => roleName !== RoleEnum.workingClass)
-			.toSorted(
-				(a, b) =>
-					this.data.roles[b].data.score - this.data.roles[a].data.score ||
-					this.getDemonstrationPenaltyCapacity(b) - this.getDemonstrationPenaltyCapacity(a) ||
-					a.localeCompare(b),
-			);
-		for (const roleName of targets) {
+		const byScore = targets.toSorted(
+			(a, b) =>
+				this.data.roles[b].data.score - this.data.roles[a].data.score ||
+				this.getDemonstrationPenaltyCapacity(b) - this.getDemonstrationPenaltyCapacity(a) ||
+				a.localeCompare(b),
+		);
+		for (const roleName of byScore) {
 			const amount = Math.min(remaining, this.getDemonstrationPenaltyCapacity(roleName));
 			if (amount > 0) allocation[roleName] = amount;
 			remaining -= amount;
@@ -636,17 +633,11 @@ export default class Game {
 	resolveDemonstrationPenalty(allocation = this.getDefaultDemonstrationPenalty()) {
 		const workingClass = this.data.roles.workingClass;
 		if (!workingClass.data.demonstration) return;
-		const activeTargets = this.activeRoleNames.filter(
-			(roleName): roleName is RoleNameNoWorkingClass => roleName !== RoleEnum.workingClass,
-		);
-		const maxLoss = Math.min(
-			this.getDemonstrationPenaltyTotal(),
-			activeTargets.reduce((sum, roleName) => sum + this.getDemonstrationPenaltyCapacity(roleName), 0),
-		);
+		const { targets, maxLoss } = this.demonstrationPenaltyTargets();
 		const total = Object.values(allocation).reduce((sum, amount) => sum + (amount ?? 0), 0);
 		const validTargets = Object.entries(allocation).every(([roleName, amount]) => {
 			if (!amount) return true;
-			if (!activeTargets.includes(roleName as RoleNameNoWorkingClass)) return false;
+			if (!targets.includes(roleName as RoleNameNoWorkingClass)) return false;
 			if (!Number.isInteger(amount) || amount < 0) return false;
 			return amount <= this.getDemonstrationPenaltyCapacity(roleName as RoleNameNoWorkingClass);
 		});
@@ -932,13 +923,10 @@ export default class Game {
 	}
 
 	payTaxes() {
-		const state = this.data.roles.state;
 		const incomeTax = this.getIncomeTax(this.data.laborMarketForIncomeTax ?? this.getPolicy(PolicyEnum.laborMarket));
 		const taxMultiplier = this.getTaxMultiplier();
-		const payTax = (roleName: RoleName, amount: number) => {
-			this.spendMoney(roleName, amount, { canTakeLoans: true });
-			state.data.resources.money.add(amount);
-		};
+		const payTax = (roleName: RoleName, amount: number) =>
+			this.transferMoney(roleName, RoleEnum.state, amount, { canTakeLoans: true });
 
 		if (this.data.roles.workingClass.active) {
 			payTax(RoleEnum.workingClass, this.data.roles.workingClass.getPopulation() * incomeTax);
@@ -956,13 +944,11 @@ export default class Game {
 		}
 
 		const employmentTax = this.countOperationalCompanies(RoleEnum.capitalist) * taxMultiplier;
-		this.spendMoney(RoleEnum.capitalist, employmentTax, { canTakeLoans: true });
-		state.data.resources.money.add(employmentTax);
+		payTax(RoleEnum.capitalist, employmentTax);
 
 		const revenue = this.data.roles.capitalist.data.resources.money.revenue;
 		const corporateTax = this.getCorporateTax(revenue);
-		this.spendMoney(RoleEnum.capitalist, corporateTax, { canTakeLoans: true });
-		state.data.resources.money.add(corporateTax);
+		payTax(RoleEnum.capitalist, corporateTax);
 		this.data.laborMarketForIncomeTax = null;
 	}
 
@@ -1167,10 +1153,7 @@ export default class Game {
 	}
 
 	private publicCompanyRows() {
-		const starting =
-			this.data.players.length === 2
-				? ['s-public-hospital-1', 's-public-university-1', 's-regional-tv-station-1']
-				: ['s-university-hospital-1', 's-technical-university-1', 's-national-public-broadcasting-1'];
+		const starting = this.data.players.length === 2 ? twoPlayerPublicCompanies : threeOrFourPlayerPublicCompanies;
 		return [
 			starting,
 			['s-public-hospital-2', 's-public-university-2', 's-regional-tv-station-2'],
@@ -1456,18 +1439,25 @@ export default class Game {
 	}
 
 	async requestPlayerInput<T extends ActionEventName>(type: T): Promise<any> {
-		if (this.debug) console.log('    user:', type.padEnd(20));
+		if (this.config.debug) console.log('    user:', type.padEnd(20));
 		const result = await this.config.requestPlayerInput(type);
-		if (this.debug) console.log('    user:', 'result'.padEnd(20), result);
+		if (this.config.debug) console.log('    user:', 'result'.padEnd(20), result);
 		return result;
 	}
 
 	runActionNow<T extends ActionEventName>(type: T, input?: T extends keyof PlayerInput ? PlayerInput[T] : never) {
 		const event = { type, data: input } as AnyActionEvent;
-		const [targetName, key, ...rest] = type.split(':');
+		const { target, action } = this.prepareAction(event, null);
+		if (action.playerInputSchema) this.parseActionInput(action, event);
+		action.run.bind(target)(event.data);
+	}
+
+	/** looks up the event's action and checks its condition */
+	private prepareAction(event: AnyActionEvent, queueIndex: number | null) {
+		const [targetName, key, ...rest] = event.type.split(':');
 
 		if (!targetName || !key || rest.length) {
-			throw new Error(`malformed action event name "${type}"`);
+			throw new Error(`malformed action event name "${event.type}"`);
 		}
 
 		const target: any = targetName === 'game' ? this : this.data.roles[targetName as RoleName];
@@ -1477,8 +1467,8 @@ export default class Game {
 		if (!action) throw new Error(`unknown action event key "${targetName}": "${key}"`);
 
 		const actionContext: RunContext<RoleName> = {
-			next: null as any,
-			queueIndex: null,
+			next: null as any, // added below
+			queueIndex,
 			currentRole: this.data.currentRoleName ? this.data.roles[this.data.currentRoleName] : (null as any),
 		};
 		actionContext.next = this.createNext(actionContext);
@@ -1489,26 +1479,28 @@ export default class Game {
 				.condition(actionContext, event.data)
 				.filter((c: any) => !c[1])
 				.map((c: any) => c[0]);
-			if (errors.length > 0) throw new Error(`Event(${type}) condition not met: ${errors.join(', ')}`);
+			if (errors.length > 0) throw new Error(`Event(${event.type}) condition not met: ${errors.join(', ')}`);
 		}
 
-		if (action.playerInputSchema) {
-			try {
-				event.data = action.playerInputSchema.parse(event.data);
-			} catch (e) {
-				if (this.config.debug) console.log(e);
-				throw new Error(`Event(${type}) player input validation failed, does not match schema`);
-			}
-			if (action.validateInput) {
-				const errors = action
-					.validateInput(event.data)
-					.filter(x => !x[1])
-					.map(x => x[0]);
-				if (errors.length > 0) throw new Error(`Event(${type}) player input validation failed: ${errors.join(', ')}`);
+		return { target, action };
+	}
+
+	private parseActionInput(action: Action<any>, event: AnyActionEvent) {
+		try {
+			event.data = action.playerInputSchema!.parse(event.data);
+		} catch (e) {
+			if (this.config.debug) console.log(e);
+			throw new Error(`Event(${event.type}) player input validation failed, does not match schema`);
+		}
+		if (action.validateInput) {
+			const errors = action
+				.validateInput(event.data)
+				.filter(x => !x[1])
+				.map(x => x[0]);
+			if (errors.length > 0) {
+				throw new Error(`Event(${event.type}) player input validation failed: ${errors.join(', ')}`);
 			}
 		}
-
-		action.run.bind(target)(event.data);
 	}
 
 	async tick() {
@@ -1525,35 +1517,7 @@ export default class Game {
 		if (this.data.currentActionIndex >= this.data.actionQueue.length) return;
 
 		const event = this.data.actionQueue[this.data.currentActionIndex];
-		const [targetName, key, ...rest] = event.type.split(':');
-
-		if (!targetName || !key || rest.length) {
-			throw new Error(`malformed action event name "${event.type}"`);
-		}
-
-		const target: any = targetName === 'game' ? this : this.data.roles[targetName as RoleName];
-		if (!target) throw new Error(`unknown action event target "${targetName}"`);
-
-		const action: Action<any> = target.actions?.[key] || target.freeActions?.[key] || target.basicActions?.[key];
-		if (!action) throw new Error(`unknown action event key "${targetName}": "${key}"`);
-
-		const actionContext: RunContext<RoleName> = {
-			next: null as any, // added below
-			queueIndex: this.data.currentActionIndex + 1,
-			currentRole: this.data.currentRoleName ? this.data.roles[this.data.currentRoleName] : (null as any),
-		};
-		actionContext.next = this.createNext(actionContext);
-
-		if (action.condition) {
-			const errors = action
-				// @ts-ignore
-				.condition(actionContext, event.data)
-				.filter((c: any) => !c[1])
-				.map((c: any) => c[0]);
-			if (errors.length > 0) {
-				throw new Error(`Event(${event.type}) condition not met: ${errors.join(', ')}`);
-			}
-		}
+		const { target, action } = this.prepareAction(event, this.data.currentActionIndex + 1);
 
 		if (action.playerInputSchema) {
 			if ((event as any).debugPlayerInput) {
@@ -1561,21 +1525,7 @@ export default class Game {
 			} else {
 				event.data = await this.requestPlayerInput(event.type);
 			}
-			try {
-				event.data = action.playerInputSchema.parse(event.data);
-			} catch (e) {
-				if (this.config.debug) console.log(e);
-				throw new Error(`Event(${event.type}) player input validation failed, does not match schema`);
-			}
-			if (action.validateInput) {
-				const errors = action
-					.validateInput(event.data)
-					.filter(x => !x[1])
-					.map(x => x[0]);
-				if (errors.length > 0) {
-					throw new Error(`Event(${event.type}) player input validation failed: ${errors.join(', ')}`);
-				}
-			}
+			this.parseActionInput(action, event);
 		}
 
 		if (this.config.debug) {
@@ -1651,10 +1601,7 @@ export default class Game {
 	}
 
 	drawImmigrationCard(role: RoleMap['workingClass']['id'] | RoleMap['middleClass']['id']) {
-		if (!this.data.board.decks.immigrationDeck.size) {
-			this.data.board.decks.immigrationDeck = this.data.board.decks.immigrationDeck.clone();
-			this.data.board.decks.immigrationDeck.shuffle();
-		}
+		this.data.board.decks.immigrationDeck = this.data.board.decks.immigrationDeck.orReshuffled();
 		const card = this.data.board.decks.immigrationDeck.draw();
 		this.data.roles[role].newWorker(card[role]);
 		this.data.board.decks.immigrationDeck.returnToBottom(card.id);
@@ -1803,18 +1750,12 @@ export default class Game {
 		this.data.pendingImfPriceAdjustment = null;
 		++this.data.round;
 		this.data.phase = this.data.round === 1 ? GamePhaseEnum.action : GamePhaseEnum.preparation;
-		if (this.debug) console.log('round:', this.data.round);
+		if (this.config.debug) console.log('round:', this.data.round);
 		this.data.turn = 0;
-		if (!this.data.board.decks.foreignMarketDeck.size) {
-			this.data.board.decks.foreignMarketDeck = this.data.board.decks.foreignMarketDeck.clone();
-			this.data.board.decks.foreignMarketDeck.shuffle();
-		}
+		this.data.board.decks.foreignMarketDeck = this.data.board.decks.foreignMarketDeck.orReshuffled();
 		this.data.board.foreignMarketCard = this.data.board.decks.foreignMarketDeck.draw().id;
 		const drawBusinessDeal = () => {
-			if (!this.data.board.decks.businessDealDeck.size) {
-				this.data.board.decks.businessDealDeck = this.data.board.decks.businessDealDeck.clone();
-				this.data.board.decks.businessDealDeck.shuffle();
-			}
+			this.data.board.decks.businessDealDeck = this.data.board.decks.businessDealDeck.orReshuffled();
 			return this.data.board.decks.businessDealDeck.draw().id;
 		};
 		const businessDealCount = this.data.round === 1 ? 1 : this.ifPolicy('6A') ? 0 : this.ifPolicy('6B') ? 1 : 2;
@@ -1845,7 +1786,7 @@ export default class Game {
 				++this.data.turn;
 				this.data.phase = GamePhaseEnum.action;
 				this.data.currentRoleName = null;
-				if (this.debug) console.log('turn:', this.data.turn);
+				if (this.config.debug) console.log('turn:', this.data.turn);
 				for (const role of Object.values(this.data.roles)) {
 					role.data.usedActions = [];
 				}
@@ -1865,7 +1806,7 @@ export default class Game {
 				} else {
 					this.data.currentRoleName = players[players.findIndex(p => p.role === this.data.currentRoleName) + 1].role;
 				}
-				if (this.debug) console.log('role:', this.data.currentRoleName);
+				if (this.config.debug) console.log('role:', this.data.currentRoleName);
 				this.next('game:roleTurn');
 			},
 		}),

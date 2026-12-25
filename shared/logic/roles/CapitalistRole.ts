@@ -29,7 +29,7 @@ import {
 	createSellToForeignMarket,
 	createSkip,
 } from './commonActions';
-import { createCompany } from './commonMethods';
+import { createCompany, createGetPrice, refillCompanyMarket, refreshCompanyMarket } from './commonMethods';
 import Deck from '../cards/Deck';
 import { capitalistCompanies } from '../cards/companyCards';
 
@@ -58,6 +58,7 @@ type BusinessDealGoods = Partial<Record<BusinessDealResource, number>>;
 
 export default class CapitalistRole extends AbstractRole<typeof RoleEnum.capitalist, CapitalistData> {
 	readonly id = RoleEnum.capitalist;
+	readonly companyMarketSize = 4;
 	data: CapitalistData;
 
 	constructor(game: Game) {
@@ -141,39 +142,15 @@ export default class CapitalistRole extends AbstractRole<typeof RoleEnum.capital
 	setupRound(): void {
 		this.data.resources.money.remove(this.data.resources.money.loans * 5, { canTakeLoans: true, useCapital: true });
 		this.refillActionHand();
-		this.refillCompanyMarket();
+		refillCompanyMarket(this);
 		this.data.marketRefreshAvailable = true;
 	}
 
 	refreshCompanyMarket(discardIds: Company['id'][]) {
-		if (!this.data.marketRefreshAvailable) throw new Error('capitalist: market refresh already used');
-		const uniqueIds = new Set(discardIds);
-		if (uniqueIds.size !== discardIds.length) throw new Error('capitalist: duplicate market refresh cards');
-		if (discardIds.some(id => !this.data.companyMarket.includes(id))) throw new Error('capitalist: card not in market');
-		this.data.companyMarket = this.data.companyMarket.filter(id => !uniqueIds.has(id));
-		this.refillCompanyMarket();
-		this.data.marketRefreshAvailable = false;
+		refreshCompanyMarket(this, discardIds);
 	}
 
-	private refillCompanyMarket() {
-		for (let i = this.data.companyMarket.length; i < 4; ++i) {
-			if (!this.data.companyDeck.size) {
-				this.data.companyDeck = this.data.companyDeck.clone();
-				this.data.companyDeck.shuffle();
-			}
-			const card = this.data.companyDeck.draw();
-			this.data.companyMarket.push(card.id);
-		}
-	}
-
-	getPrice(resource: TradeableResource) {
-		return {
-			food: [9, 12, 15],
-			healthcare: [5, 8, 10],
-			education: [5, 8, 10],
-			luxury: [5, 8, 10],
-		}[resource][this.data.priceLevels[resource]];
-	}
+	getPrice = createGetPrice(this);
 
 	getStorageCapacity(resource: TradeableResource) {
 		const base = resource === ResourceEnum.food ? 8 : 12;

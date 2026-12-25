@@ -8,7 +8,6 @@ import {
 	RoleEnum,
 	CompanyIdSchema,
 	RoleNameSchema,
-	type RoleNameNoWorkingClass,
 } from '../types';
 import AbstractRole, { type BaseData } from './AbstractRole';
 import {
@@ -26,7 +25,13 @@ import {
 	createUseLuxury,
 } from './commonActions';
 import createAction from '../utils/createAction';
-import { createGetPopulation, createIncreaseProsperity, createNewWorker, createWorker } from './commonMethods';
+import {
+	createGetPopulation,
+	createIncreaseProsperity,
+	createNewWorker,
+	createWorker,
+	fillCompany,
+} from './commonMethods';
 import ResourceManager from '../utils/ResourceManager';
 
 import type Game from '../Game';
@@ -92,23 +97,14 @@ export default class WorkingClassRole extends AbstractRole<typeof RoleEnum.worki
 			unskilled: 40,
 		};
 
-		const fillCompany = (role: RoleNameNoWorkingClass, id: string) => {
-			const target = this.game.data.roles[role];
-			target.company(id).workers = target.data.companyDeck.getOriginalCard(id).workers.map(w => {
-				const workerId = this.newWorker(w.type);
-				this.worker(workerId).company = id;
-				return workerId;
-			});
-		};
-
-		fillCompany(RoleEnum.capitalist, 'c-supermarket-2');
+		fillCompany(this, RoleEnum.capitalist, 'c-supermarket-2');
 		if (this.game.data.players.length === 2) {
-			fillCompany(RoleEnum.capitalist, 'c-shopping-mall-2');
-			fillCompany(RoleEnum.state, 's-public-hospital-1');
-			fillCompany(RoleEnum.state, 's-public-university-1');
+			fillCompany(this, RoleEnum.capitalist, 'c-shopping-mall-2');
+			fillCompany(this, RoleEnum.state, 's-public-hospital-1');
+			fillCompany(this, RoleEnum.state, 's-public-university-1');
 		} else {
-			fillCompany(RoleEnum.capitalist, 'c-college-2');
-			fillCompany(RoleEnum.state, 's-university-hospital-1');
+			fillCompany(this, RoleEnum.capitalist, 'c-college-2');
+			fillCompany(this, RoleEnum.state, 's-university-hospital-1');
 		}
 
 		this.newWorker('unskilled');

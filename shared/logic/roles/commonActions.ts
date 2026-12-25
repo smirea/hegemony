@@ -59,7 +59,8 @@ export function createProposeBill(role: WorkingClassRole | MiddleClassRole | Cap
 					'hasVotingInfluence',
 					!influence ||
 						Object.entries(influence).every(
-							([roleName, amount]) => amount <= electionInfluenceAvailable(role, roleName as RoleName),
+							([roleName, amount]) =>
+								amount <= immediateVoteInfluence(role.game.data.roles[roleName as RoleName]).value,
 						),
 				],
 			],
@@ -80,19 +81,10 @@ export function createProposeBill(role: WorkingClassRole | MiddleClassRole | Cap
 	};
 }
 
-function immediateVoteInfluence(role: WorkingClassRole | MiddleClassRole | CapitalistRole | StateRole) {
+export function immediateVoteInfluence(role: WorkingClassRole | MiddleClassRole | CapitalistRole | StateRole) {
 	return role.id === RoleEnum.state
 		? role.game.data.roles.state.data.resources.personalInfluence
 		: role.data.resources.influence;
-}
-
-function electionInfluenceAvailable(
-	role: WorkingClassRole | MiddleClassRole | CapitalistRole | StateRole,
-	roleName: RoleName,
-) {
-	return roleName === RoleEnum.state
-		? role.game.data.roles.state.data.resources.personalInfluence.value
-		: role.game.data.roles[roleName].data.resources.influence.value;
 }
 
 /** hidden action to account for skipping the free action */
@@ -622,22 +614,26 @@ export function createSellCompany(role: MiddleClassRole | CapitalistRole) {
 				],
 			],
 			run(companyId) {
-				const company = role.company(companyId);
-				for (const workerId of company.workers) {
-					const { worker } = role.game.getWorkerById(workerId);
-					worker.company = null;
-				}
-				company.workers = [];
-				role.data.resources.money.add(role.game.getCompanyDefinition(companyId).cost);
-				if (company.automationToken) {
-					++(role as CapitalistRole).data.automationTokens;
-					company.automationToken = false;
-				}
-				role.data.companies = role.data.companies.filter(c => c.id !== companyId);
-				role.game.settleWorkerPlacement();
+				sellCompany(role, companyId);
 			},
 		}),
 	};
+}
+
+export function sellCompany(role: MiddleClassRole | CapitalistRole, companyId: Company['id']) {
+	const company = role.company(companyId);
+	for (const workerId of company.workers) {
+		const { worker } = role.game.getWorkerById(workerId);
+		worker.company = null;
+	}
+	company.workers = [];
+	role.data.resources.money.add(role.game.getCompanyDefinition(companyId).cost);
+	if (company.automationToken) {
+		++(role as CapitalistRole).data.automationTokens;
+		company.automationToken = false;
+	}
+	role.data.companies = role.data.companies.filter(c => c.id !== companyId);
+	role.game.settleWorkerPlacement();
 }
 
 /** 1x per transaction (MC = 1x per transaction, State = only from supply) */
@@ -648,7 +644,9 @@ export function createSellToForeignMarket(role: MiddleClassRole | CapitalistRole
 			validateInput: toSell => {
 				const card = role.game.foreignMarketCard;
 				const selectedResources = objectEntries(toSell).map(([resource, [used1, used2]]) => {
-					const count = (used1 ? card[resource][0].resources : 0) + (used2 ? card[resource][1].resources : 0);
+					const count =
+						(used1 ? card.transactions[resource][0].resources : 0) +
+						(used2 ? card.transactions[resource][1].resources : 0);
 					return { resource, count };
 				});
 				return [
@@ -671,12 +669,12 @@ export function createSellToForeignMarket(role: MiddleClassRole | CapitalistRole
 				};
 				for (const [resource, [used1, used2]] of objectEntries(toSell)) {
 					if (used1) {
-						const { money, resources } = card[resource][0];
+						const { money, resources } = card.transactions[resource][0];
 						remove(resource, resources);
 						role.data.resources.money.add(money);
 					}
 					if (used2) {
-						const { money, resources } = card[resource][1];
+						const { money, resources } = card.transactions[resource][1];
 						remove(resource, resources);
 						role.data.resources.money.add(money);
 					}
