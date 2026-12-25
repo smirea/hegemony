@@ -35,6 +35,7 @@ import {
 	type GameRoom,
 	type LoggedAction,
 } from './api';
+import { roleLabels } from './gameView';
 
 type TurnActionInput<T extends ActionEventName> = T extends keyof PlayerInput ? PlayerInput[T] : never;
 type DemonstrationAllocation = Partial<Record<RoleNameNoWorkingClass, number>>;
@@ -163,15 +164,15 @@ function cardPlayPayload(payload: unknown): { playId?: string; effects?: Applied
 	};
 }
 
-function isCardEffectStartAction(type: string) {
+export function isCardEffectStartAction(type: string) {
 	return type.endsWith(':playCard') || type === 'state:eventAction';
 }
 
-function isCardEffectAction(type: string) {
+export function isCardEffectAction(type: string) {
 	return isCardEffectStartAction(type) || type.endsWith(':resolveCardEffect');
 }
 
-function cardEffectGroupId(payload: unknown) {
+export function cardEffectGroupId(payload: unknown) {
 	if (!payload || typeof payload !== 'object') return null;
 	const item = payload as { effectGroupId?: unknown; playId?: unknown };
 	if (typeof item.effectGroupId === 'string') return item.effectGroupId;
@@ -211,13 +212,8 @@ function useGameControllerValue(): GameController {
 	const roomRevisionRef = React.useRef<{ roomId: string | null; revision: number }>({ roomId: null, revision: 0 });
 
 	useEffect(() => {
-		gameRef.current = game;
 		return subscribe(game.data, () => setVersion(v => v + 1));
 	}, [game]);
-
-	useEffect(() => {
-		phaseEventsRef.current = phaseEvents;
-	}, [phaseEvents]);
 
 	const sendLog = React.useCallback((targetSessionId: string, optimistic: LoggedAction) => {
 		const action = {
@@ -401,16 +397,9 @@ function useGameControllerValue(): GameController {
 		game.data.turn += 1;
 	}, [game]);
 
-	const runScoring = React.useCallback(
-		(eventPenaltyTargets?: EventPenaltyTargets) => {
-			if (game.getPendingEventPenaltyChoices().length && !eventPenaltyTargets) {
-				game.data.phase = GamePhaseEnum.scoring;
-				game.data.currentRoleName = null;
-				appendLog({ type: 'game:eventPenaltiesStart', label: 'Scoring: resolve event penalties' });
-				setVersion(v => v + 1);
-				publishRoomState();
-				return;
-			}
+	/** scores the round, then ends the game or prepares the next round */
+	const scoreAndAdvance = React.useCallback(
+		(eventPenaltyTargets?: EventPenaltyTargets, auto = false) => {
 			const beforeScoring = collectGameSnapshot(game);
 			game.data.phase = GamePhaseEnum.scoring;
 			game.scoreRound({ eventPenaltyTargets });
@@ -421,7 +410,7 @@ function useGameControllerValue(): GameController {
 				'Scoring phase',
 				'Round scoring, prosperity, wealth, legitimacy, and cleanup effects resolved.',
 			);
-			appendLog({ type: 'game:scoringStart', label: 'Scoring phase' });
+			appendLog({ type: 'game:scoringStart', label: auto ? `Auto scoring round ${game.data.round}` : 'Scoring phase' });
 			game.cleanupRound();
 			if (game.data.round >= 5) {
 				const beforeFinal = collectGameSnapshot(game);
@@ -437,9 +426,7 @@ function useGameControllerValue(): GameController {
 					),
 					createFinishedEvent(game),
 				]);
-				appendLog({ type: 'game:end', label: 'Game end' });
-				setVersion(v => v + 1);
-				publishRoomState();
+				appendLog({ type: 'game:end', label: auto ? 'Solo run complete' : 'Game end' });
 				return;
 			}
 			const beforePreparation = collectGameSnapshot(game);
@@ -450,17 +437,35 @@ function useGameControllerValue(): GameController {
 			for (const role of Object.values(game.data.roles)) role.data.usedActions = [];
 			appendPhaseEvents([...scoringEvents, ...createPreparationEvents(game, beforePreparation)]);
 			appendLog({ type: 'game:roundStart', label: `Round ${game.data.round} start` });
+		},
+		[appendLog, appendPhaseEvents, game],
+	);
+
+	const runScoring = React.useCallback(
+		(eventPenaltyTargets?: EventPenaltyTargets) => {
+			if (game.getPendingEventPenaltyChoices().length && !eventPenaltyTargets) {
+				game.data.phase = GamePhaseEnum.scoring;
+				game.data.currentRoleName = null;
+				appendLog({ type: 'game:eventPenaltiesStart', label: 'Scoring: resolve event penalties' });
+				setVersion(v => v + 1);
+				publishRoomState();
+				return;
+			}
+			scoreAndAdvance(eventPenaltyTargets);
 			setVersion(v => v + 1);
 			publishRoomState();
 		},
-		[appendLog, appendPhaseEvents, game, publishRoomState],
+		[appendLog, game, publishRoomState, scoreAndAdvance],
 	);
 
-	const finishProductionTaxes = React.useCallback(
-		(beforeProduction: GameSnapshot) => {
+	const payProductionTaxes = React.useCallback(
+		(beforeProduction: GameSnapshot, auto = false) => {
 			game.data.productionStep = 'payTaxes';
 			game.payTaxes();
-			appendLog({ type: 'game:productionPayTaxes', label: 'Production: taxes and IMF check' });
+			appendLog({
+				type: 'game:productionPayTaxes',
+				label: auto ? 'Auto production: taxes and IMF' : 'Production: taxes and IMF check',
+			});
 			game.data.productionStep = null;
 			game.data.phase = GamePhaseEnum.elections;
 			appendPhaseEvents(
@@ -472,12 +477,59 @@ function useGameControllerValue(): GameController {
 					'Produced goods and services, paid wages, covered needs, checked IMF pressure, and paid taxes.',
 				),
 			);
+		},
+		[appendLog, appendPhaseEvents, game],
+	);
+
+	const finishProductionTaxes = React.useCallback(
+		(beforeProduction: GameSnapshot) => {
+			payProductionTaxes(beforeProduction);
 			if (Object.keys(game.data.board.policyProposals).length === 0) runScoring();
 			else game.refillVotingBag();
 			setVersion(v => v + 1);
 			publishRoomState();
 		},
-		[appendLog, appendPhaseEvents, game, publishRoomState, runScoring],
+		[game, payProductionTaxes, publishRoomState, runScoring],
+	);
+
+	/** returns false while the IMF price levels still need a choice */
+	const coverNeedsAndCheckImf = React.useCallback(
+		(
+			coverNeedsInput?: CoverNeedsInput,
+			{ auto = false, autoResolveImfPrices = false }: { auto?: boolean; autoResolveImfPrices?: boolean } = {},
+		) => {
+			game.coverNeeds(coverNeedsInput);
+			appendLog({
+				type: 'game:productionCoverNeeds',
+				label: auto ? 'Auto production: needs' : 'Production: cover needs',
+				payload: coverNeedsInput ? { allocations: coverNeedsInput } : undefined,
+			});
+			game.data.productionStep = 'checkImf';
+			const imfResult = game.checkImf();
+			if (imfResult?.intervened) {
+				appendLog({
+					type: 'game:productionCheckImf',
+					label: auto ? 'Auto IMF intervention' : 'IMF intervention',
+					payload: {
+						changedPolicies: imfResult.changedPolicies,
+						priceAdjustment: imfResult.priceAdjustment,
+					},
+				});
+			}
+			if (game.data.pendingImfPriceAdjustment) {
+				if (!autoResolveImfPrices) {
+					game.data.productionStep = 'imfPrices';
+					return false;
+				}
+				game.resolveImfPriceAdjustments();
+				appendLog({
+					type: 'game:productionImfPrices',
+					label: auto ? 'Auto keep IMF price levels' : 'Keep IMF price levels',
+				});
+			}
+			return true;
+		},
+		[appendLog, game],
 	);
 
 	const finishProduction = React.useCallback(
@@ -486,37 +538,14 @@ function useGameControllerValue(): GameController {
 			coverNeedsInput?: CoverNeedsInput,
 			options: { autoResolveImfPrices?: boolean } = {},
 		) => {
-			game.coverNeeds(coverNeedsInput);
-			appendLog({
-				type: 'game:productionCoverNeeds',
-				label: 'Production: cover needs',
-				payload: coverNeedsInput ? { allocations: coverNeedsInput } : undefined,
-			});
-			game.data.productionStep = 'checkImf';
-			const imfResult = game.checkImf();
-			if (imfResult?.intervened) {
-				appendLog({
-					type: 'game:productionCheckImf',
-					label: 'IMF intervention',
-					payload: {
-						changedPolicies: imfResult.changedPolicies,
-						priceAdjustment: imfResult.priceAdjustment,
-					},
-				});
+			if (coverNeedsAndCheckImf(coverNeedsInput, options)) {
+				finishProductionTaxes(beforeProduction);
+				return;
 			}
-			if (game.data.pendingImfPriceAdjustment) {
-				if (!options.autoResolveImfPrices) {
-					game.data.productionStep = 'imfPrices';
-					setVersion(v => v + 1);
-					publishRoomState();
-					return;
-				}
-				game.resolveImfPriceAdjustments();
-				appendLog({ type: 'game:productionImfPrices', label: 'Keep IMF price levels' });
-			}
-			finishProductionTaxes(beforeProduction);
+			setVersion(v => v + 1);
+			publishRoomState();
 		},
-		[appendLog, finishProductionTaxes, game, publishRoomState],
+		[coverNeedsAndCheckImf, finishProductionTaxes, publishRoomState],
 	);
 
 	const resolveImfPriceAdjustments = React.useCallback(
@@ -534,8 +563,8 @@ function useGameControllerValue(): GameController {
 		[appendLog, finishProductionTaxes, game],
 	);
 
-	const beginProduction = React.useCallback(
-		(demonstrationAllocation?: DemonstrationAllocation) => {
+	const produceGoods = React.useCallback(
+		(demonstrationAllocation?: DemonstrationAllocation, auto = false) => {
 			const resolvedDemonstration = game.data.roles.workingClass.data.demonstration
 				? (demonstrationAllocation ?? game.getDefaultDemonstrationPenalty())
 				: null;
@@ -547,17 +576,27 @@ function useGameControllerValue(): GameController {
 				appendLog({
 					type: 'workingClass:resolveDemonstration',
 					role: RoleEnum.workingClass,
-					label: 'Resolve demonstration',
+					label: auto ? 'Auto resolve demonstration' : 'Resolve demonstration',
 					payload: { allocation: resolvedDemonstration },
 				});
 			}
 			game.produceGoodsAndServices();
 			game.data.productionStep = 'coverNeeds';
-			appendLog({ type: 'game:productionProduceGoods', label: 'Production: goods and wages' });
+			appendLog({
+				type: 'game:productionProduceGoods',
+				label: auto ? 'Auto production: goods and wages' : 'Production: goods and wages',
+			});
+		},
+		[appendLog, game],
+	);
+
+	const beginProduction = React.useCallback(
+		(demonstrationAllocation?: DemonstrationAllocation) => {
+			produceGoods(demonstrationAllocation);
 			setVersion(v => v + 1);
 			publishRoomState();
 		},
-		[appendLog, game, publishRoomState],
+		[produceGoods, publishRoomState],
 	);
 
 	const resolveCoverNeeds = React.useCallback(
@@ -572,27 +611,10 @@ function useGameControllerValue(): GameController {
 	const runProduction = React.useCallback(
 		(demonstrationAllocation?: DemonstrationAllocation) => {
 			const beforeProduction = collectGameSnapshot(game);
-			const resolvedDemonstration = game.data.roles.workingClass.data.demonstration
-				? (demonstrationAllocation ?? game.getDefaultDemonstrationPenalty())
-				: null;
-			game.data.phase = GamePhaseEnum.production;
-			game.data.currentRoleName = null;
-			if (resolvedDemonstration) {
-				game.resolveDemonstrationPenalty(resolvedDemonstration);
-				appendLog({
-					type: 'workingClass:resolveDemonstration',
-					role: RoleEnum.workingClass,
-					label: 'Resolve demonstration',
-					payload: { allocation: resolvedDemonstration },
-				});
-			}
-			game.data.productionStep = 'produceGoods';
-			game.produceGoodsAndServices();
-			game.data.productionStep = 'coverNeeds';
-			appendLog({ type: 'game:productionProduceGoods', label: 'Production: goods and wages' });
+			produceGoods(demonstrationAllocation);
 			finishProduction(beforeProduction, undefined, { autoResolveImfPrices: true });
 		},
-		[appendLog, finishProduction, game],
+		[finishProduction, game, produceGoods],
 	);
 
 	const finishCurrentRole = React.useCallback(() => {
@@ -808,46 +830,7 @@ function useGameControllerValue(): GameController {
 		try {
 			let steps = 0;
 
-			const autoScoring = () => {
-				const beforeScoring = collectGameSnapshot(game);
-				game.data.phase = GamePhaseEnum.scoring;
-				game.scoreRound();
-				const scoringEvents = createDeltaPhaseEvents(
-					game,
-					beforeScoring,
-					GamePhaseEnum.scoring,
-					'Scoring phase',
-					'Round scoring, prosperity, wealth, legitimacy, and cleanup effects resolved.',
-				);
-				appendLog({ type: 'game:scoringStart', label: `Auto scoring round ${game.data.round}` });
-				game.cleanupRound();
-				if (game.data.round >= 5) {
-					const beforeFinal = collectGameSnapshot(game);
-					game.finalizeGame();
-					appendPhaseEvents([
-						...scoringEvents,
-						...createDeltaPhaseEvents(
-							game,
-							beforeFinal,
-							GamePhaseEnum.finished,
-							'Endgame scoring',
-							'Loan penalties, final policy scoring, stored goods, and tie breakers resolved.',
-						),
-						createFinishedEvent(game),
-					]);
-					appendLog({ type: 'game:end', label: 'Solo run complete' });
-					return;
-				}
-
-				const beforePreparation = collectGameSnapshot(game);
-				game.setupRound();
-				game.data.turn = 1;
-				game.data.phase = GamePhaseEnum.action;
-				game.data.currentRoleName = game.activeRoleNames[0] ?? null;
-				for (const role of Object.values(game.data.roles)) role.data.usedActions = [];
-				appendPhaseEvents([...scoringEvents, ...createPreparationEvents(game, beforePreparation)]);
-				appendLog({ type: 'game:roundStart', label: `Round ${game.data.round} start` });
-			};
+			const autoScoring = () => scoreAndAdvance(undefined, true);
 
 			const autoElections = () => {
 				const proposals = Object.entries(game.data.board.policyProposals).filter(([, proposal]) => proposal);
@@ -873,56 +856,9 @@ function useGameControllerValue(): GameController {
 
 			const autoProduction = () => {
 				const beforeProduction = collectGameSnapshot(game);
-				const resolvedDemonstration = game.data.roles.workingClass.data.demonstration
-					? game.getDefaultDemonstrationPenalty()
-					: null;
-				game.data.phase = GamePhaseEnum.production;
-				game.data.currentRoleName = null;
-				if (resolvedDemonstration) {
-					game.resolveDemonstrationPenalty(resolvedDemonstration);
-					appendLog({
-						type: 'workingClass:resolveDemonstration',
-						role: RoleEnum.workingClass,
-						label: 'Auto resolve demonstration',
-						payload: { allocation: resolvedDemonstration },
-					});
-				}
-				game.data.productionStep = 'produceGoods';
-				game.produceGoodsAndServices();
-				game.data.productionStep = 'coverNeeds';
-				appendLog({ type: 'game:productionProduceGoods', label: 'Auto production: goods and wages' });
-				game.coverNeeds();
-				game.data.productionStep = 'checkImf';
-				appendLog({ type: 'game:productionCoverNeeds', label: 'Auto production: needs' });
-				const imfResult = game.checkImf();
-				if (imfResult?.intervened) {
-					appendLog({
-						type: 'game:productionCheckImf',
-						label: 'Auto IMF intervention',
-						payload: {
-							changedPolicies: imfResult.changedPolicies,
-							priceAdjustment: imfResult.priceAdjustment,
-						},
-					});
-				}
-				if (game.data.pendingImfPriceAdjustment) {
-					game.resolveImfPriceAdjustments();
-					appendLog({ type: 'game:productionImfPrices', label: 'Auto keep IMF price levels' });
-				}
-				game.data.productionStep = 'payTaxes';
-				game.payTaxes();
-				appendLog({ type: 'game:productionPayTaxes', label: 'Auto production: taxes and IMF' });
-				game.data.productionStep = null;
-				game.data.phase = GamePhaseEnum.elections;
-				appendPhaseEvents(
-					createDeltaPhaseEvents(
-						game,
-						beforeProduction,
-						GamePhaseEnum.production,
-						'Production phase',
-						'Produced goods and services, paid wages, covered needs, checked IMF pressure, and paid taxes.',
-					),
-				);
+				produceGoods(undefined, true);
+				coverNeedsAndCheckImf(undefined, { auto: true, autoResolveImfPrices: true });
+				payProductionTaxes(beforeProduction, true);
 				autoElections();
 			};
 
@@ -940,10 +876,7 @@ function useGameControllerValue(): GameController {
 					return;
 				}
 
-				for (const role of Object.values(game.data.roles)) role.data.usedActions = [];
-				game.data.phase = GamePhaseEnum.action;
-				game.data.currentRoleName = activeRoles[0] ?? null;
-				game.data.turn += 1;
+				startNextTurn();
 			};
 
 			while (game.data.phase !== GamePhaseEnum.finished && steps++ < 600) {
@@ -986,7 +919,16 @@ function useGameControllerValue(): GameController {
 			setApiError(error instanceof Error ? error.message : String(error));
 			setVersion(v => v + 1);
 		}
-	}, [appendLog, appendPhaseEvents, game, publishRoomState]);
+	}, [
+		appendLog,
+		coverNeedsAndCheckImf,
+		game,
+		payProductionTaxes,
+		produceGoods,
+		publishRoomState,
+		scoreAndAdvance,
+		startNextTurn,
+	]);
 
 	return useMemo(
 		() => ({
@@ -1051,13 +993,6 @@ function useGameControllerValue(): GameController {
 		],
 	);
 }
-
-const phaseRoleLabels: Record<RoleName, string> = {
-	[RoleEnum.workingClass]: 'Working Class',
-	[RoleEnum.middleClass]: 'Middle Class',
-	[RoleEnum.capitalist]: 'Capitalist Class',
-	[RoleEnum.state]: 'State',
-};
 
 const trackedResources = [
 	ResourceEnum.money,
@@ -1195,7 +1130,7 @@ function preparationWorkerChips(game: Game, before: GameSnapshot, after: GameSna
 			const previous = before[roleName]?.workers?.total ?? 0;
 			const current = after[roleName]?.workers?.total ?? 0;
 			return {
-				label: phaseRoleLabels[roleName],
+				label: roleLabels[roleName],
 				value: `${current - previous > 0 ? '+' : ''}${current - previous}`,
 				tone: current > previous ? 'good' : 'neutral',
 			} satisfies PhaseEventChip;
@@ -1219,7 +1154,7 @@ function createDeltaPhaseEvents(
 				round: game.data.round,
 				phase,
 				role: roleName,
-				title: `${phaseRoleLabels[roleName]} ${title}`,
+				title: `${roleLabels[roleName]} ${title}`,
 				detail,
 				chips,
 			};
@@ -1267,14 +1202,14 @@ function addDeltaChip(chips: PhaseEventChip[], label: string, before: number, af
 }
 
 function createFinishedEvent(game: Game): PhaseEventDraft {
-	const winners = game.data.winners.map(role => phaseRoleLabels[role]).join(', ');
+	const winners = game.data.winners.map(role => roleLabels[role]).join(', ');
 	return {
 		round: game.data.round,
 		phase: GamePhaseEnum.finished,
 		title: winners ? `Winner: ${winners}` : 'Shared victory',
 		detail: 'Final scores are locked. Ties are resolved by policy preference, State priority, then voting cubes.',
 		chips: game.activeRoleNames.map(roleName => ({
-			label: phaseRoleLabels[roleName],
+			label: roleLabels[roleName],
 			value: `${game.data.finalScores[roleName] ?? game.data.roles[roleName].data.score} VP`,
 			tone: game.data.winners.includes(roleName) ? 'good' : 'neutral',
 		})),
