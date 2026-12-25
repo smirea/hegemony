@@ -75,9 +75,7 @@ function createSession(playerCount: number): Session {
 }
 
 function getSession(id: string) {
-	const session = sessions.get(id);
-	if (!session) return null;
-	return session;
+	return sessions.get(id) ?? null;
 }
 
 function getOrCreateRoom(id: string, playerCount = 3) {
