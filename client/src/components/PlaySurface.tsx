@@ -25,11 +25,18 @@ import {
 } from 'shared/logic/types';
 import type { CoverNeedsInput, CoverNeedsSource, EventPenaltyTargets, ImfPriceAdjustments } from 'shared/logic/Game';
 import { actionCardsByRole, type ActionCard } from 'shared/logic/cards/actionCards';
+import {
+	type CardEffectResolution,
+	companyWorkerMatchesSlot,
+	isResourceName,
+	roleCanPriceResource,
+} from 'shared/logic/cardEffects';
+import type { BusinessDealCard } from 'shared/logic/cards/businessDealCards';
 
 import { assetUrl, type GameRoom, type LoggedAction } from 'client/utils/api';
 import colors, { colorsRGBA } from 'client/utils/colors';
 import { DEBUG_ID, type PlayerView, useLocalStorage } from 'client/utils/storage';
-import { type PhaseEvent, useGameController } from 'client/utils/useGame';
+import { cardEffectGroupId, isCardEffectAction, type PhaseEvent, useGameController } from 'client/utils/useGame';
 import {
 	companyCapacity,
 	companyStatus,
@@ -746,7 +753,7 @@ const WorkerClassBoard: React.FC<{ role: WorkingMiddleRole }> = ({ role }) => {
 			<BoardTrack label='Workers' min={10} max={30} value={workers.length} />
 			<BoardTrack label='Population' min={3} max={10} value={roleData.getPopulation()} />
 			<BoardTrack label='Prosperity' min={0} max={roleData.prosperityValues.length - 1} value={prosperity} />
-			<BoardSmallGrid>
+			<BoardMetricGrid>
 				<BoardMetric>
 					<span>Unemployed</span>
 					<b>{unemployed.length}</b>
@@ -759,7 +766,7 @@ const WorkerClassBoard: React.FC<{ role: WorkingMiddleRole }> = ({ role }) => {
 					<span>Loans</span>
 					<b>{roleData.data.resources.money.loans}</b>
 				</BoardMetric>
-			</BoardSmallGrid>
+			</BoardMetricGrid>
 			{role === RoleEnum.workingClass ? (
 				<>
 					<LaborPressureBoard />
@@ -792,7 +799,7 @@ const LaborPressureBoard: React.FC = () => {
 				<span>Labor Pressure</span>
 				<b>{active ? 'Active' : ready ? 'Ready' : 'Quiet'}</b>
 			</LaborPressureHeader>
-			<BoardSmallGrid>
+			<BoardMetricGrid>
 				<BoardMetric>
 					<span>Need</span>
 					<b>{threshold}</b>
@@ -805,7 +812,7 @@ const LaborPressureBoard: React.FC = () => {
 					<span>VP Loss</span>
 					<b>{maxLoss}</b>
 				</BoardMetric>
-			</BoardSmallGrid>
+			</BoardMetricGrid>
 			<LaborPressureSplit>
 				{targets.map(roleName => (
 					<LaborPressureTarget key={roleName} role={roleName}>
@@ -861,7 +868,7 @@ const CapitalistBoard: React.FC = () => {
 	const role = game.data.roles.capitalist;
 	return (
 		<BoardDetails>
-			<BoardSmallGrid>
+			<BoardMetricGrid>
 				<BoardMetric>
 					<span>Companies</span>
 					<b>
@@ -876,13 +883,13 @@ const CapitalistBoard: React.FC = () => {
 					<span>Loans</span>
 					<b>{role.data.resources.money.loans}</b>
 				</BoardMetric>
-			</BoardSmallGrid>
+			</BoardMetricGrid>
 			<MarketList>
 				{role.data.companyMarket.slice(0, 4).map(cardId => (
 					<MarketItem key={cardId}>{game.getCompanyDefinition(cardId).name}</MarketItem>
 				))}
 			</MarketList>
-			<BoardSmallGrid>
+			<BoardMetricGrid>
 				<BoardMetric>
 					<span>FTZ Food</span>
 					<b>{role.data.freeTradeZoneResources.food.value}</b>
@@ -891,7 +898,7 @@ const CapitalistBoard: React.FC = () => {
 					<span>FTZ Luxury</span>
 					<b>{role.data.freeTradeZoneResources.luxury.value}</b>
 				</BoardMetric>
-			</BoardSmallGrid>
+			</BoardMetricGrid>
 		</BoardDetails>
 	);
 };
@@ -902,7 +909,7 @@ const StateBoard: React.FC = () => {
 	const legitimacy = role.data.legitimacy;
 	return (
 		<BoardDetails>
-			<BoardSmallGrid>
+			<BoardMetricGrid>
 				<BoardMetric>
 					<span>Treasury</span>
 					<b>{role.data.resources.money.value}</b>
@@ -915,16 +922,16 @@ const StateBoard: React.FC = () => {
 					<span>Loans</span>
 					<b>{role.data.resources.money.loans}</b>
 				</BoardMetric>
-			</BoardSmallGrid>
+			</BoardMetricGrid>
 			{role.active ? (
-				<BoardSmallGrid>
+				<BoardMetricGrid>
 					{Object.entries(legitimacy).map(([roleName, value]) => (
 						<BoardMetric key={roleName}>
 							<span>{roleLabels[roleName as RoleName]}</span>
 							<b>{value}</b>
 						</BoardMetric>
 					))}
-				</BoardSmallGrid>
+				</BoardMetricGrid>
 			) : null}
 		</BoardDetails>
 	);
@@ -1307,9 +1314,9 @@ const ImfPriceAdjustmentPanel: React.FC<{ safe: (fn: () => void) => void }> = ({
 				<strong>IMF prices</strong>
 				<span>{pending.changedPolicies.map(policy => policyLabels[policy]).join(', ')}</span>
 			</div>
-			<ImfPriceGrid>
+			<CoverNeedsGrid>
 				{pending.roles.map(roleName => (
-					<ImfPriceCard key={roleName} role={roleName}>
+					<CoverNeedsCard key={roleName} role={roleName}>
 						<CoverNeedsSummary>
 							<RoleIcon role={roleName} size={1.35} />
 							<div>
@@ -1336,9 +1343,9 @@ const ImfPriceAdjustmentPanel: React.FC<{ safe: (fn: () => void) => void }> = ({
 								</select>
 							</ImfPriceRow>
 						))}
-					</ImfPriceCard>
+					</CoverNeedsCard>
 				))}
-			</ImfPriceGrid>
+			</CoverNeedsGrid>
 			<ButtonRow>
 				<button type='button' onClick={() => setAdjustments(defaults)}>
 					Keep
@@ -1530,7 +1537,7 @@ type PendingCardEffect = {
 	cards: Array<{
 		id: string;
 		label: string;
-		businessDeal?: { food: number; luxury: number; cost: number; tariffs: [number, number] };
+		businessDeal?: BusinessDealTerms;
 	}>;
 };
 
@@ -1670,6 +1677,112 @@ const CardEffectStatus: React.FC<{ role: RoleName; canResolve: boolean }> = ({ r
 	);
 };
 
+type BusinessDealTerms = { food: number; luxury: number; cost: number; tariffs: [number, number] };
+
+function businessDealTerms(card: BusinessDealCard): BusinessDealTerms {
+	return { food: card.goods.food ?? 0, luxury: card.goods.luxury ?? 0, cost: card.cost, tariffs: card.tariffs };
+}
+
+const emptyDealSplit = { storageFood: 0, storageLuxury: 0, freeTradeZoneFood: 0, freeTradeZoneLuxury: 0 };
+
+/** how a business deal's goods are split between storage and the free trade zone, with its inputs */
+function useDealSplit(dealId: string | undefined, deal: BusinessDealTerms | undefined) {
+	const { game } = useGameController();
+	const [split, setSplit] = React.useState(emptyDealSplit);
+	React.useEffect(() => {
+		setSplit(deal ? { ...emptyDealSplit, storageFood: deal.food, storageLuxury: deal.luxury } : emptyDealSplit);
+	}, [dealId, deal?.food, deal?.luxury]);
+
+	const { foreignTrade } = game.data.board.policies;
+	const tariff =
+		deal && split.storageFood + split.storageLuxury
+			? foreignTrade === 0
+				? deal.tariffs[0]
+				: foreignTrade === 1
+					? deal.tariffs[1]
+					: 0
+			: 0;
+	const food = split.storageFood + split.freeTradeZoneFood;
+	const luxury = split.storageLuxury + split.freeTradeZoneLuxury;
+	const input = (key: keyof typeof emptyDealSplit, max: number) => (
+		<input
+			type='number'
+			min={0}
+			max={max}
+			value={split[key]}
+			onChange={event => {
+				const amount = Math.min(Math.max(0, Math.floor(Number(event.target.value) || 0)), max);
+				setSplit(current => ({ ...current, [key]: amount }));
+			}}
+		/>
+	);
+
+	return {
+		valid: !!deal && food <= deal.food && luxury <= deal.luxury && food + luxury > 0,
+		storage: { food: split.storageFood, luxury: split.storageLuxury },
+		freeTradeZone: { food: split.freeTradeZoneFood, luxury: split.freeTradeZoneLuxury },
+		grid: deal ? (
+			<DealSplitGrid>
+				<small>
+					Cost {deal.cost} + tariff {tariff}
+				</small>
+				<DealSplitRow>
+					<span>Food {deal.food}</span>
+					{input('storageFood', deal.food)}
+					{input('freeTradeZoneFood', deal.food)}
+				</DealSplitRow>
+				<DealSplitRow>
+					<span>Luxury {deal.luxury}</span>
+					{input('storageLuxury', deal.luxury)}
+					{input('freeTradeZoneLuxury', deal.luxury)}
+				</DealSplitRow>
+				<DealSplitLegend>
+					<span>Storage</span>
+					<span>FTZ</span>
+				</DealSplitLegend>
+			</DealSplitGrid>
+		) : null,
+	};
+}
+
+const ElectionVoteRow: React.FC<{
+	roleName: RoleName;
+	checked: boolean;
+	onToggle: () => void;
+	influence: number;
+	maxInfluence?: number;
+	onInfluence: (value: number) => void;
+}> = ({ roleName, checked, onToggle, influence, maxInfluence, onInfluence }) => (
+	<ElectionVote>
+		<label>
+			<input type='checkbox' checked={checked} onChange={onToggle} />
+			{roleLabels[roleName]}
+		</label>
+		<input
+			type='number'
+			min={0}
+			max={maxInfluence}
+			value={influence}
+			onChange={event => onInfluence(Number(event.target.value))}
+		/>
+	</ElectionVote>
+);
+
+/** the entered influence, limited to what the role can spend */
+function clampedInfluence(
+	game: ReturnType<typeof useGameController>['game'],
+	roleName: RoleName,
+	influence: Record<string, number>,
+) {
+	return Math.min(Math.max(0, influence[roleName] ?? 0), votingInfluenceAvailable(game, roleName));
+}
+
+function influenceSpend(game: ReturnType<typeof useGameController>['game'], influence: Record<string, number>) {
+	return Object.fromEntries(
+		game.activeRoleNames.map(roleName => [roleName, clampedInfluence(game, roleName, influence)]),
+	);
+}
+
 const CardEffectDecision: React.FC<{
 	role: RoleName;
 	playId: string;
@@ -1703,12 +1816,6 @@ const CardEffectDecision: React.FC<{
 	const [optionIndex, setOptionIndex] = React.useState(0);
 	const [choiceCardId, setChoiceCardId] = React.useState(choiceSource?.cards?.[0]?.id ?? '');
 	const [cardId, setCardId] = React.useState(cardSource?.cards[0]?.id ?? '');
-	const [cardDealSplit, setCardDealSplit] = React.useState({
-		storageFood: 0,
-		storageLuxury: 0,
-		freeTradeZoneFood: 0,
-		freeTradeZoneLuxury: 0,
-	});
 	const [eventCardId, setEventCardId] = React.useState(eventSource?.events[0]?.id ?? '');
 	const [immediatePolicy, setImmediatePolicy] = React.useState<PolicyName>(
 		immediateVoteSource?.proposals[0]?.policy ?? PolicyEnum.fiscalPolicy,
@@ -1751,23 +1858,8 @@ const CardEffectDecision: React.FC<{
 	const selectedValue = policyChoice?.values.includes(value) ? value : policyChoice?.values[0];
 	const selectedCardForDecision = cardSource?.cards.find(card => card.id === cardId) ?? cardSource?.cards[0];
 	const selectedBusinessDeal = selectedCardForDecision?.businessDeal;
-	const cardDealStorageGoods = cardDealSplit.storageFood + cardDealSplit.storageLuxury;
-	const cardDealTariff =
-		selectedBusinessDeal && cardDealStorageGoods
-			? game.data.board.policies.foreignTrade === 0
-				? selectedBusinessDeal.tariffs[0]
-				: game.data.board.policies.foreignTrade === 1
-					? selectedBusinessDeal.tariffs[1]
-					: 0
-			: 0;
-	const cardDealFoodTotal = cardDealSplit.storageFood + cardDealSplit.freeTradeZoneFood;
-	const cardDealLuxuryTotal = cardDealSplit.storageLuxury + cardDealSplit.freeTradeZoneLuxury;
-	const canResolveSelectedCard =
-		!!selectedCardForDecision &&
-		(!selectedBusinessDeal ||
-			(cardDealFoodTotal <= selectedBusinessDeal.food &&
-				cardDealLuxuryTotal <= selectedBusinessDeal.luxury &&
-				cardDealFoodTotal + cardDealLuxuryTotal > 0));
+	const cardDeal = useDealSplit(selectedCardForDecision?.id, selectedBusinessDeal);
+	const canResolveSelectedCard = !!selectedCardForDecision && (!selectedBusinessDeal || cardDeal.valid);
 	const resourceCombinationSignature = resourceCombinationSource
 		? `${resourceCombinationSource.resources.join('|')}:${resourceCombinationSource.total}:${resourceCombinationSource.minimumEach}`
 		: '';
@@ -1783,32 +1875,20 @@ const CardEffectDecision: React.FC<{
 	const voteTargetSplitSignature = voteTargetSplitSource
 		? `${voteTargetSplitSource.total}:${voteTargetSplitSource.targets.map(target => `${target.id}:${target.available}`).join('|')}`
 		: '';
-	const setCardDealAmount = (key: keyof typeof cardDealSplit, max: number, raw: number) => {
-		setCardDealSplit(current => ({ ...current, [key]: Math.min(Math.max(0, Math.floor(raw || 0)), max) }));
+	const setAmount = (
+		setAmounts: React.Dispatch<React.SetStateAction<Record<string, number>>>,
+		key: string,
+		raw: number,
+	) => {
+		setAmounts(current => ({ ...current, [key]: Math.max(0, Math.floor(raw || 0)) }));
 	};
-	const setCombinationAmount = (resourceName: Resource, raw: number) => {
-		setCombinationAmounts(current => ({
-			...current,
-			[resourceName]: Math.max(0, Math.floor(raw || 0)),
-		}));
-	};
-	const setSourceSplitAmount = (source: RoleName, raw: number) => {
-		setSourceSplitAmounts(current => ({
-			...current,
-			[source]: Math.max(0, Math.floor(raw || 0)),
-		}));
-	};
-	const setTargetSplitAmount = (target: PlayerClassRole, raw: number) => {
-		setTargetSplitAmounts(current => ({
-			...current,
-			[target]: Math.max(0, Math.floor(raw || 0)),
-		}));
-	};
-	const setVoteSplitAmount = (target: PlayerClassRole, raw: number) => {
-		setVoteSplitAmounts(current => ({
-			...current,
-			[target]: Math.max(0, Math.floor(raw || 0)),
-		}));
+	const apply = (resolution: CardEffectResolution) => {
+		try {
+			controller.resolveCardEffect(playId, effectIndex, resolution, sourceGroupId);
+			setError(null);
+		} catch (e) {
+			setError(e instanceof Error ? e.message : String(e));
+		}
 	};
 	const toggleMoneySelectionTarget = (target: PlayerClassRole) => {
 		if (!moneyTargetSelectionSource) return;
@@ -1843,19 +1923,6 @@ const CardEffectDecision: React.FC<{
 	}, [cardSource, cardId]);
 
 	React.useEffect(() => {
-		if (!selectedBusinessDeal) {
-			setCardDealSplit({ storageFood: 0, storageLuxury: 0, freeTradeZoneFood: 0, freeTradeZoneLuxury: 0 });
-			return;
-		}
-		setCardDealSplit({
-			storageFood: selectedBusinessDeal.food,
-			storageLuxury: selectedBusinessDeal.luxury,
-			freeTradeZoneFood: 0,
-			freeTradeZoneLuxury: 0,
-		});
-	}, [selectedCardForDecision?.id, selectedBusinessDeal?.food, selectedBusinessDeal?.luxury]);
-
-	React.useEffect(() => {
 		if (!eventSource?.events.length) return;
 		if (!eventSource.events.some(event => event.id === eventCardId)) setEventCardId(eventSource.events[0].id);
 	}, [eventSource, eventCardId]);
@@ -1886,7 +1953,7 @@ const CardEffectDecision: React.FC<{
 		setSourceSplitAmounts(current =>
 			resourceSourceSplitAmountsValid(resourceSourceSplitSource, current)
 				? current
-				: defaultResourceSourceSplitAmounts(resourceSourceSplitSource),
+				: greedyAmounts(resourceSourceSplitSource.sources, resourceSourceSplitSource.max),
 		);
 	}, [resourceSourceSplitSignature, resourceSourceSplitSource]);
 
@@ -1914,7 +1981,7 @@ const CardEffectDecision: React.FC<{
 		setVoteSplitAmounts(current =>
 			voteTargetSplitAmountsValid(voteTargetSplitSource, current)
 				? current
-				: defaultVoteTargetSplitAmounts(voteTargetSplitSource),
+				: greedyAmounts(voteTargetSplitSource.targets, voteTargetSplitSource.total),
 		);
 	}, [voteTargetSplitSignature, voteTargetSplitSource]);
 
@@ -2027,22 +2094,12 @@ const CardEffectDecision: React.FC<{
 						data-testid='card-effect-decision:apply'
 						disabled={needsChoiceCard && !selectedChoiceCard}
 						onClick={() => {
-							try {
-								if (needsChoiceCard && !selectedChoiceCard) return;
-								controller.resolveCardEffect(
-									playId,
-									effectIndex,
-									{
-										type: 'choice',
-										optionIndex,
-										cardId: needsChoiceCard ? selectedChoiceCard?.id : undefined,
-									},
-									sourceGroupId,
-								);
-								setError(null);
-							} catch (e) {
-								setError(e instanceof Error ? e.message : String(e));
-							}
+							if (needsChoiceCard && !selectedChoiceCard) return;
+							apply({
+								type: 'choice',
+								optionIndex,
+								cardId: needsChoiceCard ? selectedChoiceCard?.id : undefined,
+							});
 						}}
 					>
 						Apply
@@ -2069,89 +2126,20 @@ const CardEffectDecision: React.FC<{
 						type='button'
 						data-testid='card-effect-decision:apply'
 						disabled={!canResolveSelectedCard}
-						onClick={() => {
-							try {
-								if (!canResolveSelectedCard) return;
-								controller.resolveCardEffect(
-									playId,
-									effectIndex,
-									{
-										type: 'card',
-										cardId: selectedCardForDecision.id,
-										storage: selectedBusinessDeal
-											? { food: cardDealSplit.storageFood, luxury: cardDealSplit.storageLuxury }
-											: undefined,
-										freeTradeZone: selectedBusinessDeal
-											? {
-													food: cardDealSplit.freeTradeZoneFood,
-													luxury: cardDealSplit.freeTradeZoneLuxury,
-												}
-											: undefined,
-									},
-									sourceGroupId,
-								);
-								setError(null);
-							} catch (e) {
-								setError(e instanceof Error ? e.message : String(e));
-							}
-						}}
+						onClick={() =>
+							canResolveSelectedCard &&
+							apply({
+								type: 'card',
+								cardId: selectedCardForDecision.id,
+								storage: selectedBusinessDeal ? cardDeal.storage : undefined,
+								freeTradeZone: selectedBusinessDeal ? cardDeal.freeTradeZone : undefined,
+							})
+						}
 					>
 						Apply
 					</button>
 				</CardDecisionRow>
-				{selectedBusinessDeal ? (
-					<DealSplitGrid>
-						<small>
-							Cost {selectedBusinessDeal.cost} + tariff {cardDealTariff}
-						</small>
-						<DealSplitRow>
-							<span>Food {selectedBusinessDeal.food}</span>
-							<input
-								type='number'
-								min={0}
-								max={selectedBusinessDeal.food}
-								value={cardDealSplit.storageFood}
-								onChange={event =>
-									setCardDealAmount('storageFood', selectedBusinessDeal.food, Number(event.target.value))
-								}
-							/>
-							<input
-								type='number'
-								min={0}
-								max={selectedBusinessDeal.food}
-								value={cardDealSplit.freeTradeZoneFood}
-								onChange={event =>
-									setCardDealAmount('freeTradeZoneFood', selectedBusinessDeal.food, Number(event.target.value))
-								}
-							/>
-						</DealSplitRow>
-						<DealSplitRow>
-							<span>Luxury {selectedBusinessDeal.luxury}</span>
-							<input
-								type='number'
-								min={0}
-								max={selectedBusinessDeal.luxury}
-								value={cardDealSplit.storageLuxury}
-								onChange={event =>
-									setCardDealAmount('storageLuxury', selectedBusinessDeal.luxury, Number(event.target.value))
-								}
-							/>
-							<input
-								type='number'
-								min={0}
-								max={selectedBusinessDeal.luxury}
-								value={cardDealSplit.freeTradeZoneLuxury}
-								onChange={event =>
-									setCardDealAmount('freeTradeZoneLuxury', selectedBusinessDeal.luxury, Number(event.target.value))
-								}
-							/>
-						</DealSplitRow>
-						<DealSplitLegend>
-							<span>Storage</span>
-							<span>FTZ</span>
-						</DealSplitLegend>
-					</DealSplitGrid>
-				) : null}
+				{cardDeal.grid}
 				{error ? <small>{error}</small> : null}
 			</CardDecisionRoot>
 		);
@@ -2174,23 +2162,13 @@ const CardEffectDecision: React.FC<{
 						type='button'
 						data-testid='card-effect-decision:apply'
 						disabled={!selectedEvent}
-						onClick={() => {
-							try {
-								if (!selectedEvent) return;
-								controller.resolveCardEffect(
-									playId,
-									effectIndex,
-									{
-										type: 'event',
-										cardId: selectedEvent.id,
-									},
-									sourceGroupId,
-								);
-								setError(null);
-							} catch (e) {
-								setError(e instanceof Error ? e.message : String(e));
-							}
-						}}
+						onClick={() =>
+							selectedEvent &&
+							apply({
+								type: 'event',
+								cardId: selectedEvent.id,
+							})
+						}
 					>
 						Apply
 					</button>
@@ -2233,30 +2211,20 @@ const CardEffectDecision: React.FC<{
 						type='button'
 						data-testid='card-effect-decision:apply'
 						disabled={!selectedProposal}
-						onClick={() => {
-							try {
-								if (!selectedProposal) return;
-								controller.resolveCardEffect(
-									playId,
-									effectIndex,
-									{
-										type: 'immediate-vote',
-										policy: selectedProposal.policy,
-										preferences: Object.fromEntries(
-											game.activeRoleNames.map(roleName => [
-												roleName,
-												immediatePreferences[policyKey]?.[roleName] ?? selectedProposal.proposer === roleName,
-											]),
-										),
-										influence: immediateInfluence[policyKey] ?? {},
-									},
-									sourceGroupId,
-								);
-								setError(null);
-							} catch (e) {
-								setError(e instanceof Error ? e.message : String(e));
-							}
-						}}
+						onClick={() =>
+							selectedProposal &&
+							apply({
+								type: 'immediate-vote',
+								policy: selectedProposal.policy,
+								preferences: Object.fromEntries(
+									game.activeRoleNames.map(roleName => [
+										roleName,
+										immediatePreferences[policyKey]?.[roleName] ?? selectedProposal.proposer === roleName,
+									]),
+								),
+								influence: immediateInfluence[policyKey] ?? {},
+							})
+						}
 					>
 						Apply
 					</button>
@@ -2267,27 +2235,19 @@ const CardEffectDecision: React.FC<{
 							{selectedProposal.label} by {roleLabels[selectedProposal.proposer]}
 						</strong>
 						{game.activeRoleNames.map(roleName => (
-							<ElectionVote key={roleName}>
-								<label>
-									<input
-										type='checkbox'
-										checked={immediatePreferences[policyKey]?.[roleName] ?? selectedProposal.proposer === roleName}
-										onChange={() => togglePreference(roleName)}
-									/>
-									{roleLabels[roleName]}
-								</label>
-								<input
-									type='number'
-									min={0}
-									value={immediateInfluence[policyKey]?.[roleName] ?? 0}
-									onChange={event =>
-										setImmediateInfluence(current => ({
-											...current,
-											[policyKey]: { ...current[policyKey], [roleName]: Number(event.target.value) },
-										}))
-									}
-								/>
-							</ElectionVote>
+							<ElectionVoteRow
+								key={roleName}
+								roleName={roleName}
+								checked={immediatePreferences[policyKey]?.[roleName] ?? selectedProposal.proposer === roleName}
+								onToggle={() => togglePreference(roleName)}
+								influence={immediateInfluence[policyKey]?.[roleName] ?? 0}
+								onInfluence={value =>
+									setImmediateInfluence(current => ({
+										...current,
+										[policyKey]: { ...current[policyKey], [roleName]: value },
+									}))
+								}
+							/>
 						))}
 					</ElectionCard>
 				) : null}
@@ -2307,22 +2267,12 @@ const CardEffectDecision: React.FC<{
 					<button
 						type='button'
 						data-testid='card-effect-decision:apply'
-						onClick={() => {
-							try {
-								controller.resolveCardEffect(
-									playId,
-									effectIndex,
-									{
-										type: 'cost',
-										cost: costSource.cost,
-									},
-									sourceGroupId,
-								);
-								setError(null);
-							} catch (e) {
-								setError(e instanceof Error ? e.message : String(e));
-							}
-						}}
+						onClick={() =>
+							apply({
+								type: 'cost',
+								cost: costSource.cost,
+							})
+						}
 					>
 						Apply
 					</button>
@@ -2348,23 +2298,13 @@ const CardEffectDecision: React.FC<{
 						type='button'
 						data-testid='card-effect-decision:apply'
 						disabled={!targetRoleSource.roles.includes(targetRole)}
-						onClick={() => {
-							try {
-								if (!targetRoleSource.roles.includes(targetRole)) return;
-								controller.resolveCardEffect(
-									playId,
-									effectIndex,
-									{
-										type: 'target-role',
-										role: targetRole,
-									},
-									sourceGroupId,
-								);
-								setError(null);
-							} catch (e) {
-								setError(e instanceof Error ? e.message : String(e));
-							}
-						}}
+						onClick={() =>
+							targetRoleSource.roles.includes(targetRole) &&
+							apply({
+								type: 'target-role',
+								role: targetRole,
+							})
+						}
 					>
 						Apply
 					</button>
@@ -2375,8 +2315,8 @@ const CardEffectDecision: React.FC<{
 	}
 
 	if (resourceCombinationSource) {
-		const amounts = normalizedResourceCombinationAmounts(resourceCombinationSource, combinationAmounts);
-		const total = resourceCombinationAmountTotal(amounts);
+		const amounts = normalizedAmounts(resourceCombinationSource.resources, combinationAmounts);
+		const total = amountTotal(amounts);
 		const canApply = resourceCombinationAmountsValid(resourceCombinationSource, amounts);
 		return (
 			<CardDecisionRoot data-testid='card-effect-decision'>
@@ -2394,7 +2334,7 @@ const CardEffectDecision: React.FC<{
 								min={resourceCombinationSource.minimumEach}
 								max={resourceCombinationSource.total}
 								value={amounts[resourceName] ?? 0}
-								onChange={event => setCombinationAmount(resourceName, Number(event.target.value))}
+								onChange={event => setAmount(setCombinationAmounts, resourceName, Number(event.target.value))}
 							/>
 						</ResourceMixRow>
 					))}
@@ -2405,23 +2345,13 @@ const CardEffectDecision: React.FC<{
 						type='button'
 						data-testid='card-effect-decision:apply'
 						disabled={!canApply}
-						onClick={() => {
-							try {
-								if (!canApply) return;
-								controller.resolveCardEffect(
-									playId,
-									effectIndex,
-									{
-										type: 'resource-combination',
-										amounts,
-									},
-									sourceGroupId,
-								);
-								setError(null);
-							} catch (e) {
-								setError(e instanceof Error ? e.message : String(e));
-							}
-						}}
+						onClick={() =>
+							canApply &&
+							apply({
+								type: 'resource-combination',
+								amounts,
+							})
+						}
 					>
 						Apply
 					</button>
@@ -2432,8 +2362,11 @@ const CardEffectDecision: React.FC<{
 	}
 
 	if (resourceSourceSplitSource) {
-		const amounts = normalizedResourceSourceSplitAmounts(resourceSourceSplitSource, sourceSplitAmounts);
-		const total = resourceSourceSplitAmountTotal(amounts);
+		const amounts = normalizedAmounts(
+			resourceSourceSplitSource.sources.map(option => option.id),
+			sourceSplitAmounts,
+		);
+		const total = amountTotal(amounts);
 		const canApply = resourceSourceSplitAmountsValid(resourceSourceSplitSource, amounts);
 		return (
 			<CardDecisionRoot data-testid='card-effect-decision'>
@@ -2452,7 +2385,7 @@ const CardEffectDecision: React.FC<{
 								min={0}
 								max={Math.min(source.available, resourceSourceSplitSource.max)}
 								value={amounts[source.id] ?? 0}
-								onChange={event => setSourceSplitAmount(source.id, Number(event.target.value))}
+								onChange={event => setAmount(setSourceSplitAmounts, source.id, Number(event.target.value))}
 							/>
 						</ResourceMixRow>
 					))}
@@ -2463,23 +2396,13 @@ const CardEffectDecision: React.FC<{
 						type='button'
 						data-testid='card-effect-decision:apply'
 						disabled={!canApply}
-						onClick={() => {
-							try {
-								if (!canApply) return;
-								controller.resolveCardEffect(
-									playId,
-									effectIndex,
-									{
-										type: 'resource-source-split',
-										amounts,
-									},
-									sourceGroupId,
-								);
-								setError(null);
-							} catch (e) {
-								setError(e instanceof Error ? e.message : String(e));
-							}
-						}}
+						onClick={() =>
+							canApply &&
+							apply({
+								type: 'resource-source-split',
+								amounts,
+							})
+						}
 					>
 						Apply
 					</button>
@@ -2490,8 +2413,11 @@ const CardEffectDecision: React.FC<{
 	}
 
 	if (resourceTargetSplitSource) {
-		const amounts = normalizedResourceTargetSplitAmounts(resourceTargetSplitSource, targetSplitAmounts);
-		const total = resourceTargetSplitAmountTotal(amounts);
+		const amounts = normalizedAmounts(
+			resourceTargetSplitSource.targets.map(target => target.id),
+			targetSplitAmounts,
+		);
+		const total = amountTotal(amounts);
 		const canApply = resourceTargetSplitAmountsValid(resourceTargetSplitSource, amounts);
 		return (
 			<CardDecisionRoot data-testid='card-effect-decision'>
@@ -2508,7 +2434,7 @@ const CardEffectDecision: React.FC<{
 								min={0}
 								max={resourceTargetSplitSource.max}
 								value={amounts[target.id] ?? 0}
-								onChange={event => setTargetSplitAmount(target.id, Number(event.target.value))}
+								onChange={event => setAmount(setTargetSplitAmounts, target.id, Number(event.target.value))}
 							/>
 						</ResourceMixRow>
 					))}
@@ -2519,24 +2445,14 @@ const CardEffectDecision: React.FC<{
 						type='button'
 						data-testid='card-effect-decision:apply'
 						disabled={!canApply}
-						onClick={() => {
-							try {
-								if (!canApply) return;
-								controller.resolveCardEffect(
-									playId,
-									effectIndex,
-									{
-										type: 'resource-target-split',
-										resource: resourceTargetSplitSource.resource,
-										amounts,
-									},
-									sourceGroupId,
-								);
-								setError(null);
-							} catch (e) {
-								setError(e instanceof Error ? e.message : String(e));
-							}
-						}}
+						onClick={() =>
+							canApply &&
+							apply({
+								type: 'resource-target-split',
+								resource: resourceTargetSplitSource.resource,
+								amounts,
+							})
+						}
 					>
 						Apply
 					</button>
@@ -2576,23 +2492,13 @@ const CardEffectDecision: React.FC<{
 						type='button'
 						data-testid='card-effect-decision:apply'
 						disabled={!canApply}
-						onClick={() => {
-							try {
-								if (!canApply) return;
-								controller.resolveCardEffect(
-									playId,
-									effectIndex,
-									{
-										type: 'money-target-selection',
-										targets: selectedTargets,
-									},
-									sourceGroupId,
-								);
-								setError(null);
-							} catch (e) {
-								setError(e instanceof Error ? e.message : String(e));
-							}
-						}}
+						onClick={() =>
+							canApply &&
+							apply({
+								type: 'money-target-selection',
+								targets: selectedTargets,
+							})
+						}
 					>
 						Apply
 					</button>
@@ -2603,8 +2509,11 @@ const CardEffectDecision: React.FC<{
 	}
 
 	if (voteTargetSplitSource) {
-		const amounts = normalizedVoteTargetSplitAmounts(voteTargetSplitSource, voteSplitAmounts);
-		const total = voteTargetSplitAmountTotal(amounts);
+		const amounts = normalizedAmounts(
+			voteTargetSplitSource.targets.map(target => target.id),
+			voteSplitAmounts,
+		);
+		const total = amountTotal(amounts);
 		const canApply = voteTargetSplitAmountsValid(voteTargetSplitSource, amounts);
 		return (
 			<CardDecisionRoot data-testid='card-effect-decision'>
@@ -2623,7 +2532,7 @@ const CardEffectDecision: React.FC<{
 								min={0}
 								max={Math.min(target.available, voteTargetSplitSource.total)}
 								value={amounts[target.id] ?? 0}
-								onChange={event => setVoteSplitAmount(target.id, Number(event.target.value))}
+								onChange={event => setAmount(setVoteSplitAmounts, target.id, Number(event.target.value))}
 							/>
 						</ResourceMixRow>
 					))}
@@ -2634,23 +2543,13 @@ const CardEffectDecision: React.FC<{
 						type='button'
 						data-testid='card-effect-decision:apply'
 						disabled={!canApply}
-						onClick={() => {
-							try {
-								if (!canApply) return;
-								controller.resolveCardEffect(
-									playId,
-									effectIndex,
-									{
-										type: 'vote-target-split',
-										amounts,
-									},
-									sourceGroupId,
-								);
-								setError(null);
-							} catch (e) {
-								setError(e instanceof Error ? e.message : String(e));
-							}
-						}}
+						onClick={() =>
+							canApply &&
+							apply({
+								type: 'vote-target-split',
+								amounts,
+							})
+						}
 					>
 						Apply
 					</button>
@@ -2701,25 +2600,15 @@ const CardEffectDecision: React.FC<{
 						type='button'
 						data-testid='card-effect-decision:apply'
 						disabled={!canApply}
-						onClick={() => {
-							try {
-								if (!canApply) return;
-								controller.resolveCardEffect(
-									playId,
-									effectIndex,
-									{
-										type: 'resource',
-										resource: selectedResource,
-										amount,
-										source: selectedSource?.id,
-									},
-									sourceGroupId,
-								);
-								setError(null);
-							} catch (e) {
-								setError(e instanceof Error ? e.message : String(e));
-							}
-						}}
+						onClick={() =>
+							canApply &&
+							apply({
+								type: 'resource',
+								resource: selectedResource,
+								amount,
+								source: selectedSource?.id,
+							})
+						}
 					>
 						Apply
 					</button>
@@ -2752,23 +2641,13 @@ const CardEffectDecision: React.FC<{
 						type='button'
 						data-testid='card-effect-decision:apply'
 						disabled={!storageResourceSource.resources.includes(storageResource)}
-						onClick={() => {
-							try {
-								if (!storageResourceSource.resources.includes(storageResource)) return;
-								controller.resolveCardEffect(
-									playId,
-									effectIndex,
-									{
-										type: 'storage-resource',
-										resource: storageResource,
-									},
-									sourceGroupId,
-								);
-								setError(null);
-							} catch (e) {
-								setError(e instanceof Error ? e.message : String(e));
-							}
-						}}
+						onClick={() =>
+							storageResourceSource.resources.includes(storageResource) &&
+							apply({
+								type: 'storage-resource',
+								resource: storageResource,
+							})
+						}
 					>
 						Apply
 					</button>
@@ -2795,23 +2674,13 @@ const CardEffectDecision: React.FC<{
 						type='button'
 						data-testid='card-effect-decision:apply'
 						disabled={!selectedCompany}
-						onClick={() => {
-							try {
-								if (!selectedCompany) return;
-								controller.resolveCardEffect(
-									playId,
-									effectIndex,
-									{
-										type: 'company',
-										companyId: selectedCompany.id,
-									},
-									sourceGroupId,
-								);
-								setError(null);
-							} catch (e) {
-								setError(e instanceof Error ? e.message : String(e));
-							}
-						}}
+						onClick={() =>
+							selectedCompany &&
+							apply({
+								type: 'company',
+								companyId: selectedCompany.id,
+							})
+						}
 					>
 						Apply
 					</button>
@@ -2860,25 +2729,15 @@ const CardEffectDecision: React.FC<{
 						type='button'
 						data-testid='card-effect-decision:apply'
 						disabled={!canApply}
-						onClick={() => {
-							try {
-								if (!canApply) return;
-								controller.resolveCardEffect(
-									playId,
-									effectIndex,
-									{
-										type: 'worker-type',
-										workerType,
-										role: workerRole,
-										companyId: selectedCompany?.id,
-									},
-									sourceGroupId,
-								);
-								setError(null);
-							} catch (e) {
-								setError(e instanceof Error ? e.message : String(e));
-							}
-						}}
+						onClick={() =>
+							canApply &&
+							apply({
+								type: 'worker-type',
+								workerType,
+								role: workerRole,
+								companyId: selectedCompany?.id,
+							})
+						}
 					>
 						Apply
 					</button>
@@ -2916,27 +2775,18 @@ const CardEffectDecision: React.FC<{
 						type='button'
 						data-testid='card-effect-decision:apply'
 						disabled={!selectedCompany || !assignmentWorkerIds.length}
-						onClick={() => {
-							try {
-								if (!selectedCompany || !assignmentWorkerIds.length) return;
-								controller.resolveCardEffect(
-									playId,
-									effectIndex,
-									{
-										type: 'worker-assignment',
-										assignments: assignmentWorkerIds.map(workerId => ({
-											target: 'company',
-											workerId,
-											companyId: selectedCompany.id,
-										})),
-									},
-									sourceGroupId,
-								);
-								setError(null);
-							} catch (e) {
-								setError(e instanceof Error ? e.message : String(e));
-							}
-						}}
+						onClick={() =>
+							selectedCompany &&
+							assignmentWorkerIds.length &&
+							apply({
+								type: 'worker-assignment',
+								assignments: assignmentWorkerIds.map(workerId => ({
+									target: 'company',
+									workerId,
+									companyId: selectedCompany.id,
+								})),
+							})
+						}
 					>
 						Assign {assignmentWorkerIds.length || ''}
 					</button>
@@ -2974,23 +2824,13 @@ const CardEffectDecision: React.FC<{
 						type='button'
 						data-testid='card-effect-decision:apply'
 						disabled={!selectionWorkerIds.length}
-						onClick={() => {
-							try {
-								if (!selectionWorkerIds.length) return;
-								controller.resolveCardEffect(
-									playId,
-									effectIndex,
-									{
-										type: 'worker-selection',
-										workerIds: selectionWorkerIds,
-									},
-									sourceGroupId,
-								);
-								setError(null);
-							} catch (e) {
-								setError(e instanceof Error ? e.message : String(e));
-							}
-						}}
+						onClick={() =>
+							selectionWorkerIds.length &&
+							apply({
+								type: 'worker-selection',
+								workerIds: selectionWorkerIds,
+							})
+						}
 					>
 						Apply {selectionWorkerIds.length || ''}
 					</button>
@@ -3018,13 +2858,6 @@ const CardEffectDecision: React.FC<{
 			[roleName]: !(current[roleName] ?? roleName === role),
 		}));
 	};
-	const policyImmediateVoteSpend = () =>
-		Object.fromEntries(
-			game.activeRoleNames.map(roleName => [
-				roleName,
-				Math.min(Math.max(0, policyInfluence[roleName] ?? 0), votingInfluenceAvailable(game, roleName)),
-			]),
-		);
 
 	return (
 		<CardDecisionRoot data-testid='card-effect-decision'>
@@ -3062,34 +2895,22 @@ const CardEffectDecision: React.FC<{
 					type='button'
 					data-testid='card-effect-decision:apply'
 					disabled={!policyChoice || selectedValue == null}
-					onClick={() => {
-						try {
-							if (!policyChoice || selectedValue == null) return;
-							controller.resolveCardEffect(
-								playId,
-								effectIndex,
-								{
-									type: 'policy',
-									policy: policyChoice.policy,
-									value: selectedValue,
-									immediateVote: usePolicyImmediateVote,
-									preferences: usePolicyImmediateVote
-										? Object.fromEntries(
-												game.activeRoleNames.map(roleName => [
-													roleName,
-													policyPreferences[roleName] ?? roleName === role,
-												]),
-											)
-										: undefined,
-									influence: usePolicyImmediateVote ? policyImmediateVoteSpend() : undefined,
-								},
-								sourceGroupId,
-							);
-							setError(null);
-						} catch (e) {
-							setError(e instanceof Error ? e.message : String(e));
-						}
-					}}
+					onClick={() =>
+						policyChoice &&
+						selectedValue != null &&
+						apply({
+							type: 'policy',
+							policy: policyChoice.policy,
+							value: selectedValue,
+							immediateVote: usePolicyImmediateVote,
+							preferences: usePolicyImmediateVote
+								? Object.fromEntries(
+										game.activeRoleNames.map(roleName => [roleName, policyPreferences[roleName] ?? roleName === role]),
+									)
+								: undefined,
+							influence: usePolicyImmediateVote ? influenceSpend(game, policyInfluence) : undefined,
+						})
+					}
 				>
 					Apply
 				</button>
@@ -3112,31 +2933,17 @@ const CardEffectDecision: React.FC<{
 					<strong>
 						{policyLabels[policyChoice.policy]} {'->'} {'ABC'[selectedValue]}
 					</strong>
-					{game.activeRoleNames.map(roleName => {
-						const maxInfluence = votingInfluenceAvailable(game, roleName);
-						const amount = Math.min(Math.max(0, policyInfluence[roleName] ?? 0), maxInfluence);
-						return (
-							<ElectionVote key={roleName}>
-								<label>
-									<input
-										type='checkbox'
-										checked={policyPreferences[roleName] ?? roleName === role}
-										onChange={() => togglePolicyPreference(roleName)}
-									/>
-									{roleLabels[roleName]}
-								</label>
-								<input
-									type='number'
-									min={0}
-									max={maxInfluence}
-									value={amount}
-									onChange={event =>
-										setPolicyInfluence(current => ({ ...current, [roleName]: Number(event.target.value) }))
-									}
-								/>
-							</ElectionVote>
-						);
-					})}
+					{game.activeRoleNames.map(roleName => (
+						<ElectionVoteRow
+							key={roleName}
+							roleName={roleName}
+							checked={policyPreferences[roleName] ?? roleName === role}
+							onToggle={() => togglePolicyPreference(roleName)}
+							influence={clampedInfluence(game, roleName, policyInfluence)}
+							maxInfluence={votingInfluenceAvailable(game, roleName)}
+							onInfluence={value => setPolicyInfluence(current => ({ ...current, [roleName]: value }))}
+						/>
+					))}
 				</ElectionCard>
 			) : null}
 			{error ? <small>{error}</small> : policyOptions.length ? null : <small>No legal policy move.</small>}
@@ -3150,14 +2957,6 @@ function cardPlayId(payload: unknown) {
 	return typeof playId === 'string' ? playId : null;
 }
 
-function cardEffectGroupId(payload: unknown) {
-	if (!payload || typeof payload !== 'object') return null;
-	const item = payload as { effectGroupId?: unknown; playId?: unknown };
-	if (typeof item.effectGroupId === 'string') return item.effectGroupId;
-	if (typeof item.playId === 'string') return item.playId;
-	return null;
-}
-
 function cardEffectResults(payload: unknown): CardEffectResultPayload[] {
 	const effects = (payload as { effects?: unknown[] } | undefined)?.effects;
 	if (!Array.isArray(effects)) return [];
@@ -3168,14 +2967,6 @@ function isCardEffectResult(effect: unknown): effect is CardEffectResultPayload 
 	if (!effect || typeof effect !== 'object') return false;
 	const item = effect as Record<string, unknown>;
 	return typeof item.type === 'string' && typeof item.amount === 'number' && typeof item.applied === 'boolean';
-}
-
-function isCardEffectStartAction(type: string) {
-	return type.endsWith(':playCard') || type === 'state:eventAction';
-}
-
-function isCardEffectAction(type: string) {
-	return isCardEffectStartAction(type) || type.endsWith(':resolveCardEffect');
 }
 
 function latestPendingCardEffectSource(actionLog: LoggedAction[], role: RoleName) {
@@ -3310,12 +3101,7 @@ function pendingCardEffect(
 			return {
 				id,
 				label: `${card.name} ${card.cost} / F${card.goods.food ?? 0} L${card.goods.luxury ?? 0}`,
-				businessDeal: {
-					food: card.goods.food ?? 0,
-					luxury: card.goods.luxury ?? 0,
-					cost: card.cost,
-					tariffs: card.tariffs,
-				},
+				businessDeal: businessDealTerms(card),
 			};
 		});
 		return cards.length ? { type: 'card', cards } : null;
@@ -3497,28 +3283,36 @@ function defaultResourceCombinationAmounts(source: PendingResourceCombinationEff
 	return amounts;
 }
 
-function normalizedResourceCombinationAmounts(
-	source: PendingResourceCombinationEffect,
-	amounts: Record<string, number>,
-) {
-	return Object.fromEntries(
-		source.resources.map(resource => [resource, Math.max(0, Math.floor(amounts[resource] ?? 0))]),
-	) as Partial<Record<Resource, number>>;
+function normalizedAmounts<Id extends string>(ids: readonly Id[], amounts: Partial<Record<string, number>>) {
+	return Object.fromEntries(ids.map(id => [id, Math.max(0, Math.floor(amounts[id] ?? 0))])) as Partial<
+		Record<Id, number>
+	>;
+}
+
+function amountTotal(amounts: Partial<Record<string, number>>) {
+	return Object.values(amounts).reduce<number>((total, amount) => total + (amount ?? 0), 0);
+}
+
+function greedyAmounts(options: Array<{ id: string; available: number }>, total: number) {
+	const amounts: Record<string, number> = {};
+	let remaining = total;
+	for (const option of options) {
+		const amount = Math.min(option.available, remaining);
+		amounts[option.id] = amount;
+		remaining -= amount;
+	}
+	return amounts;
 }
 
 function resourceCombinationAmountsValid(
 	source: PendingResourceCombinationEffect,
 	amounts: Record<string, number> | Partial<Record<Resource, number>>,
 ) {
-	const normalized = normalizedResourceCombinationAmounts(source, amounts as Record<string, number>);
+	const normalized = normalizedAmounts(source.resources, amounts);
 	return (
-		resourceCombinationAmountTotal(normalized) === source.total &&
+		amountTotal(normalized) === source.total &&
 		source.resources.every(resource => (normalized[resource] ?? 0) >= source.minimumEach)
 	);
-}
-
-function resourceCombinationAmountTotal(amounts: Partial<Record<Resource, number>>) {
-	return Object.values(amounts).reduce((total, amount) => total + (amount ?? 0), 0);
 }
 
 function resourceCombinationTotal(
@@ -3728,39 +3522,18 @@ function resourceSourceSplitMax(
 	return Math.max(0, Math.min(limit, available || resourceAvailable(game, role, effect.source, resource)));
 }
 
-function defaultResourceSourceSplitAmounts(source: PendingResourceSourceSplitEffect) {
-	const amounts: Record<string, number> = {};
-	let remaining = source.max;
-	for (const option of source.sources) {
-		const amount = Math.min(option.available, remaining);
-		amounts[option.id] = amount;
-		remaining -= amount;
-	}
-	return amounts;
-}
-
-function normalizedResourceSourceSplitAmounts(
-	source: PendingResourceSourceSplitEffect,
-	amounts: Record<string, number>,
-) {
-	return Object.fromEntries(
-		source.sources.map(option => [option.id, Math.max(0, Math.floor(amounts[option.id] ?? 0))]),
-	) as Partial<Record<RoleName, number>>;
-}
-
 function resourceSourceSplitAmountsValid(
 	source: PendingResourceSourceSplitEffect,
 	amounts: Record<string, number> | Partial<Record<RoleName, number>>,
 ) {
-	const normalized = normalizedResourceSourceSplitAmounts(source, amounts as Record<string, number>);
-	const total = resourceSourceSplitAmountTotal(normalized);
+	const normalized = normalizedAmounts(
+		source.sources.map(option => option.id),
+		amounts,
+	);
+	const total = amountTotal(normalized);
 	return (
 		total > 0 && total <= source.max && source.sources.every(option => (normalized[option.id] ?? 0) <= option.available)
 	);
-}
-
-function resourceSourceSplitAmountTotal(amounts: Partial<Record<RoleName, number>>) {
-	return Object.values(amounts).reduce((total, amount) => total + (amount ?? 0), 0);
 }
 
 function pendingResourceTargetSplitEffect(
@@ -3797,21 +3570,15 @@ function defaultResourceTargetSplitAmounts(source: PendingResourceTargetSplitEff
 	return amounts;
 }
 
-function normalizedResourceTargetSplitAmounts(
-	source: PendingResourceTargetSplitEffect,
-	amounts: Record<string, number>,
-) {
-	return Object.fromEntries(
-		source.targets.map(target => [target.id, Math.max(0, Math.floor(amounts[target.id] ?? 0))]),
-	) as Partial<Record<PlayerClassRole, number>>;
-}
-
 function resourceTargetSplitAmountsValid(
 	source: PendingResourceTargetSplitEffect,
 	amounts: Record<string, number> | Partial<Record<PlayerClassRole, number>>,
 ) {
-	const normalized = normalizedResourceTargetSplitAmounts(source, amounts as Record<string, number>);
-	return resourceTargetSplitAmountTotal(normalized) <= source.max;
+	const normalized = normalizedAmounts(
+		source.targets.map(target => target.id),
+		amounts,
+	);
+	return amountTotal(normalized) <= source.max;
 }
 
 function resourceTargetSplitAmountsInitialized(
@@ -3819,10 +3586,6 @@ function resourceTargetSplitAmountsInitialized(
 	amounts: Record<string, number> | Partial<Record<PlayerClassRole, number>>,
 ) {
 	return source.targets.some(target => amounts[target.id] != null);
-}
-
-function resourceTargetSplitAmountTotal(amounts: Partial<Record<PlayerClassRole, number>>) {
-	return Object.values(amounts).reduce((total, amount) => total + (amount ?? 0), 0);
 }
 
 function pendingMoneyTargetSelectionEffect(
@@ -3866,11 +3629,6 @@ function moneyTargetSelectionValid(source: PendingMoneyTargetSelectionEffect, ta
 	return normalizedMoneySelectionTargets(source, targets).length === source.targetCount;
 }
 
-function roleCanPriceResource(game: ReturnType<typeof useGameController>['game'], role: RoleName, resource: Resource) {
-	const roleData = game.data.roles[role] as unknown as { getPrice?: (resource: Resource) => number };
-	return typeof roleData.getPrice === 'function' && Number.isFinite(roleData.getPrice(resource));
-}
-
 function pendingVoteTargetSplitEffect(
 	effect: CardEffectResultPayload,
 	game: ReturnType<typeof useGameController>['game'],
@@ -3888,36 +3646,18 @@ function pendingVoteTargetSplitEffect(
 	return targets.length ? { type: 'vote-target-split', targets, total } : null;
 }
 
-function defaultVoteTargetSplitAmounts(source: PendingVoteTargetSplitEffect) {
-	const amounts: Record<string, number> = {};
-	let remaining = source.total;
-	for (const target of source.targets) {
-		const amount = Math.min(target.available, remaining);
-		amounts[target.id] = amount;
-		remaining -= amount;
-	}
-	return amounts;
-}
-
-function normalizedVoteTargetSplitAmounts(source: PendingVoteTargetSplitEffect, amounts: Record<string, number>) {
-	return Object.fromEntries(
-		source.targets.map(target => [target.id, Math.max(0, Math.floor(amounts[target.id] ?? 0))]),
-	) as Partial<Record<PlayerClassRole, number>>;
-}
-
 function voteTargetSplitAmountsValid(
 	source: PendingVoteTargetSplitEffect,
 	amounts: Record<string, number> | Partial<Record<PlayerClassRole, number>>,
 ) {
-	const normalized = normalizedVoteTargetSplitAmounts(source, amounts as Record<string, number>);
+	const normalized = normalizedAmounts(
+		source.targets.map(target => target.id),
+		amounts,
+	);
 	return (
-		voteTargetSplitAmountTotal(normalized) === source.total &&
+		amountTotal(normalized) === source.total &&
 		source.targets.every(target => (normalized[target.id] ?? 0) <= target.available)
 	);
-}
-
-function voteTargetSplitAmountTotal(amounts: Partial<Record<PlayerClassRole, number>>) {
-	return Object.values(amounts).reduce((total, amount) => total + (amount ?? 0), 0);
 }
 
 function resourceSourceOptions(
@@ -4092,7 +3832,7 @@ function pendingWorkerTypeEffect(
 	const source = effect.effect as Record<string, unknown>;
 	if (source.type !== 'worker' || source.action !== 'add') return null;
 	if (source.workerType !== 'any' && source.target !== 'company') return null;
-	const roles = workerEffectRoles(game, role, source);
+	const roles = workerEffectRoles(game, role);
 	const requiresCompany = source.target === 'company';
 	const companies = requiresCompany ? workerCompanyTargets(game) : [];
 	const workerTypes = isCompanyWorkerType(source.workerType) ? [source.workerType] : workerTypeOptions;
@@ -4129,11 +3869,10 @@ function pendingWorkerSelectionEffect(
 }
 
 function companyEffectOwnerRoles(game: ReturnType<typeof useGameController>['game'], role: RoleName, target: unknown) {
-	if (target === 'company')
+	if (target === 'company' || target === 'all')
 		return ownerRoles.filter(owner => game.data.roles[owner].active || owner === RoleEnum.state);
 	if (target === 'self' || target == null)
 		return ownerRoles.includes(role as CompanyOwnerRole) ? [role as CompanyOwnerRole] : [];
-	if (target === 'all') return ownerRoles.filter(owner => game.data.roles[owner].active || owner === RoleEnum.state);
 	if (target === 'other')
 		return ownerRoles.filter(owner => owner !== role && (game.data.roles[owner].active || owner === RoleEnum.state));
 	if (isRoleName(target) && target !== RoleEnum.workingClass) return [target];
@@ -4186,11 +3925,6 @@ function companyHasRequiredAutoAssignedWorkers(
 	return game.canWorkersFillCompany(workerIds, companyId);
 }
 
-function companyWorkerMatchesSlot(worker: CompanyWorker, slot: CompanyCard['workers'][number]) {
-	if (!slot.roles.includes(worker.role)) return false;
-	return slot.type === WorkerTypeEnum.unskilled || slot.type === worker.type;
-}
-
 function companyCapacityFor(owner: CompanyOwnerRole) {
 	if (owner === RoleEnum.capitalist) return 12;
 	if (owner === RoleEnum.middleClass) return 8;
@@ -4199,18 +3933,8 @@ function companyCapacityFor(owner: CompanyOwnerRole) {
 
 const workerTypeOptions = Object.values(WorkerTypeEnum) as CompanyWorkerType[];
 
-function workerEffectRoles(
-	game: ReturnType<typeof useGameController>['game'],
-	role: RoleName,
-	effect: Record<string, unknown>,
-): WorkingMiddleRole[] {
-	if (effect.target === 'unemployed-workers' && isWorkingMiddleRole(role)) return [role];
-	if (effect.target === 'company') {
-		const preferred = isWorkingMiddleRole(role) ? [role] : [];
-		return preferred.length ? preferred : game.activeRoleNames.filter(isWorkingMiddleRole);
-	}
-	if (isWorkingMiddleRole(role)) return [role];
-	return game.activeRoleNames.filter(isWorkingMiddleRole);
+function workerEffectRoles(game: ReturnType<typeof useGameController>['game'], role: RoleName): WorkingMiddleRole[] {
+	return isWorkingMiddleRole(role) ? [role] : game.activeRoleNames.filter(isWorkingMiddleRole);
 }
 
 function cardEffectWorkers(
@@ -4273,10 +3997,6 @@ function stableNumberList(previous: number[], next: number[]) {
 
 function isCompanyWorkerType(value: unknown): value is CompanyWorkerType {
 	return typeof value === 'string' && workerTypeOptions.includes(value as CompanyWorkerType);
-}
-
-function isResourceName(value: unknown): value is Resource {
-	return Object.values(ResourceEnum).includes(value as Resource);
 }
 
 function isPlayerClassRole(role: unknown): role is PlayerClassRole {
@@ -4378,9 +4098,6 @@ const CardHand: React.FC<{
 		<HandStrip>
 			{hand.map(card => {
 				const image = assetUrl(card.frontImage);
-				const requirements = card.requirements
-					?.map(requirement => (requirement.type === 'policy' ? requirement.policies.join('/') : requirement.type))
-					.join(', ');
 				return (
 					<ActionCardButton
 						key={card.id}
@@ -4395,7 +4112,7 @@ const CardHand: React.FC<{
 					>
 						{image ? <img src={image} alt='' /> : null}
 						<strong>{_.startCase(card.name.toLowerCase())}</strong>
-						<span>{requirements || 'No requirement'}</span>
+						<span>{describeCardRequirements(card, '/')}</span>
 					</ActionCardButton>
 				);
 			})}
@@ -4533,13 +4250,6 @@ const PoliticalActions: React.FC<{ role: RoleName; safe: (fn: () => void) => voi
 			[roleName]: !(current[roleName] ?? roleName === role),
 		}));
 	};
-	const immediateVoteSpend = () =>
-		Object.fromEntries(
-			game.activeRoleNames.map(roleName => [
-				roleName,
-				Math.min(Math.max(0, influence[roleName] ?? 0), votingInfluenceAvailable(game, roleName)),
-			]),
-		);
 
 	return (
 		<ActionSection>
@@ -4575,7 +4285,7 @@ const PoliticalActions: React.FC<{ role: RoleName; safe: (fn: () => void) => voi
 												game.activeRoleNames.map(roleName => [roleName, votes[roleName] ?? roleName === role]),
 											)
 										: undefined,
-									influence: useImmediateVote ? immediateVoteSpend() : undefined,
+									influence: useImmediateVote ? influenceSpend(game, influence) : undefined,
 								} as any,
 								useImmediateVote ? 'Propose + immediate vote' : 'Propose bill',
 							),
@@ -4606,29 +4316,17 @@ const PoliticalActions: React.FC<{ role: RoleName; safe: (fn: () => void) => voi
 					<strong>
 						{policyLabels[policy]} {'->'} {'ABC'[value]}
 					</strong>
-					{game.activeRoleNames.map(roleName => {
-						const maxInfluence = votingInfluenceAvailable(game, roleName);
-						const amount = Math.min(Math.max(0, influence[roleName] ?? 0), maxInfluence);
-						return (
-							<ElectionVote key={roleName}>
-								<label>
-									<input
-										type='checkbox'
-										checked={votes[roleName] ?? roleName === role}
-										onChange={() => toggleVote(roleName)}
-									/>
-									{roleLabels[roleName]}
-								</label>
-								<input
-									type='number'
-									min={0}
-									max={maxInfluence}
-									value={amount}
-									onChange={event => setInfluence(current => ({ ...current, [roleName]: Number(event.target.value) }))}
-								/>
-							</ElectionVote>
-						);
-					})}
+					{game.activeRoleNames.map(roleName => (
+						<ElectionVoteRow
+							key={roleName}
+							roleName={roleName}
+							checked={votes[roleName] ?? roleName === role}
+							onToggle={() => toggleVote(roleName)}
+							influence={clampedInfluence(game, roleName, influence)}
+							maxInfluence={votingInfluenceAvailable(game, roleName)}
+							onInfluence={value => setInfluence(current => ({ ...current, [roleName]: value }))}
+						/>
+					))}
 				</ElectionCard>
 			) : null}
 		</ActionSection>
@@ -5090,11 +4788,7 @@ function autofillBuildWorkersForRole(
 	const requiredSlots = def.workers.filter(slot => !slot.optional && slot.roles.includes(workerRole));
 	const skilledSlots = requiredSlots.filter(slot => slot.type !== WorkerTypeEnum.unskilled);
 	const unskilledSlots = requiredSlots.filter(slot => slot.type === WorkerTypeEnum.unskilled);
-	const unskilledFirst = [...candidates].sort((a, b) => {
-		if (a.type === WorkerTypeEnum.unskilled && b.type !== WorkerTypeEnum.unskilled) return -1;
-		if (a.type !== WorkerTypeEnum.unskilled && b.type === WorkerTypeEnum.unskilled) return 1;
-		return 0;
-	});
+	const unskilledFirst = sortUnskilledFirst(candidates);
 	const result: CompanyWorker['id'][] = [];
 	const fillSlot = (slot: CompanyCard['workers'][number], pool: CompanyWorker[]) => {
 		const candidate = pool.find(worker => {
@@ -5115,6 +4809,10 @@ function autofillBuildWorkersForRole(
 	return game.canWorkersFillCompany(result, companyId) ? result : [];
 }
 
+function sortUnskilledFirst(workers: CompanyWorker[]) {
+	return _.sortBy(workers, worker => worker.type !== WorkerTypeEnum.unskilled);
+}
+
 function autofillMiddleClassEmployee(
 	game: ReturnType<typeof useGameController>['game'],
 	companyId: Company['id'],
@@ -5124,12 +4822,8 @@ function autofillMiddleClassEmployee(
 	const selected = new Set(requiredWorkers);
 	const result: CompanyWorker['id'][] = [];
 	const candidates = getUnemployedWorkers(game, RoleEnum.workingClass).filter(worker => !worker.committed);
+	const pool = sortUnskilledFirst(candidates);
 	for (const slot of def.workers.filter(slot => slot.optional && slot.roles.includes(RoleEnum.workingClass))) {
-		const pool = [...candidates].sort((a, b) => {
-			if (a.type === WorkerTypeEnum.unskilled && b.type !== WorkerTypeEnum.unskilled) return -1;
-			if (a.type !== WorkerTypeEnum.unskilled && b.type === WorkerTypeEnum.unskilled) return 1;
-			return 0;
-		});
 		const worker = pool.find(candidate => {
 			if (selected.has(candidate.id) || result.includes(candidate.id)) return false;
 			return slot.type === WorkerTypeEnum.unskilled || slot.type === candidate.type;
@@ -5511,53 +5205,13 @@ const CapitalistActions: React.FC<{ safe: (fn: () => void) => void }> = ({ safe 
 	const deals = game.data.board.businessDealCards;
 	const [dealId, setDealId] = React.useState(deals[0] ?? '');
 	const selectedDeal = dealId ? game.data.board.decks.businessDealDeck.getOriginalCard(dealId, { safe: true }) : null;
-	const [dealSplit, setDealSplit] = React.useState({
-		storageFood: 0,
-		storageLuxury: 0,
-		freeTradeZoneFood: 0,
-		freeTradeZoneLuxury: 0,
-	});
 	const [storage, setStorage] = React.useState<TradeableResource>(ResourceEnum.food);
 	const [bonusCompany, setBonusCompany] = React.useState(game.data.roles.capitalist.data.companies[0]?.id ?? '');
-	const dealStorageGoods = dealSplit.storageFood + dealSplit.storageLuxury;
-	const dealTariff =
-		selectedDeal && dealStorageGoods
-			? game.data.board.policies.foreignTrade === 0
-				? selectedDeal.tariffs[0]
-				: game.data.board.policies.foreignTrade === 1
-					? selectedDeal.tariffs[1]
-					: 0
-			: 0;
-	const selectedDealFood = selectedDeal?.goods.food ?? 0;
-	const selectedDealLuxury = selectedDeal?.goods.luxury ?? 0;
-	const dealFoodTotal = dealSplit.storageFood + dealSplit.freeTradeZoneFood;
-	const dealLuxuryTotal = dealSplit.storageLuxury + dealSplit.freeTradeZoneLuxury;
-	const canMakeDeal =
-		!!selectedDeal &&
-		dealFoodTotal <= selectedDealFood &&
-		dealLuxuryTotal <= selectedDealLuxury &&
-		dealFoodTotal + dealLuxuryTotal > 0;
+	const deal = useDealSplit(dealId, selectedDeal ? businessDealTerms(selectedDeal) : undefined);
 
 	React.useEffect(() => {
 		if (!deals.includes(dealId)) setDealId(deals[0] ?? '');
 	}, [dealId, deals]);
-
-	React.useEffect(() => {
-		if (!selectedDeal) {
-			setDealSplit({ storageFood: 0, storageLuxury: 0, freeTradeZoneFood: 0, freeTradeZoneLuxury: 0 });
-			return;
-		}
-		setDealSplit({
-			storageFood: selectedDeal.goods.food ?? 0,
-			storageLuxury: selectedDeal.goods.luxury ?? 0,
-			freeTradeZoneFood: 0,
-			freeTradeZoneLuxury: 0,
-		});
-	}, [dealId, selectedDealFood, selectedDealLuxury]);
-
-	const setDealAmount = (key: keyof typeof dealSplit, max: number, raw: number) => {
-		setDealSplit(current => ({ ...current, [key]: Math.min(Math.max(0, Math.floor(raw || 0)), max) }));
-	};
 
 	return (
 		<ActionSection>
@@ -5572,18 +5226,15 @@ const CapitalistActions: React.FC<{ safe: (fn: () => void) => void }> = ({ safe 
 				</select>
 				<button
 					type='button'
-					disabled={!canMakeDeal}
+					disabled={!deal.valid}
 					onClick={() => {
 						safe(() =>
 							performTurnAction(
 								'capitalist:makeBusinessDeal',
 								{
 									id: dealId,
-									storage: { food: dealSplit.storageFood, luxury: dealSplit.storageLuxury },
-									freeTradeZone: {
-										food: dealSplit.freeTradeZoneFood,
-										luxury: dealSplit.freeTradeZoneLuxury,
-									},
+									storage: deal.storage,
+									freeTradeZone: deal.freeTradeZone,
 								},
 								'Business deal',
 							),
@@ -5593,51 +5244,7 @@ const CapitalistActions: React.FC<{ safe: (fn: () => void) => void }> = ({ safe 
 					Deal
 				</button>
 			</FormRow>
-			{selectedDeal ? (
-				<DealSplitGrid>
-					<small>
-						Cost {selectedDeal.cost} + tariff {dealTariff}
-					</small>
-					<DealSplitRow>
-						<span>Food {selectedDealFood}</span>
-						<input
-							type='number'
-							min={0}
-							max={selectedDealFood}
-							value={dealSplit.storageFood}
-							onChange={event => setDealAmount('storageFood', selectedDealFood, Number(event.target.value))}
-						/>
-						<input
-							type='number'
-							min={0}
-							max={selectedDealFood}
-							value={dealSplit.freeTradeZoneFood}
-							onChange={event => setDealAmount('freeTradeZoneFood', selectedDealFood, Number(event.target.value))}
-						/>
-					</DealSplitRow>
-					<DealSplitRow>
-						<span>Luxury {selectedDealLuxury}</span>
-						<input
-							type='number'
-							min={0}
-							max={selectedDealLuxury}
-							value={dealSplit.storageLuxury}
-							onChange={event => setDealAmount('storageLuxury', selectedDealLuxury, Number(event.target.value))}
-						/>
-						<input
-							type='number'
-							min={0}
-							max={selectedDealLuxury}
-							value={dealSplit.freeTradeZoneLuxury}
-							onChange={event => setDealAmount('freeTradeZoneLuxury', selectedDealLuxury, Number(event.target.value))}
-						/>
-					</DealSplitRow>
-					<DealSplitLegend>
-						<span>Storage</span>
-						<span>FTZ</span>
-					</DealSplitLegend>
-				</DealSplitGrid>
-			) : null}
+			{deal.grid}
 			<ButtonRow>
 				<button type='button' onClick={() => safe(() => performTurnAction('capitalist:lobby'))}>
 					Lobby
@@ -5823,27 +5430,16 @@ const ElectionsPanel: React.FC = () => {
 						{policyLabels[policy as PolicyName]} {'->'} {'ABC'[proposal!.value]}
 					</strong>
 					{game.activeRoleNames.map(role => (
-						<ElectionVote key={role}>
-							<label>
-								<input
-									type='checkbox'
-									checked={votes[policy]?.[role] ?? proposal!.role === role}
-									onChange={() => toggle(policy, role)}
-								/>
-								{roleLabels[role]}
-							</label>
-							<input
-								type='number'
-								min={0}
-								value={influence[policy]?.[role] ?? 0}
-								onChange={event =>
-									setInfluence(current => ({
-										...current,
-										[policy]: { ...current[policy], [role]: Number(event.target.value) },
-									}))
-								}
-							/>
-						</ElectionVote>
+						<ElectionVoteRow
+							key={role}
+							roleName={role}
+							checked={votes[policy]?.[role] ?? proposal!.role === role}
+							onToggle={() => toggle(policy, role)}
+							influence={influence[policy]?.[role] ?? 0}
+							onInfluence={value =>
+								setInfluence(current => ({ ...current, [policy]: { ...current[policy], [role]: value } }))
+							}
+						/>
 					))}
 				</ElectionCard>
 			))}
@@ -5921,7 +5517,7 @@ const ActionLogPanel: React.FC = () => {
 						{sessionId ? `Server session ${sessionId.slice(0, 8)}` : 'Starting server session'}
 					</PanelSubtitle>
 				</div>
-				<LogCount>{actionLog.length}</LogCount>
+				<MenuCount>{actionLog.length}</MenuCount>
 			</PanelHeader>
 			{apiError ? <ErrorText>{apiError}</ErrorText> : null}
 			<LogList>
@@ -6369,9 +5965,11 @@ const PhaseReviewPanel: React.FC<{ events: PhaseEvent[]; open: boolean; onClose:
 	);
 };
 
-function describeCardRequirements(card: ActionCard) {
+function describeCardRequirements(card: ActionCard, policySeparator = ' / ') {
 	const requirements = card.requirements
-		?.map(requirement => (requirement.type === 'policy' ? requirement.policies.join(' / ') : requirement.type))
+		?.map(requirement =>
+			requirement.type === 'policy' ? requirement.policies.join(policySeparator) : requirement.type,
+		)
 		.join(', ');
 	return requirements || 'No requirement';
 }
@@ -6700,12 +6298,6 @@ const RoleBoardScore = styled.div`
 `;
 
 const BoardMetricGrid = styled.div`
-	display: grid;
-	grid-template-columns: repeat(3, minmax(0, 1fr));
-	gap: 0.26rem;
-`;
-
-const BoardSmallGrid = styled.div`
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
 	gap: 0.26rem;
@@ -7056,7 +6648,7 @@ const CoverNeedsGrid = styled.div`
 	gap: 0.36rem;
 `;
 
-const CoverNeedsCard = styled.div<{ role: WorkingMiddleRole }>`
+const CoverNeedsCard = styled.div<{ role: PlayerClassRole }>`
 	display: grid;
 	gap: 0.34rem;
 	padding: 0.36rem;
@@ -7134,19 +6726,6 @@ const CoverNeedsCovered = styled.small`
 	color: ${colors.textMuted};
 	font-size: 0.56rem;
 	font-weight: 800;
-`;
-
-const ImfPriceGrid = styled.div`
-	display: grid;
-	gap: 0.36rem;
-`;
-
-const ImfPriceCard = styled.div<{ role: PriceSetterRole }>`
-	display: grid;
-	gap: 0.34rem;
-	padding: 0.36rem;
-	border-radius: 5px;
-	background: rgba(${p => colorsRGBA.role[p.role]}, 0.12);
 `;
 
 const ImfPriceRow = styled.div`
@@ -7425,9 +7004,6 @@ const ScoreCard = styled.div<{ role: RoleName }>`
 
 	span {
 		white-space: nowrap;
-	}
-
-	span {
 		color: ${colors.textMuted};
 		font-size: 0.68rem;
 	}
@@ -8683,17 +8259,6 @@ const ElectionVote = styled.div`
 		gap: 0.25rem;
 		font-size: 0.62rem;
 	}
-`;
-
-const LogCount = styled.div`
-	width: 2rem;
-	height: 2rem;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	border-radius: 999px;
-	background: rgba(255, 255, 255, 0.14);
-	font-weight: 800;
 `;
 
 const LogList = styled.div`
