@@ -26,9 +26,6 @@ const automaMiddleClassActionPriorityCards = [
 		role: 'middleClass',
 		name: 'Automa Middle Class Action Priority',
 		content: 'a >»\nbh\nwn\n(@)\nz =.\nee |\n> fx!\nPas\nPe\nam |\ni J',
-		values: {
-			keywords: ['pas'],
-		},
 		stateEffects: [],
 	},
 	{
@@ -54,9 +51,6 @@ const automaMiddleClassActionPriorityCards = [
 		role: 'middleClass',
 		name: 'Automa Middle Class Action Priority',
 		content: 'w\n=\n(e) |] p\n= om"\n3\n<',
-		values: {
-			numbers: [3],
-		},
 		stateEffects: [],
 	},
 	{
@@ -82,9 +76,6 @@ const automaMiddleClassActionPriorityCards = [
 		role: 'middleClass',
 		name: 'Automa Middle Class Action Priority',
 		content: 'i\n= =_\n2\n=\n| a',
-		values: {
-			numbers: [2],
-		},
 		stateEffects: [],
 	},
 	{
@@ -110,9 +101,6 @@ const automaMiddleClassActionPriorityCards = [
 		role: 'middleClass',
 		name: 'Automa Middle Class Action Priority',
 		content: 'ae\nm~<e\nago\naa',
-		values: {
-			keywords: ['ago'],
-		},
 		stateEffects: [],
 	},
 	{
@@ -138,9 +126,6 @@ const automaMiddleClassActionPriorityCards = [
 		role: 'middleClass',
 		name: 'Automa Middle Class Action Priority',
 		content: 'g\n= 7',
-		values: {
-			numbers: [7],
-		},
 		stateEffects: [],
 	},
 	{
@@ -163,7 +148,6 @@ const automaMiddleClassActionPriorityCards = [
 		role: 'middleClass',
 		name: 'Automa Middle Class Action Priority',
 		content: 'i\na A" Hl',
-		values: {},
 		stateEffects: [],
 	},
 ] satisfies AutomaMiddleClassActionPriorityCardsCard[];

@@ -27,10 +27,6 @@ const automaWorkingClassActionPriorityCards = [
 		role: 'workingClass',
 		name: 'Automa Working Class Action Priority',
 		content: 'A:\nBa ie\n<0 oa\nnO “LS\nmo\nann',
-		values: {
-			numbers: [0],
-			keywords: ['ann'],
-		},
 		stateEffects: [],
 	},
 	{
@@ -56,9 +52,6 @@ const automaWorkingClassActionPriorityCards = [
 		role: 'workingClass',
 		name: 'Automa Working Class Action Priority',
 		content: '\\w)\nm\nK< |\n9 |\npo}\ni\nfe}\n< 3)',
-		values: {
-			numbers: [9, 3],
-		},
 		stateEffects: [],
 	},
 	{
@@ -84,9 +77,6 @@ const automaWorkingClassActionPriorityCards = [
 		role: 'workingClass',
 		name: 'Automa Working Class Action Priority',
 		content: 'i\n- =_\n4\ng\n| gi',
-		values: {
-			numbers: [4],
-		},
 		stateEffects: [],
 	},
 	{
@@ -113,10 +103,6 @@ const automaWorkingClassActionPriorityCards = [
 		role: 'workingClass',
 		name: 'Automa Working Class Action Priority',
 		content: 'a »\nif\n(@)\nS a=,\n< oon\n5 gl\n5 xz!\nAz\n5\n7) lB\nXE a',
-		values: {
-			numbers: [5, 7],
-			keywords: ['oon'],
-		},
 		stateEffects: [],
 	},
 	{
@@ -142,9 +128,6 @@ const automaWorkingClassActionPriorityCards = [
 		role: 'workingClass',
 		name: 'Automa Working Class Action Priority',
 		content: 'MY\ng\n= 7',
-		values: {
-			numbers: [7],
-		},
 		stateEffects: [],
 	},
 	{
@@ -170,9 +153,6 @@ const automaWorkingClassActionPriorityCards = [
 		role: 'workingClass',
 		name: 'Automa Working Class Action Priority',
 		content: 'Automa Working Class Action Priority',
-		values: {
-			keywords: ['automa', 'working', 'class', 'action', 'priority'],
-		},
 		stateEffects: [],
 	},
 ] satisfies AutomaWorkingClassActionPriorityCardsCard[];
